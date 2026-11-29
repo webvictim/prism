@@ -991,6 +991,72 @@ PATH that exits 0 for `--user status` (prism's user-bus probe) and 3 for
 `is-active`, build a fake Cellar + `opt`/`bin` symlink layout, and run
 the real `prism install`/`up`/`status` against a scratch `HOME`.
 
+### The daemon restarts itself after an upgrade
+
+A running daemon keeps the binary it started from, so an upgrade
+changes nothing until something restarts it, and nothing used to. One
+machine ran a daemon for 73 days, three of them after an upgrade whose
+chat/completions fix it therefore didn't have. `cmd/prism/binary_watch.go`
+closes that from inside the daemon:
+
+- **Every 30 seconds it stats the binary the service definition names**
+  (`upgradeWatchPath`: `serviceDefinitionProgram` reads it back from the
+  unit or plist, since that is what the service manager will start;
+  without a service it is `serviceProgramPath()`). The stat follows
+  Homebrew's `opt` symlink, so a `brew upgrade` shows up as a new file.
+- **A changed stat is only a candidate; the contents decide.** The new
+  file is hashed (sha256, about 8 ms for an 8 MB binary) and compared
+  with the running one. Same bytes (a reinstall, or `go build` with
+  nothing to rebuild, which only touches the mtime) are not an upgrade.
+- **A replacement has to look the same on two consecutive checks**, since
+  an installer may still be writing it, and **it has to answer
+  `<path> version` like prism** before the daemon leaves a binary that
+  works. One that doesn't is logged once and retried, because the failure
+  may be a timeout or a file its installer still holds open. A missing
+  path (mid-upgrade, or uninstalled) resets the wait.
+- **The restart goes through the service manager**
+  (`restartForUpgrade`), only when `supervisedByServiceManager` says this
+  process is prism's service: its cgroup ends in `/prism.service` under
+  the user manager (`/user@…`; not just `INVOCATION_ID`, which any
+  process under any unit inherits), or launchd's `XPC_SERVICE_NAME` is
+  prism's label. Run directly by `prism up`, nothing would start it
+  again, so it only logs. A refused restart is tried again at the next
+  check.
+  - **systemd**: `systemctl --user restart --no-block prism.service`. The
+    job stops the daemon with the usual SIGTERM and starts the new
+    binary straight away (about 45 ms between "Stopping" and "Started" on
+    orion). Exiting non-zero for `Restart=on-failure` also works, but
+    leaves `RestartSec` during which the unit reads as inactive, and a
+    `prism down` then deletes the state the restarted daemon needs,
+    which leaves it failing "no state file" every 5 s.
+  - **launchd**: the daemon exits with `errBinaryReplaced` and
+    `KeepAlive.SuccessfulExit=false` starts the new binary, after
+    launchd's 10-second throttle only if the job started less than 10 s
+    before. `launchctl kickstart -k` from inside the job would skip the
+    exit, but it ended a test job with SIGKILL. While the job waits,
+    `launchctl print` still finds it, so `prism down` behaves.
+
+**What a restart still costs.** It is the same shutdown as any other:
+`run*Daemon` returns without waiting for the router, so a reply still
+streaming through prism is cut off, and tbot is killed rather than
+stopped (`internal/tunnel/tunnel.go`). The difference is that nobody
+picks the moment.
+
+**`prism version` output is an interface now.** Every daemon from this
+change on runs the new binary's `version` and looks for a line starting
+`prism ` before restarting into it. A release that changed that output
+would quietly stop older daemons from restarting into it.
+
+**The first upgrade onto this still needs a manual restart.** The daemon
+already running predates the check, so the upgrade that brings it in
+takes `prism down && prism up` (or a reboot), like every upgrade before.
+
+**Why not a path unit or WatchPaths.** A systemd `PathChanged=` on
+`opt/prism/bin/prism` fired for neither the opt symlink swap nor the
+deletion of the old keg (systemd 255), so it would have missed the
+install method most people use. A stat every 30 seconds costs nothing
+and works the same on both platforms.
+
 ## Diagnosing a broken setup: `prism doctor` and `prism tbot reset`
 
 A broken tbot is the one prism failure a user can't talk their way out

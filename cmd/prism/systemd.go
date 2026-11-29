@@ -203,3 +203,36 @@ func lingerEnabled() bool {
 }
 
 func serviceManagedLabel() string { return "systemd-managed" }
+
+// supervisedByServiceManager reports whether this process runs as
+// prism.service itself, by its cgroup. INVOCATION_ID would also be set in
+// a daemon started from a shell under some other unit (a tmux service,
+// say), which nothing restarts; see binary_watch.go.
+func supervisedByServiceManager() bool {
+	data, err := os.ReadFile("/proc/self/cgroup")
+	return err == nil && cgroupInUnit(string(data), unitName)
+}
+
+// restartForUpgrade asks systemd to restart prism.service. A restart job
+// stops this process (SIGTERM, the usual shutdown) and starts the new
+// binary at once. Exiting non-zero for Restart=on-failure would also do
+// it, but leaves RestartSec during which the unit reads as inactive and
+// `prism down` deletes the state the restarted daemon needs. --no-block,
+// because the job's first step is stopping the caller.
+func restartForUpgrade(_ func(error)) error {
+	return exec.Command("systemctl", "--user", "restart", "--no-block", unitName).Run()
+}
+
+// serviceDefinitionProgram is the binary the installed unit starts, or ""
+// when there is no unit to read.
+func serviceDefinitionProgram() string {
+	p, err := unitPath()
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return execStartProgram(string(data))
+}

@@ -51,7 +51,12 @@ sudo make install              # or: make install PREFIX=$HOME/.local
 
 Release notes live in [CHANGELOG.md](CHANGELOG.md) and on the
 [releases page](https://github.com/webvictim/prism/releases). Upgrading is
-usually just `prism down && prism up` afterwards.
+usually just `prism down && prism up` afterwards. With `prism install` it
+isn't even that: the daemon checks every 30 seconds whether its binary
+has been replaced, and about a minute after an upgrade systemd or
+launchd is running the new one. The daemon has to have that check
+already, so the upgrade to the first version with it still needs the
+`prism down && prism up`.
 
 ---
 

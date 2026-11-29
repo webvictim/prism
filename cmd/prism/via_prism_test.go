@@ -349,3 +349,32 @@ func TestPiForGatewayDropsMidConvoEffort(t *testing.T) {
 		t.Error("the registry's own compat map was modified")
 	}
 }
+
+// Pi 1.7.0's catalog lists a classifier under the same id as a chat model.
+// Copying it into models.json, where overrides are keyed by id, would hide
+// the chat model; prism's entries take only the chat one.
+func TestPiSkipsNonChatCatalogEntries(t *testing.T) {
+	store := map[string]piStoreProvider{piOpenAI: {Models: []map[string]any{
+		{"id": "luna", "type": "classifier", "api": "openai-decisions", "contextWindow": 922000},
+		{"id": "luna", "type": "chat", "api": "openai-responses", "contextWindow": 272000},
+		{"id": "sol", "contextWindow": 400000},
+	}}}
+
+	got := piOverrides(store[piOpenAI], "", "http://127.0.0.1:7331/v1")
+	if len(got) != 2 {
+		t.Fatalf("overrides = %v, want the chat luna and sol", got)
+	}
+	for _, m := range got {
+		if m["type"] == "classifier" {
+			t.Errorf("override copied the classifier: %v", m)
+		}
+	}
+	if only := piOverrides(store[piOpenAI], "luna", "http://127.0.0.1:7331/v1"); len(only) != 1 || only[0]["contextWindow"] != 272000 {
+		t.Errorf("--openai-model luna = %v, want only the chat entry", only)
+	}
+
+	via := piViaPrismModel(store, routeResponses, "luna")
+	if via["contextWindow"] != 272000 || via["type"] == "classifier" {
+		t.Errorf("via prism luna = %v, want the chat entry's metadata", via)
+	}
+}

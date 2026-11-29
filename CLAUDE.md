@@ -1487,6 +1487,9 @@ warning rather than guessing — a wrong guess would be remembered.
 **`prism pi` also routes Pi's own models** (kept by decision alongside the
 "via prism" entries): it mirrors Pi's catalog for the built-in anthropic
 and openai providers and writes them back with only `baseUrl` repointed.
+Only chat models are mirrored (`piChatModel`: `type` is `chat` or
+unset), since an override replaces every model of its id and a copied
+classifier would hide the chat model of the same id.
 **Overrides match by model id** — an entry whose id Pi doesn't know
 intercepts nothing — which is why the catalog is copied rather than
 invented. Other custom providers in `models.json` (llama-swap) are
@@ -1494,9 +1497,9 @@ preserved. `--anthropic-model` / `--openai-model` narrow that rerouting to
 one id; launch a narrowed or `--overwrite` config with `prism exec pi`.
 
 - "via prism" entries copy Pi's registry metadata for the id when it has
-  one (first match: the catalog can list an id twice, the second a
-  `classifier` with `api: openai-decisions`), minus `baseUrl`/`api`/
-  `provider`, which the provider supplies.
+  one (its chat entry, by `piChatModel`: the catalog can list an id
+  twice, once as a `classifier` with `api: openai-decisions`), minus
+  `baseUrl`/`api`/`provider`, which the provider supplies.
 - **`piForGateway` turns off `compat.supportsMidConvoEffort`** on every
   entry prism writes, kept ones included. With it, Pi carries the thinking
   level in `configuration_update` input items, which the gateway rejects

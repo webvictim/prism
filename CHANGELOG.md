@@ -6,6 +6,18 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [Unreleased]
+
+### Fixed
+
+- **`openai/gpt-6-luna` is the chat model again in Pi.** Pi 1.7.0's
+  catalog lists `gpt-6-luna` twice, as a chat model and as a classifier,
+  and `prism setup pi` / `prism pi` copied both into `models.json`,
+  where the classifier replaced the chat model: Pi showed it with a 922K
+  context, no thinking, and an API the gateway doesn't serve. prism now
+  copies only chat models from Pi's catalog, and the next `prism setup
+  pi` or `prism pi` rewrites the entry.
+
 ## [v0.5.0] — 2026-11-23
 
 ### Added

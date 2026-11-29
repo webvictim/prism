@@ -352,7 +352,7 @@ func piViaPrismModel(store map[string]piStoreProvider, route, id string) map[str
 	}
 	entry := map[string]any{"input": []string{"text"}}
 	for _, m := range store[catalog].Models {
-		if mid, _ := m["id"].(string); mid == id {
+		if mid, _ := m["id"].(string); mid == id && piChatModel(m) {
 			entry = make(map[string]any, len(m))
 			for k, v := range m {
 				entry[k] = v
@@ -367,6 +367,17 @@ func piViaPrismModel(store map[string]piStoreProvider, route, id string) map[str
 	entry["name"] = viaPrismModelName(id)
 	piForGateway(entry)
 	return entry
+}
+
+// piChatModel reports whether a registry entry is a chat model. Since Pi
+// 1.7.0 the catalog also lists classifier and image models, some under the
+// same id as a chat model (openai's gpt-6-luna is both). models.json keys
+// overrides by id alone, so copying such an entry replaces the chat model
+// of that id with one Pi can't hold a conversation with. Entries without a
+// type predate the field and are chat models.
+func piChatModel(m map[string]any) bool {
+	t, _ := m["type"].(string)
+	return t == "" || t == "chat"
 }
 
 // piForGateway turns off what Pi's registry says a model supports on the
@@ -506,12 +517,16 @@ func piBaseURL(provider, base string) string {
 
 // piOverrides copies each registry model with baseUrl repointed at prism.
 // When only is set, just that id is overridden — and if Pi's catalog
-// doesn't have it, a minimal entry is synthesised so it still shows up.
+// doesn't have it as a chat model, a minimal entry is synthesised so it
+// still shows up.
 func piOverrides(p piStoreProvider, only, baseURL string) []map[string]any {
 	var out []map[string]any
 	for _, m := range p.Models {
 		id, _ := m["id"].(string)
 		if only != "" && id != only {
+			continue
+		}
+		if !piChatModel(m) {
 			continue
 		}
 		cp := make(map[string]any, len(m))

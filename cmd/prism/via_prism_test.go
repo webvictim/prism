@@ -87,6 +87,9 @@ func TestProbeOpenAIRoute(t *testing.T) {
 		case strings.Contains(b.String(), `"busy"`):
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+		case strings.Contains(b.String(), `"gone"`):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"type":"invalid_request_error","message":"The model 'openai.gone' does not exist"}`))
 		case strings.Contains(b.String(), `"flaky"`):
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"error":{"message":"try again"}}`))
@@ -110,9 +113,10 @@ func TestProbeOpenAIRoute(t *testing.T) {
 	if _, err := probeOpenAIRoute(port, "down"); err == nil {
 		t.Error("a 502 from the router should be an error, not a route")
 	}
-	// A 429 says nothing about the route: filing the model under Responses
-	// would be remembered, and a chat-only model would stay broken.
-	for _, model := range []string{"busy", "flaky"} {
+	// A 429, a 404 or a 5xx says nothing about the route: filing the model
+	// under Responses would be remembered, and a chat-only model would stay
+	// broken.
+	for _, model := range []string{"busy", "gone", "flaky"} {
 		if got, err := probeOpenAIRoute(port, model); err == nil {
 			t.Errorf("%s: route %q, want an error", model, got)
 		}

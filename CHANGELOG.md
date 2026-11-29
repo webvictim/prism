@@ -28,6 +28,12 @@ call out when more than that is needed.
   already filed wrongly stays where it is: delete its entry from
   `prism-openai` in Pi's `models.json` or OpenCode's config and run the
   setup again.
+- **A model the provider doesn't serve yet is left out, not filed under
+  Responses.** The cluster can list a model before its provider has it,
+  and the probe then gets a 404 ("The model ... does not exist"), which
+  prism also took as a yes for Responses. A chat/completions-only model
+  listed early would have stayed on the wrong API after it went live.
+  prism now leaves it out with a warning and asks again on the next run.
 
 ## [v0.5.0] — 2026-11-23
 

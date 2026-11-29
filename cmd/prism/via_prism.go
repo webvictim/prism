@@ -155,7 +155,8 @@ func byRoute(placed map[string]string) map[string][]string {
 // probeOpenAIRoute asks the gateway, through the router, whether model is
 // served on /v1/responses. The gateway's refusal names the other route;
 // anything else — success, or some other complaint — means Responses.
-// A rate limit or a server error is not an answer about the route, so it
+// A rate limit, a 404 (the cluster can list a model before the provider
+// serves it) or a server error is not an answer about the route, so it
 // is an error: the model is left out and probed again next time.
 // It is one tiny real request per model, made only for a model the
 // tool's config doesn't have yet.
@@ -179,7 +180,7 @@ func probeOpenAIRoute(port int, model string) (string, error) {
 	}
 	defer resp.Body.Close()
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		return "", fmt.Errorf("the router answered %d: %s", resp.StatusCode, bytes.TrimSpace(reply))
 	}
 	if chatcompat.RefusesResponses(resp.StatusCode, reply) {

@@ -1462,8 +1462,11 @@ route and prism keeps no per-model knowledge, so `probeOpenAIRoute` sends
 each *new* model one tiny `/v1/responses` request through the router;
 `chatcompat.RefusesResponses` recognising the gateway's refusal means
 chat. The answer is remembered by which provider the entry sits under, so
-nothing is probed twice. A failed probe leaves the model out with a
-warning rather than guessing — a wrong guess would be remembered.
+nothing is probed twice. A failed probe (no answer, a 429, or a 5xx)
+leaves the model out with a warning rather than guessing — a wrong guess
+would be remembered, and a rate limit or a server error says nothing
+about the route. A probe for each new model goes out at once, so a fresh
+setup can be rate limited; those models are added on a later run.
 
 - **Additive by default.** Provider-level fields (base URL — the port can
   change — key, npm/api) are refreshed; a model gets an entry only if no

@@ -17,6 +17,17 @@ call out when more than that is needed.
   context, no thinking, and an API the gateway doesn't serve. prism now
   copies only chat models from Pi's catalog, and the next `prism setup
   pi` or `prism pi` rewrites the entry.
+- **A rate-limited setup no longer files a model under the wrong API.**
+  The first time prism sees an OpenAI model it asks the gateway which API
+  serves it, and it took a rate limit (429) or a server error as a yes
+  for Responses. Setup asks about every new model at once, so it can be
+  rate limited, and a chat/completions-only model such as GLM then landed
+  in `prism-openai`, where every request to it fails. prism now leaves
+  such a model out with a warning and asks again on the next run. This
+  applies to `prism setup opencode` and `prism opencode` too. A model
+  already filed wrongly stays where it is: delete its entry from
+  `prism-openai` in Pi's `models.json` or OpenCode's config and run the
+  setup again.
 
 ## [v0.5.0] — 2026-11-23
 

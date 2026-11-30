@@ -612,7 +612,7 @@ from the daemon's cached model list so a launch never waits on the
 cluster. Plain `opencode` or `pi` work too once the entries exist, as long
 as prism is running.
 
-Pi gets two extras:
+Pi gets these extras:
 
 - **`prism pi` also routes Pi's own models through prism**: it mirrors
   Pi's catalog into `models.json` with each built-in Anthropic and OpenAI
@@ -627,6 +627,17 @@ Pi gets two extras:
   items, which the gateway rejects ("The 'configuration_update' item type
   is not supported with this model"); without it Pi sends
   `reasoning.effort`, so the level you pick still applies.
+- **Chat/completions-only models get their thinking levels.** Pi's
+  catalog doesn't describe Kimi or GLM, so the first time prism adds one
+  it asks the gateway which `reasoning_effort` values make it think, one
+  short request per level, and offers only those in Pi's `/thinking`.
+  On 2026-11-29 that was `high` alone for both, so Pi's default level
+  (`medium`) runs them at `high` unless you pick `off`. A model it
+  couldn't ask is left out with a warning and asked again next time. A
+  normal run leaves an entry already there alone; `--overwrite` keeps the
+  levels of one that has them and asks about one with no recorded answer.
+  To re-ask without `--overwrite`, delete the entry and run `prism setup
+  pi` again.
 
 `--anthropic-model` / `--openai-model` narrow the rerouting of Pi's own
 models to one id. Launch with `prism exec pi` after a narrowed or

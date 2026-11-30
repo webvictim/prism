@@ -76,12 +76,16 @@ func viaPrismRouteOf(providerID string) (string, bool) {
 func viaPrismModelName(model string) string { return model + " via prism" }
 
 // viaPrismSource is what the config writers need: the cluster's model
-// names, and a way to learn an OpenAI model's route.
+// names, and a way to learn an OpenAI model's route and, for a
+// chat/completions-only model, which thinking levels it has.
 type viaPrismSource struct {
 	Anthropic []string
 	OpenAI    []string
 	Probe     func(model string) (string, error)
-	Warn      io.Writer
+	// Thinking reports which of piThinkingLevels make a
+	// chat/completions-only model think. Nil means don't ask.
+	Thinking func(model string) (map[string]bool, error)
+	Warn     io.Writer
 }
 
 // newViaPrismSource lists the models of the cluster's two LLM apps, by the
@@ -89,6 +93,8 @@ type viaPrismSource struct {
 func newViaPrismSource(apps []tshwrap.App, port int, warn io.Writer) viaPrismSource {
 	s := viaPrismSource{Warn: warn, Probe: func(model string) (string, error) {
 		return probeOpenAIRoute(port, model)
+	}, Thinking: func(model string) (map[string]bool, error) {
+		return probeChatThinking(port, model)
 	}}
 	for _, a := range llmApps(apps) {
 		var names []string
@@ -190,6 +196,81 @@ func probeOpenAIRoute(port int, model string) (string, error) {
 		return routeChat, nil
 	}
 	return routeResponses, nil
+}
+
+// piThinkingLevels are Pi's thinking levels above off, in Pi's order.
+var piThinkingLevels = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+
+// thinkingProbePrompt takes a little working out, so a model thinks
+// about it at a level where it thinks at all.
+const thinkingProbePrompt = "A shop sells pens at 3 for $2. How much do 18 pens cost? Reply with just the amount."
+
+// probeChatThinking asks the gateway, through the router, which
+// reasoning_effort values make a chat/completions-only model think: one
+// short request per level in piThinkingLevels. A level counts when a
+// readable 200 reply carries reasoning; a 400 (the gateway refusing the
+// level) or a readable 200 without reasoning doesn't. Kimi K2.5 and GLM-5
+// think only at "high" (2026-11-29): "minimal", "xhigh" and "max" are
+// refused, "low" and "medium" accepted and ignored. Anything else (a
+// rate limit, a 404, a 5xx, another status, an unreadable reply) is no
+// answer, so it is an error and the model is asked again next time, as
+// with probeOpenAIRoute. It runs when a model is first added (an entry's
+// levels survive --overwrite); a 64-token reply limit still shows the
+// reasoning.
+func probeChatThinking(port int, model string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, level := range piThinkingLevels {
+		body, _ := json.Marshal(map[string]any{
+			"model":            model,
+			"messages":         []map[string]string{{"role": "user", "content": thinkingProbePrompt}},
+			"max_tokens":       64,
+			"reasoning_effort": level,
+		})
+		thinks, err := chatThinksAt(port, body)
+		if err != nil {
+			return nil, fmt.Errorf("reasoning_effort %s: %w", level, err)
+		}
+		if thinks {
+			out[level] = true
+		}
+	}
+	return out, nil
+}
+
+func chatThinksAt(port int, body []byte) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", port), bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusBadRequest {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("the router answered %d: %s", resp.StatusCode, bytes.TrimSpace(reply))
+	}
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Reasoning        string `json:"reasoning"`
+				ReasoningContent string `json:"reasoning_content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(reply, &parsed); err != nil || len(parsed.Choices) == 0 {
+		return false, fmt.Errorf("unreadable reply: %.200s", bytes.TrimSpace(reply))
+	}
+	m := parsed.Choices[0].Message
+	return m.Reasoning != "" || m.ReasoningContent != "", nil
 }
 
 // configModelApps is the model list for an explicit config command: a

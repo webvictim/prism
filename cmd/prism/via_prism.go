@@ -120,7 +120,10 @@ func (s viaPrismSource) place(known map[string]string) map[string]string {
 	var wg sync.WaitGroup
 	for _, m := range s.OpenAI {
 		if r, ok := known[m]; ok && r != routeMessages {
+			// Probes started earlier in this loop may be writing out.
+			mu.Lock()
 			out[m] = r
+			mu.Unlock()
 			continue
 		}
 		wg.Add(1)

@@ -34,6 +34,12 @@ call out when more than that is needed.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
+- **A data race while adding models.** When the cluster listed a model
+  new to the config before one already in it, `prism setup` and launches
+  recorded the known model without the lock the probes take. Go's race
+  detector flags it; in practice the probe's round trip to the gateway
+  makes the two writes unlikely to meet, but Go stops a process whose map
+  writes do.
 
 ## [v0.5.0] — 2026-11-23
 

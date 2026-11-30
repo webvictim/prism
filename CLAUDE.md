@@ -546,9 +546,10 @@ It must be `ANTHROPIC_AUTH_TOKEN`, not `ANTHROPIC_API_KEY`: an env API
 key is untrusted until approved, and raises a "Detected a custom API key
 … use this API key?" onboarding step whose pre-selected answer is "No
 (recommended)", which lands the user in the browser login flow. The
-token path has no such gate. That's also why `opencode`/`pi` keep the
-dummy `ANTHROPIC_API_KEY` and `claude` doesn't — those tools need a key
-to list a provider's models, and neither shows that prompt.
+token path has no such gate. That's also why `opencode` keeps the
+dummy `ANTHROPIC_API_KEY` and `claude` doesn't — OpenCode needs a key to
+list a provider's models, and doesn't show that prompt. Pi gets no dummy
+key at all: with one it lists the provider's whole catalog.
 
 ### Managed settings that pin sign-ins
 
@@ -1491,6 +1492,23 @@ setup can be rate limited; those models are added on a later run.
 **`prism pi` also routes Pi's own models** (kept by decision alongside the
 "via prism" entries): it mirrors Pi's catalog for the built-in anthropic
 and openai providers and writes them back with only `baseUrl` repointed.
+**The mirror has no key unless `pi_route_own_models` is set** (or the
+provider is narrowed to one id). Pi hides a provider's models without a
+key, and with one it lists the provider's whole catalog (59 models across
+both with Pi 1.7.0) while the cluster serves a handful; the rest fail
+with "requested model ... is not supported". Keyless, the mirror shows up
+only when Pi's environment has a key for that provider (`prism env`
+exports `OPENAI_API_KEY`, and `ANTHROPIC_AUTH_TOKEN` when Claude Code gets
+the gateway token), and then it keeps those requests on prism instead of
+the vendor. Pi refreshes a built-in catalog on its own only when it has a
+key for the provider, so `prism pi` runs `pi update --models` with
+prism's keys itself, at most once per `piCatalogMaxAge` (a day) as
+recorded in prism's config directory, one `pi-catalog-refreshed-<hash>`
+file per Pi directory (not models-store.json's mtime, which Pi bumps for
+other providers), unless Pi runs offline. A refresh took 0.6 to 0.8 s; at
+5 s Pi is interrupted and killed a second later, since it writes
+models-store.json in place. A failed refresh only warns, and is recorded
+so the next try is a day later. `prism setup pi` doesn't refresh.
 Only chat models are mirrored (`piChatModel`: `type` is `chat` or
 unset), since an override replaces every model of its id and a copied
 classifier would hide the chat model of the same id.
@@ -1498,7 +1516,8 @@ classifier would hide the chat model of the same id.
 intercepts nothing — which is why the catalog is copied rather than
 invented. Other custom providers in `models.json` (llama-swap) are
 preserved. `--anthropic-model` / `--openai-model` narrow that rerouting to
-one id; launch a narrowed or `--overwrite` config with `prism exec pi`.
+one id, under the key, so Pi lists the provider's whole catalog; launch a
+narrowed or `--overwrite` config with `prism exec pi`.
 
 - "via prism" entries copy Pi's registry metadata for the id when it has
   one (its chat entry, by `piChatModel`: the catalog can list an id
@@ -1512,10 +1531,12 @@ one id; launch a narrowed or `--overwrite` config with `prism exec pi`.
   gateway capability, not a model quirk — verified for GPT-6 Luna and 6.1
   Sol, including `:high`.
 - On a fresh install, or when either provider is absent from the catalog,
-  `prism pi` runs `pi update --models` first. `toolEnv` supplies dummy
-  Anthropic and OpenAI keys so both catalogs are available; entries also
-  carry `"apiKey": "teleport"`, since Pi hides a provider's models without
-  one. `PI_CODING_AGENT_DIR` is honoured, expanded with `expandHome`.
+  `prism pi` runs `pi update --models` first. Pi fetches a built-in
+  provider's catalog only when the provider has a key (Pi 1.7.0), so the
+  refresh runs with dummy keys (`piCatalogEnv`); a refresh without them
+  keeps the catalogs already there. Pi itself gets none from `toolEnv`.
+  prism's entries carry `"apiKey": "teleport"`, since Pi hides a
+  provider's models without one. `PI_CODING_AGENT_DIR` is honoured, expanded with `expandHome`.
 - **Setup is `prism setup <tool>`, never `prism <tool> <word>`.**
   Everything after `prism <tool>` belongs to the tool: `prism pi config`
   hid Pi's own `pi config` TUI from v0.1.12 until `prism setup`

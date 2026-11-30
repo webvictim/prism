@@ -294,7 +294,7 @@ func TestWritePiModelsConfigAddsViaPrismProviders(t *testing.T) {
 	})
 	src, probed := fakeVia([]string{"anthropic-model", "claude-new"}, []string{"kimi"}, "kimi")
 
-	res, err := writePiModelsConfig(piDir, 7331, "", "", src, false)
+	res, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,14 +326,14 @@ func TestWritePiModelsConfigAddsViaPrismProviders(t *testing.T) {
 	}
 
 	*probed = nil
-	if _, err := writePiModelsConfig(piDir, 7331, "", "", src, false); err != nil {
+	if _, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(*probed) != 0 {
 		t.Errorf("second run re-probed %v", *probed)
 	}
 
-	res, err = writePiModelsConfig(piDir, 7331, "", "", src, true)
+	res, err = writePiModelsConfig(piDir, 7331, false, "", "", src, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +364,50 @@ func TestPiForGatewayDropsMidConvoEffort(t *testing.T) {
 	}
 	if compat["supportsMidConvoEffort"] != true {
 		t.Error("the registry's own compat map was modified")
+	}
+}
+
+// The mirror of Pi's own models gets prism's key only when asked for: all
+// of it with pi_route_own_models, a provider narrowed to one id always.
+// Without a key Pi lists those models only when its environment has one.
+func TestWritePiModelsConfigKeysPiOwnModelsOnlyWhenAsked(t *testing.T) {
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	src, _ := fakeVia([]string{"anthropic-model"}, nil)
+	keys := func(t *testing.T, res piResult) map[string]any {
+		t.Helper()
+		cfg, _ := loadPiConfig(res.Path)
+		providers := cfg["providers"].(map[string]any)
+		out := map[string]any{}
+		for _, p := range []string{piAnthropic, piOpenAI} {
+			entry := providers[p].(map[string]any)
+			out[p] = entry["apiKey"]
+		}
+		return out
+	}
+
+	res, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(t, res); got[piAnthropic] != nil || got[piOpenAI] != nil || len(res.Keyed) != 0 {
+		t.Errorf("default: keys = %v, keyed = %v; want none", got, res.Keyed)
+	}
+
+	res, err = writePiModelsConfig(piDir, 7331, true, "", "", src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(t, res); got[piAnthropic] != "teleport" || got[piOpenAI] != "teleport" {
+		t.Errorf("pi_route_own_models: keys = %v, want teleport on both", got)
+	}
+
+	res, err = writePiModelsConfig(piDir, 7331, false, "anthropic-model", "", src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(t, res); got[piAnthropic] != "teleport" || got[piOpenAI] != nil || res.Hijacked[piAnthropic] != 1 {
+		t.Errorf("--anthropic-model: keys = %v, hijacked = %v; want only anthropic keyed, with one model", got, res.Hijacked)
 	}
 }
 

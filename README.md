@@ -612,16 +612,28 @@ from the daemon's cached model list so a launch never waits on the
 cluster. Plain `opencode` or `pi` work too once the entries exist, as long
 as prism is running.
 
-Pi gets two extras:
+Pi gets these extras:
 
-- **`prism pi` also routes Pi's own models through prism**: it mirrors
-  Pi's catalog into `models.json` with each built-in Anthropic and OpenAI
-  entry's `baseUrl` pointed at the router, so whichever model you pick
-  goes through prism. Each `via prism` entry copies Pi's metadata (cost,
-  context window, capabilities) for its id when Pi's catalog has it. On a
-  fresh Pi install it first runs `pi update --models` to populate the
-  catalog, and stops rather than starting Pi with direct vendor routes if
-  that fails. `PI_CODING_AGENT_DIR` is respected.
+- **Each `via prism` entry copies Pi's metadata** (cost, context window,
+  capabilities) for its id when Pi's catalog has it. On a fresh Pi
+  install `prism pi` first runs `pi update --models` to populate the
+  catalog, and stops if that fails. `PI_CODING_AGENT_DIR` is respected.
+- **Pi's own `anthropic` and `openai` models route through prism too.**
+  `prism setup pi` and `prism pi` copy Pi's catalog for both into
+  `models.json` with each entry's `baseUrl` pointed at the router. The
+  copy has no key, and `prism pi` and `prism exec pi` give Pi none, so
+  Pi lists only the "via prism" models. In a shell where Pi does have a
+  key, Pi lists that provider's own models too, and they go through prism
+  instead of to the vendor; `eval "$(prism env)"` gives it one for OpenAI,
+  and for Anthropic when it exports `ANTHROPIC_AUTH_TOKEN`. `prism config
+  set pi_route_own_models true` puts prism's dummy key on the copy so Pi
+  always lists it: 59 models across both providers with Pi 1.7.0, of
+  which the cluster serves only the ones `prism models` lists. The rest
+  fail with "requested model ... is not supported". Pi refreshes these
+  catalogs on its own only when it has a key for them, so `prism pi`
+  refreshes them itself, at most once a day and for at most 5 seconds,
+  unless Pi runs offline (`--offline`, `PI_OFFLINE`). `prism setup pi`
+  doesn't refresh them.
 - **Mid-conversation effort is turned off** on the OpenAI entries prism
   writes. With it on, Pi sends the thinking level as `configuration_update`
   items, which the gateway rejects ("The 'configuration_update' item type
@@ -629,9 +641,10 @@ Pi gets two extras:
   `reasoning.effort`, so the level you pick still applies.
 
 `--anthropic-model` / `--openai-model` narrow the rerouting of Pi's own
-models to one id. Launch with `prism exec pi` after a narrowed or
-`--overwrite` setup to keep it, since `prism pi` restores every catalog
-model.
+models to one id, under prism's key, so Pi lists that provider's whole
+catalog and only the one id goes through prism. Launch with `prism exec
+pi` after a narrowed or `--overwrite` setup to keep it, since `prism pi`
+restores every catalog model.
 
 `prism setup pi` used to be `prism pi config`, which hid Pi's own `pi
 config`. The old spelling still works for now, with a notice; until it
@@ -736,7 +749,7 @@ Two limitations worth knowing:
 | `prism setup opencode [--overwrite]` | Add a "via prism" model to OpenCode's config for every model the cluster serves. `--overwrite` replaces its providers with prism's only. See [OpenCode and Pi](#opencode-and-pi-integration). |
 | `prism setup pi [--overwrite]` | The same for Pi, plus routing Pi's own models through prism; `--anthropic-model` / `--openai-model` narrow that part to one id. |
 | `prism setup statusline [--remove]` | Show the tenant's quota in statusline. |
-| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_test_model, openai_test_model, quota_limits, statusline_auto). |
+| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_test_model, openai_test_model, quota_limits, statusline_auto, pi_route_own_models). |
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |
 | `prism tbot status` | Validate the tbot working directory. |

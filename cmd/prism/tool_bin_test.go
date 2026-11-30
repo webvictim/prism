@@ -72,15 +72,24 @@ func TestToolBinOverrideGetsPATHSetup(t *testing.T) {
 				if len(runs) != 2 || !slices.Equal(runs[0].args, []string{"update", "--models"}) {
 					t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
 				}
-				if got, _ := envValue(runs[1].env, "ANTHROPIC_API_KEY"); got != "teleport" {
-					t.Errorf("ANTHROPIC_API_KEY = %q, want the dummy key", got)
+				// The catalog refresh gets the dummy keys and Pi doesn't: a key
+				// makes Pi list that provider's whole catalog.
+				for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
+					if got, _ := envValue(runs[0].env, key); got != "teleport" {
+						t.Errorf("update --models: %s = %q, want the dummy key", key, got)
+					}
+					if got, found := envValue(runs[1].env, key); found {
+						t.Errorf("launch: %s = %q, want it unset", key, got)
+					}
 				}
+				// The mirror of Pi's own models carries no key.
 				b, err := os.ReadFile(filepath.Join(sb.piDir, "models.json"))
 				if err != nil {
 					t.Fatalf("models.json was not written: %v", err)
 				}
 				var cfg struct {
 					Providers map[string]struct {
+						APIKey string `json:"apiKey"`
 						Models []struct {
 							BaseURL string `json:"baseUrl"`
 						} `json:"models"`
@@ -90,9 +99,9 @@ func TestToolBinOverrideGetsPATHSetup(t *testing.T) {
 					t.Fatal(err)
 				}
 				for provider, want := range map[string]string{piAnthropic: router, piOpenAI: router + "/v1"} {
-					models := cfg.Providers[provider].Models
-					if len(models) != 1 || models[0].BaseURL != want {
-						t.Errorf("%s models = %+v, want one at %s", provider, models, want)
+					p := cfg.Providers[provider]
+					if p.APIKey != "" || len(p.Models) != 1 || p.Models[0].BaseURL != want {
+						t.Errorf("%s = %+v, want no key and one model at %s", provider, p, want)
 					}
 				}
 			},
@@ -139,6 +148,46 @@ func TestToolBinOverrideGetsPATHSetup(t *testing.T) {
 			}
 			tt.check(t, sb, fromOverride)
 		})
+	}
+}
+
+// With pi_route_own_models on, `prism pi` routes Pi's own models at
+// launch, still without handing Pi the dummy keys.
+func TestPiLaunchRoutesOwnModelsWhenAsked(t *testing.T) {
+	const router = "http://127.0.0.1:7399"
+	sb := newToolSandbox(t, "pi")
+	if err := config.Save(&config.Config{ClaudeAuth: claudeAuthToken, PiRouteOwnModels: true}); err != nil {
+		t.Fatal(err)
+	}
+	runs := sb.launch(t, cmdPi, []string{"-p", "say hi"})
+	if len(runs) != 2 {
+		t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
+	}
+	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
+		if got, found := envValue(runs[1].env, key); found {
+			t.Errorf("launch: %s = %q, want it unset", key, got)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(sb.piDir, "models.json"))
+	if err != nil {
+		t.Fatalf("models.json was not written: %v", err)
+	}
+	var cfg struct {
+		Providers map[string]struct {
+			APIKey string `json:"apiKey"`
+			Models []struct {
+				BaseURL string `json:"baseUrl"`
+			} `json:"models"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for provider, want := range map[string]string{piAnthropic: router, piOpenAI: router + "/v1"} {
+		p := cfg.Providers[provider]
+		if p.APIKey != "teleport" || len(p.Models) != 1 || p.Models[0].BaseURL != want {
+			t.Errorf("%s = %+v, want the dummy key and one model at %s", provider, p, want)
+		}
 	}
 }
 

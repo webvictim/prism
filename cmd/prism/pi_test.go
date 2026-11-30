@@ -5,8 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/webvictim/prism/internal/config"
 )
 
 func TestMergePiProvidersPreservesOtherProviders(t *testing.T) {
@@ -97,8 +102,11 @@ func TestPreparePiForLaunchBootstrapsAndPreservesCustomProviders(t *testing.T) {
 	}
 
 	refreshes := 0
-	err := preparePiForLaunch(piDir, 7444, nil, func() error {
+	err := preparePiForLaunch(piDir, 7444, false, false, filepath.Join(t.TempDir(), "marker"), nil, func(routine bool) error {
 		refreshes++
+		if routine {
+			t.Error("a missing catalog got a routine refresh")
+		}
 		writePiStoreFixture(t, piDir)
 		return nil
 	})
@@ -138,8 +146,8 @@ func TestPreparePiForLaunchBootstrapsAndPreservesCustomProviders(t *testing.T) {
 		if !ok {
 			t.Fatalf("provider %q missing from generated config", provider)
 		}
-		if got := entry["apiKey"]; got != "teleport" {
-			t.Errorf("%s apiKey = %v, want teleport", provider, got)
+		if got, ok := entry["apiKey"]; ok {
+			t.Errorf("%s apiKey = %v, want none without pi_route_own_models", provider, got)
 		}
 		models, ok := entry["models"].([]any)
 		if !ok || len(models) != 1 {
@@ -152,25 +160,59 @@ func TestPreparePiForLaunchBootstrapsAndPreservesCustomProviders(t *testing.T) {
 	}
 }
 
-func TestPreparePiForLaunchUsesExistingCatalog(t *testing.T) {
-	piDir := t.TempDir()
-	writePiStoreFixture(t, piDir)
-
-	refreshes := 0
-	if err := preparePiForLaunch(piDir, 7331, nil, func() error {
-		refreshes++
-		return errors.New("unexpected refresh")
-	}); err != nil {
-		t.Fatalf("preparePiForLaunch: %v", err)
-	}
-	if refreshes != 0 {
-		t.Fatalf("catalog refreshes = %d, want 0", refreshes)
+// Pi refreshes its built-in catalogs on its own only with a key, so a
+// launch refreshes them for it at most once a day, as recorded in prism's
+// marker file. A failure only warns, and is recorded too, so the next
+// launch doesn't try again straight away.
+func TestPreparePiForLaunchRefreshesOncePerDay(t *testing.T) {
+	for _, tt := range []struct {
+		name              string
+		lastTry           time.Duration // 0: never
+		routeOwn, offline bool
+		want              int
+	}{
+		{"never refreshed", 0, false, false, 1},
+		{"last tried a day ago", 25 * time.Hour, false, false, 1},
+		{"last tried an hour ago", time.Hour, false, false, 0},
+		{"offline", 0, false, true, 0},
+		{"pi_route_own_models, so Pi refreshes it itself", 0, true, false, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			piDir := t.TempDir()
+			writePiStoreFixture(t, piDir)
+			marker := filepath.Join(t.TempDir(), piCatalogMarkerFile)
+			if tt.lastTry != 0 {
+				if err := os.WriteFile(marker, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				then := time.Now().Add(-tt.lastTry)
+				if err := os.Chtimes(marker, then, then); err != nil {
+					t.Fatal(err)
+				}
+			}
+			refreshes := 0
+			if err := preparePiForLaunch(piDir, 7331, tt.routeOwn, tt.offline, marker, nil, func(routine bool) error {
+				refreshes++
+				if !routine {
+					t.Error("an existing catalog got a bootstrap refresh")
+				}
+				return errors.New("no network")
+			}); err != nil {
+				t.Fatalf("preparePiForLaunch: %v", err)
+			}
+			if refreshes != tt.want {
+				t.Errorf("catalog refreshes = %d, want %d", refreshes, tt.want)
+			}
+			if tt.want == 1 && piCatalogRefreshDue(marker) {
+				t.Error("the failed refresh wasn't recorded, so the next launch would try again")
+			}
+		})
 	}
 }
 
 func TestPreparePiForLaunchRejectsIncompleteRefresh(t *testing.T) {
 	piDir := t.TempDir()
-	err := preparePiForLaunch(piDir, 7331, nil, func() error {
+	err := preparePiForLaunch(piDir, 7331, false, false, "", nil, func(bool) error {
 		store := map[string]piStoreProvider{
 			piOpenAI: {Models: []map[string]any{{"id": "openai-model"}}},
 		}
@@ -179,6 +221,123 @@ func TestPreparePiForLaunchRejectsIncompleteRefresh(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("preparePiForLaunch accepted a catalog without Anthropic models")
+	}
+}
+
+// An earlier prism wrote its mirror under its key. A launch rewrites it
+// without one and leaves other providers alone.
+func TestPreparePiForLaunchDropsTheKeyFromAnEarlierMirror(t *testing.T) {
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	llama := map[string]any{"baseUrl": "http://127.0.0.1:9292/v1", "models": []any{}}
+	writeJSONFixture(t, filepath.Join(piDir, "models.json"), map[string]any{
+		"providers": map[string]any{
+			"llama-swap": llama,
+			piOpenAI: map[string]any{
+				"apiKey": "teleport",
+				"models": []any{map[string]any{"id": "openai-model", "baseUrl": "http://127.0.0.1:7331/v1"}},
+			},
+		},
+	})
+
+	if err := preparePiForLaunch(piDir, 7331, false, true, "", nil, func(bool) error {
+		return errors.New("unexpected refresh")
+	}); err != nil {
+		t.Fatalf("preparePiForLaunch: %v", err)
+	}
+	cfg, err := loadPiConfig(filepath.Join(piDir, "models.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := cfg["providers"].(map[string]any)
+	for provider, url := range map[string]string{piAnthropic: "http://127.0.0.1:7331", piOpenAI: "http://127.0.0.1:7331/v1"} {
+		entry, _ := providers[provider].(map[string]any)
+		models, _ := entry["models"].([]any)
+		if entry == nil || entry["apiKey"] != nil || len(models) != 1 || models[0].(map[string]any)["baseUrl"] != url {
+			t.Errorf("%s = %v, want the mirror at %s without a key", provider, entry, url)
+		}
+	}
+	if !reflect.DeepEqual(providers["llama-swap"], llama) {
+		t.Errorf("llama-swap changed: %v", providers["llama-swap"])
+	}
+}
+
+// A routine refresh that gets no answer gives up at the timeout.
+func TestRoutinePiRefreshGivesUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stub")
+	}
+	stub := filepath.Join(t.TempDir(), "pi")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\ntrap '' INT\nexec sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := piCatalogRefreshTimeout
+	piCatalogRefreshTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { piCatalogRefreshTimeout = old })
+
+	start := time.Now()
+	err := refreshPiModelCatalog(stub, nil, true)
+	if err == nil || !strings.Contains(err.Error(), "no answer within") {
+		t.Errorf("err = %v, want a timeout", err)
+	}
+	// The stub ignores the interrupt, so this also covers the kill after
+	// piCatalogStopGrace.
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("took %s, want about the timeout plus the stop grace", took)
+	}
+}
+
+func TestPiOffline(t *testing.T) {
+	for _, tt := range []struct {
+		args, env []string
+		want      bool
+	}{
+		{nil, []string{"PATH=/bin"}, false},
+		{[]string{"--offline", "-p", "hi"}, nil, true},
+		{nil, []string{"PI_OFFLINE=1"}, true},
+		// Pi's model runtime only asks whether PI_OFFLINE is set.
+		{nil, []string{"PI_OFFLINE=0"}, true},
+	} {
+		if got := piOffline(tt.args, tt.env); got != tt.want {
+			t.Errorf("piOffline(%q, %q) = %v, want %v", tt.args, tt.env, got, tt.want)
+		}
+	}
+}
+
+// The catalog refresh gets the dummy keys Pi itself no longer does.
+func TestPiCatalogEnvHasDummyKeys(t *testing.T) {
+	env := piCatalogEnv(toolEnv("pi", 7331, false, "", claudeAuthPlan{}, []string{"PATH=/bin"}))
+	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
+		if got, _ := envValue(env, key); got != "teleport" {
+			t.Errorf("%s = %q, want teleport", key, got)
+		}
+	}
+	if got, _ := envValue(env, "PATH"); got != "/bin" {
+		t.Errorf("PATH = %q, want the inherited /bin", got)
+	}
+}
+
+func TestPiRouteOwnModelsConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for value, want := range map[string]bool{"true": true, "1": true, "on": true, "false": false, "0": false, "off": false} {
+		if err := configSet("pi_route_own_models", value); err != nil {
+			t.Fatal(err)
+		}
+		if cfg, err := config.Load(); err != nil || cfg.PiRouteOwnModels != want {
+			t.Errorf("pi_route_own_models %s: config = %+v, %v; want %v", value, cfg, err, want)
+		}
+	}
+	if err := configSet("pi_route_own_models", "maybe"); err == nil {
+		t.Error("accepted an invalid boolean")
+	}
+	if err := configSet("pi_route_own_models", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := configUnset("pi_route_own_models"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := config.Load(); err != nil || cfg.PiRouteOwnModels {
+		t.Errorf("unset left %+v, %v; want it off", cfg, err)
 	}
 }
 

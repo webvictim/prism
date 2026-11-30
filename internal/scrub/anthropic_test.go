@@ -83,7 +83,7 @@ func TestAnthropicPreservesAPIHeaders(t *testing.T) {
 }
 
 func TestAnthropicStripsUnsupportedFields(t *testing.T) {
-	body := `{"model":"claude-3","messages":[],"metadata":{"user":"x"},"context_management":{},"thinking":{"type":"enabled"},"diagnostics":{},"output_config":{"effort":"high"},"fallbacks":[{"model":"claude-fallback"}],"max_tokens":100}`
+	body := `{"model":"claude-3","messages":[],"metadata":{"user":"x"},"context_management":{},"diagnostics":{},"fallbacks":[{"model":"claude-fallback"}],"max_tokens":100}`
 	gotBody, _ := anthropicPOST(t, body)
 
 	for _, field := range anthropicStripFields {
@@ -94,6 +94,118 @@ func TestAnthropicStripsUnsupportedFields(t *testing.T) {
 	if gotBody["model"] != "claude-3" {
 		t.Error("model field was unexpectedly modified")
 	}
+}
+
+// The thinking level reaches the gateway; the parts of thinking and
+// output_config it rejects don't.
+func TestAnthropicPassesThinkingLevel(t *testing.T) {
+	for _, tt := range []struct {
+		name               string
+		thinking, oc, want string // JSON; "" means absent
+		wantOC             string
+	}{
+		{name: "pi's adaptive thinking and effort",
+			thinking: `{"type":"adaptive","display":"summarized"}`, oc: `{"effort":"max"}`,
+			want: `{"type":"adaptive","display":"summarized"}`, wantOC: `{"effort":"max"}`},
+		{name: "Claude Code's omitted display",
+			thinking: `{"type":"adaptive","display":"omitted"}`, oc: `{"effort":"xhigh"}`,
+			want: `{"type":"adaptive","display":"omitted"}`, wantOC: `{"effort":"xhigh"}`},
+		{name: "disabled passes",
+			thinking: `{"type":"disabled"}`, want: `{"type":"disabled"}`},
+		{name: "disabled loses a display, which the gateway rejects with it",
+			thinking: `{"type":"disabled","display":"summarized"}`, want: `{"type":"disabled"}`},
+		{name: "a thinking that isn't an object is dropped",
+			thinking: `"adaptive"`},
+		{name: "a null thinking is dropped",
+			thinking: `null`},
+		{name: "an output_config that isn't an object is dropped",
+			oc: `"high"`},
+		{name: "a display the gateway rejects is dropped",
+			thinking: `{"type":"adaptive","display":"updates"}`, want: `{"type":"adaptive"}`},
+		{name: "an unknown thinking key is dropped",
+			thinking: `{"type":"adaptive","block_binding":"x"}`, want: `{"type":"adaptive"}`},
+		{name: "type enabled drops the whole object",
+			thinking: `{"type":"enabled","budget_tokens":2000}`},
+		{name: "task_budget is dropped, effort kept",
+			oc: `{"effort":"high","task_budget":{"type":"tokens","total":20000}}`, wantOC: `{"effort":"high"}`},
+		{name: "an output_config with nothing accepted is dropped",
+			oc: `{"task_budget":{"type":"tokens","total":20000}}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `{"model":"claude-opus-5-5","messages":[],"max_tokens":100`
+			if tt.thinking != "" {
+				body += `,"thinking":` + tt.thinking
+			}
+			if tt.oc != "" {
+				body += `,"output_config":` + tt.oc
+			}
+			gotBody, _ := anthropicPOST(t, body+"}")
+			for _, f := range []struct{ key, want string }{{"thinking", tt.want}, {"output_config", tt.wantOC}} {
+				got, present := gotBody[f.key]
+				if f.want == "" {
+					if present {
+						t.Errorf("%s = %v, want it dropped", f.key, got)
+					}
+					continue
+				}
+				var want any
+				if err := json.Unmarshal([]byte(f.want), &want); err != nil {
+					t.Fatal(err)
+				}
+				if gotJSON, _ := json.Marshal(got); string(gotJSON) != mustJSON(t, want) {
+					t.Errorf("%s = %s, want %s", f.key, gotJSON, f.want)
+				}
+			}
+		})
+	}
+}
+
+// A body whose thinking and output_config are already what the gateway
+// takes passes through byte for byte, like any clean body.
+func TestAnthropicLeavesAcceptedThinkingUntouched(t *testing.T) {
+	body := `{"model":"claude-opus-5-5","messages":[],"max_tokens":100,"stream":true,"thinking":{"type":"adaptive","display":"omitted"},"output_config":{"effort":"xhigh"}}`
+	var gotRaw []byte
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotRaw, _ = io.ReadAll(r.Body)
+	})
+	req := httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	AnthropicMiddleware(next, testLogger, false).ServeHTTP(httptest.NewRecorder(), req)
+	if string(gotRaw) != body {
+		t.Errorf("body was rewritten:\n got: %s\nwant: %s", gotRaw, body)
+	}
+}
+
+// When prism caps a non-streaming max_tokens, thinking shares the cap
+// with the answer, so the client's effort is dropped.
+func TestAnthropicCapDropsEffort(t *testing.T) {
+	gotBody, _ := anthropicPOST(t, `{"model":"claude-opus-5-5","messages":[],"max_tokens":32000,"thinking":{"type":"adaptive"},"output_config":{"effort":"xhigh"}}`)
+	if gotBody["max_tokens"] != float64(NonStreamMaxTokensCap) {
+		t.Errorf("max_tokens = %v, want the cap", gotBody["max_tokens"])
+	}
+	if oc, present := gotBody["output_config"]; present {
+		t.Errorf("output_config = %v, want the effort dropped with the cap", oc)
+	}
+	if gotBody["thinking"] == nil {
+		t.Error("thinking was dropped too")
+	}
+	low, _ := anthropicPOST(t, `{"model":"claude-opus-5-5","messages":[],"max_tokens":32000,"output_config":{"effort":"low"}}`)
+	if oc, _ := low["output_config"].(map[string]any); oc["effort"] != "low" {
+		t.Errorf("capped low effort = %v, want it kept: dropping it would raise it to the default", low["output_config"])
+	}
+	streamed, _ := anthropicPOST(t, `{"model":"claude-opus-5-5","messages":[],"max_tokens":32000,"stream":true,"output_config":{"effort":"xhigh"}}`)
+	if oc, _ := streamed["output_config"].(map[string]any); oc["effort"] != "xhigh" {
+		t.Errorf("streaming output_config = %v, want the effort kept", streamed["output_config"])
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func TestAnthropicStripsConfiguredFields(t *testing.T) {

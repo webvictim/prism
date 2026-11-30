@@ -233,8 +233,27 @@ The cluster's Anthropic gateway is Bedrock-backed. The shared scrub
 package (`internal/scrub/anthropic.go`) mutates `/v1/messages`
 requests, identically for the router and the MITM forward proxy:
 
+- **Trims `thinking` and `output_config`** to what the gateway accepts,
+  so the thinking level a client picks reaches the model: `thinking` of
+  type `adaptive` with `display` `summarized` or `omitted`, `thinking` of
+  type `disabled` alone, and `output_config.effort`. Checked 2026-11-29
+  against claude-opus-5-5 and claude-sonnet-5: the gateway rejects display
+  `updates`, a display on `disabled`, and `output_config.task_budget`;
+  claude-opus-5-5 refuses `disabled` and both refuse type `enabled`, as
+  Anthropic's API does for adaptive-only models. prism drops a thinking
+  object of type `enabled` (or any other) whole, so on a cluster serving
+  older models their thinking budget still doesn't reach them. A capped
+  non-streaming request also loses an effort above `medium`, since
+  thinking shares the 8192-token cap with the answer. Both fields used to be stripped
+  outright, so neither Pi's thinking level nor Claude Code's effort
+  reached the model. Claude Code also puts an `output_config` inside a
+  message (a mid-conversation effort change), which the gateway rejects;
+  prism leaves messages alone, and in the requests captured on 2026-11-29
+  Claude Code's retry dropped it. For the same reason `piForGateway` turns
+  off `supportsMidConvoEffort` on every entry prism writes, Claude ones
+  included: with it, Pi sends the level inside `role: "system"` messages.
 - **Strips top-level fields**: `metadata`, `context_management`,
-  `thinking`, `diagnostics`, `output_config`, `fallbacks`. Pi sends
+  `diagnostics`, `fallbacks`. Pi sends
   `fallbacks` for models with refusal fallbacks, but the Bedrock-backed
   gateway does not support Anthropic's server-side fallback beta. Add new
   fields to `anthropicStripFields` when a client feature breaks; as a
@@ -1522,11 +1541,14 @@ one id; launch a narrowed or `--overwrite` config with `prism exec pi`.
   `baseUrl`/`api`/`provider`, which the provider supplies.
 - **`piForGateway` turns off `compat.supportsMidConvoEffort`** on every
   entry prism writes, kept ones included. With it, Pi carries the thinking
-  level in `configuration_update` input items, which the gateway rejects
-  ("The 'configuration_update' item type is not supported with this
-  model"); without it Pi sends `reasoning.effort`, which it accepts. A
-  gateway capability, not a model quirk — verified for GPT-6 Luna and 6.1
-  Sol, including `:high`.
+  level in `configuration_update` input items to OpenAI models, which the
+  gateway rejects ("The 'configuration_update' item type is not supported
+  with this model"), and to Claude models it sends effort `low` at the top
+  and the real level in a `role: "system"` message's `output_config`,
+  which the gateway rejects too. Without it Pi sends `reasoning.effort` or
+  `output_config.effort`, which it accepts. A gateway capability, not a
+  model quirk — verified for GPT-6 Luna and 6.1 Sol, including `:high`,
+  and from a captured request for claude-opus-5-5 (2026-11-29).
 - On a fresh install, or when either provider is absent from the catalog,
   `prism pi` runs `pi update --models` first. `toolEnv` supplies dummy
   Anthropic and OpenAI keys so both catalogs are available; entries also

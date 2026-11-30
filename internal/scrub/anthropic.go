@@ -26,11 +26,30 @@ const NonStreamMaxTokensCap = 8192
 var anthropicStripFields = []string{
 	"metadata",
 	"context_management",
-	"thinking",
 	"diagnostics",
-	"output_config",
 	"fallbacks",
 }
+
+// thinking and output_config carry the thinking level, so they pass
+// through with only what the Bedrock-backed gateway accepts in them
+// (checked 2026-11-29 against claude-opus-5-5 and claude-sonnet-5):
+//
+//   - thinking of type "adaptive", with display "summarized" or
+//     "omitted" ("updates" is rejected), and of type "disabled", alone
+//     (a display with it is rejected). claude-sonnet-5 takes disabled;
+//     claude-opus-5-5 refuses it, as Anthropic's own API does. Type
+//     "enabled" is refused by both, which only take adaptive thinking,
+//     so prism drops a thinking object of that or any other type and the
+//     model's default applies;
+//   - output_config.effort. task_budget is rejected ("Extra inputs are
+//     not permitted"). format is answered before this by
+//     shouldShortCircuit; if that goes, format has to be added here, or
+//     it would be stripped without a word.
+var (
+	thinkingTypes         = map[string]bool{"adaptive": true, "disabled": true}
+	thinkingDisplayValues = map[string]bool{"summarized": true, "omitted": true}
+	outputConfigKeys      = map[string]bool{"effort": true}
+)
 
 // anthropicStripToolTypePrefixes match the "type" of server tools the
 // Bedrock-backed gateway rejects ("tool type '...' is not supported for
@@ -125,6 +144,12 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 	if stripFields(obj, anthropicStripFields, extra.AnthropicFields) {
 		changed = true
 	}
+	if scrubThinking(obj) {
+		changed = true
+	}
+	if scrubOutputConfig(obj) {
+		changed = true
+	}
 	// Sanitize cache_control everywhere it can appear: system blocks,
 	// message content (including nested tool_result content), and
 	// tool definitions. The tools walk stays at the top level of each
@@ -156,6 +181,18 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 				logger.Printf("scrub: capping max_tokens %.0f → %d (non-streaming)", mt, NonStreamMaxTokensCap)
 			}
 			obj["max_tokens"] = NonStreamMaxTokensCap
+			// Thinking shares that cap with the answer, so an effort above
+			// low or medium (no current model's default is lower) is
+			// dropped and the model's default applies, as it did when prism
+			// stripped output_config from every request.
+			if oc, ok := obj["output_config"].(map[string]any); ok {
+				if e, _ := oc["effort"].(string); e != "low" && e != "medium" {
+					delete(oc, "effort")
+				}
+				if len(oc) == 0 {
+					delete(obj, "output_config")
+				}
+			}
 			changed = true
 		}
 	}
@@ -170,6 +207,56 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 		return body
 	}
 	return rewritten
+}
+
+// scrubThinking keeps the parts of a thinking object the gateway accepts
+// (see thinkingTypes), reporting whether it changed anything.
+func scrubThinking(obj map[string]any) bool {
+	v, present := obj["thinking"]
+	if !present {
+		return false
+	}
+	t, ok := v.(map[string]any)
+	if typ, _ := t["type"].(string); !ok || !thinkingTypes[typ] {
+		delete(obj, "thinking")
+		return true
+	}
+	changed := false
+	for k, val := range t {
+		display, _ := val.(string)
+		keep := k == "type" || (k == "display" && t["type"] == "adaptive" && thinkingDisplayValues[display])
+		if !keep {
+			delete(t, k)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// scrubOutputConfig keeps only the output_config keys the gateway
+// accepts, dropping the object when none is left.
+func scrubOutputConfig(obj map[string]any) bool {
+	v, present := obj["output_config"]
+	if !present {
+		return false
+	}
+	oc, ok := v.(map[string]any)
+	if !ok {
+		delete(obj, "output_config")
+		return true
+	}
+	changed := false
+	for k := range oc {
+		if !outputConfigKeys[k] {
+			delete(oc, k)
+			changed = true
+		}
+	}
+	if len(oc) == 0 {
+		delete(obj, "output_config")
+		changed = true
+	}
+	return changed
 }
 
 // scrubCacheControls recursively drops unsupported keys from every

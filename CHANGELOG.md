@@ -24,6 +24,34 @@ call out when more than that is needed.
   replaces every provider that isn't prism's. To keep those, delete the
   two entries from `prism-openai-chat` and run `prism setup pi` again.
 
+### Changed
+
+- **The thinking level reaches Claude.** prism stripped `thinking` and
+  `output_config` from every `/v1/messages` request, because the gateway
+  once rejected them, so Claude always ran at its default: Pi's thinking
+  levels and Claude Code's effort setting did nothing, and Pi showed no
+  thinking for Claude models. The gateway now accepts both for models
+  that take adaptive thinking, and prism passes them on minus the parts
+  it still rejects (`thinking` of type `enabled`, display `updates`, a
+  display on `disabled`, `output_config.task_budget`). Things that
+  change:
+  - Claude Code's effort (it sends `xhigh`) now applies, so its replies
+    through prism can take longer and use more of the tenant's quota. A
+    mid-conversation effort change in Claude Code still doesn't: the
+    gateway rejects `output_config` inside a message.
+  - `thinking: {"type": "disabled"}` now reaches the model, and
+    claude-opus-5-5 refuses it with a 400, as Anthropic's API does.
+  - A non-streaming request whose `max_tokens` prism caps at 8192 loses
+    an effort above `medium`, since thinking shares that cap with the
+    answer.
+  - Claude models that take a thinking budget (type `enabled`) instead of
+    adaptive thinking still run at their default; prism drops that form.
+
+  To bring the old stripping back if the gateway starts rejecting these,
+  add `thinking,output_config` to `anthropic_strip_fields` (`prism config
+  set` replaces the list, so include any entries already there) and
+  restart the daemon.
+
 ### Fixed
 
 - **`openai/gpt-6-luna` is the chat model again in Pi.** Pi 1.7.0's

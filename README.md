@@ -622,11 +622,14 @@ Pi gets these extras:
   fresh Pi install it first runs `pi update --models` to populate the
   catalog, and stops rather than starting Pi with direct vendor routes if
   that fails. `PI_CODING_AGENT_DIR` is respected.
-- **Mid-conversation effort is turned off** on the OpenAI entries prism
-  writes. With it on, Pi sends the thinking level as `configuration_update`
-  items, which the gateway rejects ("The 'configuration_update' item type
-  is not supported with this model"); without it Pi sends
-  `reasoning.effort`, so the level you pick still applies.
+- **Mid-conversation effort is turned off** on every entry prism writes.
+  With it on, Pi sends the thinking level as `configuration_update` items
+  to OpenAI models ("The 'configuration_update' item type is not supported
+  with this model") and inside `role: "system"` messages to Claude models,
+  and the gateway rejects both. Without it Pi sends the level as
+  `reasoning.effort` or `output_config.effort`, so the level you pick
+  applies, for Claude models that Pi runs with adaptive thinking (older
+  ones, which Pi gives a thinking budget instead, still get the default).
 - **Chat/completions-only models get their thinking levels.** Pi's
   catalog doesn't describe Kimi or GLM, so the first time prism adds one
   it asks the gateway which `reasoning_effort` values make it think, one
@@ -980,7 +983,8 @@ prism config set tbot.dir ~/prism-tbot
 
 The cluster's Anthropic gateway is Bedrock-backed and rejects some
 request fields the first-party API accepts (top-level fields such as
-`thinking` and Pi's `fallbacks`, plus unknown keys inside `cache_control`).
+Pi's `fallbacks`, some values inside `thinking` and `output_config`, and
+unknown keys inside `cache_control`).
 Prism strips the known ones; if a new one shows up, turn on debug logging and
 check the daemon log:
 
@@ -1224,7 +1228,8 @@ ls /var/lib/systemd/linger/$USER
 
 The router (`internal/router/`) dispatches by path; the shared scrub
 package (`internal/scrub/`) makes requests Bedrock-compatible (strips
-fields like `thinking` and `metadata`, sanitizes `cache_control`, caps
+fields like `metadata`, trims `thinking` and `output_config` to what the
+gateway takes, sanitizes `cache_control`, caps
 non-streaming `max_tokens` at 8192 — Bedrock requires streaming above
 that). For OpenAI requests, it renames `max_tokens` to
 `max_completion_tokens`, which newer models require. `/v1/chat/completions`

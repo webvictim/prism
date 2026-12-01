@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -152,8 +153,8 @@ func TestAnthropicPassesThinkingLevel(t *testing.T) {
 				if err := json.Unmarshal([]byte(f.want), &want); err != nil {
 					t.Fatal(err)
 				}
-				if gotJSON, _ := json.Marshal(got); string(gotJSON) != mustJSON(t, want) {
-					t.Errorf("%s = %s, want %s", f.key, gotJSON, f.want)
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s = %v, want %s", f.key, got, f.want)
 				}
 			}
 		})
@@ -253,15 +254,6 @@ func TestAnthropicLogsEffortChanges(t *testing.T) {
 			t.Errorf("log lacks %q:\n%s", want, buf.String())
 		}
 	}
-}
-
-func mustJSON(t *testing.T, v any) string {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }
 
 func TestAnthropicStripsConfiguredFields(t *testing.T) {

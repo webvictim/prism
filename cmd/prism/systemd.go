@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -220,7 +221,14 @@ func supervisedByServiceManager() bool {
 // `prism down` deletes the state the restarted daemon needs. --no-block,
 // because the job's first step is stopping the caller.
 func restartForUpgrade(_ func(error)) error {
-	return exec.Command("systemctl", "--user", "restart", "--no-block", unitName).Run()
+	err := exec.Command("systemctl", "--user", "restart", "--no-block", unitName).Run()
+	// The stop signals every process in the unit, this systemctl too if
+	// it hasn't exited yet, so dying by a signal means the job is running.
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && !exitErr.Exited() {
+		return nil
+	}
+	return err
 }
 
 // serviceDefinitionProgram is the binary the installed unit starts, or ""

@@ -187,24 +187,31 @@ func (w *binaryWatch) step(ctx context.Context) bool {
 		// again before waiting some more.
 		return false
 	}
-	w.logf("daemon: %s was replaced; restarting into the new binary", w.path)
+	// The wait can take a check interval, time enough for another
+	// installer to start writing: restart only into the file that ran.
+	if info, err := os.Stat(w.path); err != nil || !statSame(next.info, info) {
+		return false
+	}
+	first := w.note(next, "restart", "daemon: %s was replaced; restarting into the new binary", w.path)
 	if err := w.restart(); err != nil {
-		w.logf("daemon: restart failed (%v); trying again at the next check", err)
-		w.pending = nil
+		if first {
+			w.logf("daemon: restart failed (%v); trying again at the next check", err)
+		}
 		return false
 	}
 	return true
 }
 
 // note logs a conclusion about the replacement next once, however many
-// checks in a row reach it.
-func (w *binaryWatch) note(next binaryFile, why, format string, args ...any) {
+// checks in a row reach it, and reports whether it logged.
+func (w *binaryWatch) note(next binaryFile, why, format string, args ...any) bool {
 	key := fmt.Sprintf("%s %x", why, next.sum)
 	if w.noted == key {
-		return
+		return false
 	}
 	w.noted = key
 	w.logf(format, args...)
+	return true
 }
 
 // waitIdle reads the in-flight count every w.poll until it is zero, for

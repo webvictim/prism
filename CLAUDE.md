@@ -1061,7 +1061,11 @@ milliseconds between the zero reading and the stop. And tbot is killed
 rather than stopped (`internal/tunnel/tunnel.go`), the open follow-up in
 [Generation-mismatch locks](#generation-mismatch-locks): every automatic
 restart is one more SIGKILL, so it makes that window a little more
-frequent.
+frequent. And the gate restarts in the gap between an agent's requests,
+so the next one can arrive while tbot is still binding the tunnel, a
+few seconds after the router listens (what `prism tbot reset`'s final
+check waits out), and get a 502. A client that retries a 5xx rides it
+out. In tsh mode the tunnels were back within 0.2 s.
 
 **`prism version` output is an interface now.** Every daemon from this
 change on runs the new binary's `version` and looks for a line starting

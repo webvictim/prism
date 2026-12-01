@@ -274,14 +274,15 @@ func TestStepStaysOnABinaryThatDoesntRun(t *testing.T) {
 	}
 }
 
-// A restart the service manager refused is tried again.
+// A restart the service manager refused is tried again at the next
+// check, and the attempt and its failure are logged once.
 func TestStepRetriesAFailedRestart(t *testing.T) {
 	w, bin, l, _ := scriptWatch(t, "prism v1")
 	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-newer'\n")
 	calls := 0
 	w.restart = func() error {
 		calls++
-		if calls == 1 {
+		if calls <= 2 {
 			return errors.New("bus busy")
 		}
 		return nil
@@ -290,8 +291,38 @@ func TestStepRetriesAFailedRestart(t *testing.T) {
 	for range 4 {
 		done = append(done, w.step(context.Background()))
 	}
-	if !slices.Equal(done, []bool{false, false, false, true}) || calls != 2 {
+	if !slices.Equal(done, []bool{false, false, false, true}) || calls != 3 {
 		t.Fatalf("steps=%v calls=%d log=%q", done, calls, l.lines)
+	}
+	if len(l.lines) != 2 || !strings.Contains(l.lines[1], "restart failed") {
+		t.Fatalf("log=%q, want the attempt and its failure once", l.lines)
+	}
+}
+
+// A file replaced again while the restart waited for an idle moment
+// isn't restarted into: it may be half written. It has to be seen twice
+// like any other replacement.
+func TestStepDoesntRestartIntoAFileReplacedDuringTheWait(t *testing.T) {
+	w, bin, _, restarts := scriptWatch(t, "prism v1")
+	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-newer'\n")
+	w.step(context.Background()) // the first sight of the replacement
+	reads := 0
+	w.busy = func() int64 {
+		reads++
+		if reads < 3 {
+			return 1
+		}
+		if reads == 3 {
+			replaceFile(t, bin, "#!/bin/sh\necho 'prism v3-newest'\n")
+		}
+		return 0
+	}
+	done := []bool{}
+	for range 3 {
+		done = append(done, w.step(context.Background()))
+	}
+	if !slices.Equal(done, []bool{false, false, true}) || *restarts != 1 {
+		t.Fatalf("steps=%v restarts=%d", done, *restarts)
 	}
 }
 

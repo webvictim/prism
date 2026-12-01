@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -124,18 +126,24 @@ func (s viaPrismSource) place(known map[string]string) map[string]string {
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, probeConcurrency)
+	var unknown []string
 	for _, m := range s.OpenAI {
 		if r, ok := known[m]; ok && r != routeMessages {
-			// Probes started earlier in this loop may be writing out.
-			mu.Lock()
 			out[m] = r
-			mu.Unlock()
-			continue
+		} else {
+			unknown = append(unknown, m)
 		}
+	}
+	// Probes start only once out has every known route: a write to it
+	// beside a running probe goroutine would race.
+	for _, m := range unknown {
 		wg.Add(1)
 		go func(m string) {
 			defer wg.Done()
+			slots <- struct{}{}
 			r, err := s.Probe(m)
+			<-slots
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -148,6 +156,17 @@ func (s viaPrismSource) place(known map[string]string) map[string]string {
 	wg.Wait()
 	return out
 }
+
+// probeConcurrency caps the route probes in flight. A fresh setup probes
+// every OpenAI model the cluster lists, and all at once the gateway
+// rate-limits most of them — each such model is then left out until a
+// later run.
+const probeConcurrency = 2
+
+// probeRateLimitWait is how long a rate-limited probe waits before its one
+// retry when the reply carries no usable Retry-After, and the most it
+// waits when one does.
+var probeRateLimitWait = 2 * time.Second
 
 // byRoute groups placed models per route, sorted.
 func byRoute(placed map[string]string) map[string][]string {
@@ -166,10 +185,22 @@ func byRoute(placed map[string]string) map[string][]string {
 // anything else — success, or some other complaint — means Responses.
 // A rate limit, a 404 (the cluster can list a model before the provider
 // serves it) or a server error is not an answer about the route, so it
-// is an error: the model is left out and probed again next time.
+// is an error: the model is left out and probed again next time. A rate
+// limit is first retried once, after a short wait.
 // It is one tiny real request per model, made only for a model the
 // tool's config doesn't have yet.
 func probeOpenAIRoute(port int, model string) (string, error) {
+	route, retryAfter, err := probeOpenAIRouteOnce(port, model)
+	if retryAfter > 0 {
+		time.Sleep(retryAfter)
+		route, _, err = probeOpenAIRouteOnce(port, model)
+	}
+	return route, err
+}
+
+// probeOpenAIRouteOnce is one probe. A 429 also returns how long to wait
+// before trying again.
+func probeOpenAIRouteOnce(port int, model string) (string, time.Duration, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model":             model,
 		"input":             "Reply with OK.",
@@ -180,22 +211,37 @@ func probeOpenAIRoute(port int, model string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		fmt.Sprintf("http://127.0.0.1:%d/v1/responses", port), bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer resp.Body.Close()
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return "", fmt.Errorf("the router answered %d: %s", resp.StatusCode, bytes.TrimSpace(reply))
+		err := fmt.Errorf("the router answered %d: %s", resp.StatusCode, bytes.TrimSpace(reply))
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return "", retryWait(resp.Header.Get("Retry-After")), err
+		}
+		return "", 0, err
 	}
 	if chatcompat.RefusesResponses(resp.StatusCode, reply) {
-		return routeChat, nil
+		return routeChat, 0, nil
 	}
-	return routeResponses, nil
+	return routeResponses, 0, nil
+}
+
+// retryWait reads a Retry-After in seconds, capped at probeRateLimitWait,
+// which is also the default.
+func retryWait(h string) time.Duration {
+	if n, err := strconv.Atoi(strings.TrimSpace(h)); err == nil && n >= 0 {
+		if d := time.Duration(n) * time.Second; d < probeRateLimitWait {
+			return max(d, time.Millisecond)
+		}
+	}
+	return probeRateLimitWait
 }
 
 // piThinkingLevels are Pi's thinking levels above off, in Pi's order.

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/webvictim/prism/internal/jsonc"
 )
@@ -74,6 +78,9 @@ func TestPlaceLeavesOutUnprobeableModels(t *testing.T) {
 }
 
 func TestProbeOpenAIRoute(t *testing.T) {
+	defer func(d time.Duration) { probeRateLimitWait = d }(probeRateLimitWait)
+	probeRateLimitWait = time.Millisecond
+	var busyOnce atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" {
 			t.Errorf("probe went to %s", r.URL.Path)
@@ -87,6 +94,10 @@ func TestProbeOpenAIRoute(t *testing.T) {
 		case strings.Contains(b.String(), `"down"`):
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte(`tunnel down`))
+		case strings.Contains(b.String(), `"busy-once"`) && !busyOnce.Swap(true):
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
 		case strings.Contains(b.String(), `"busy"`):
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
@@ -107,7 +118,8 @@ func TestProbeOpenAIRoute(t *testing.T) {
 	_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
 	port, _ := strconv.Atoi(portStr)
 
-	for model, want := range map[string]string{"gpt": routeResponses, "kimi": routeChat, "odd": routeResponses} {
+	// "busy-once" is rate limited the first time only: the retry answers.
+	for model, want := range map[string]string{"gpt": routeResponses, "kimi": routeChat, "odd": routeResponses, "busy-once": routeResponses} {
 		got, err := probeOpenAIRoute(port, model)
 		if err != nil || got != want {
 			t.Errorf("%s: route %q, err %v; want %q", model, got, err, want)
@@ -122,6 +134,46 @@ func TestProbeOpenAIRoute(t *testing.T) {
 	for _, model := range []string{"busy", "gone", "flaky"} {
 		if got, err := probeOpenAIRoute(port, model); err == nil {
 			t.Errorf("%s: route %q, want an error", model, got)
+		}
+	}
+}
+
+// A fresh setup probes every listed OpenAI model; all at once, the gateway
+// rate-limits most of them, so place keeps probeConcurrency in flight.
+func TestPlaceCapsProbesInFlight(t *testing.T) {
+	var inFlight, peak atomic.Int32
+	s := viaPrismSource{Warn: io.Discard, Probe: func(string) (string, error) {
+		n := inFlight.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		inFlight.Add(-1)
+		return routeResponses, nil
+	}}
+	for i := range 8 {
+		s.OpenAI = append(s.OpenAI, fmt.Sprintf("m%d", i))
+	}
+	if got := len(s.place(nil)); got != 8 {
+		t.Fatalf("placed %d models, want 8", got)
+	}
+	if p := peak.Load(); p > probeConcurrency {
+		t.Errorf("%d probes in flight, want at most %d", p, probeConcurrency)
+	}
+}
+
+func TestRetryWait(t *testing.T) {
+	defer func(d time.Duration) { probeRateLimitWait = d }(probeRateLimitWait)
+	probeRateLimitWait = 2 * time.Second
+	for h, want := range map[string]time.Duration{
+		"": 2 * time.Second, "soon": 2 * time.Second, "1": time.Second,
+		"0": time.Millisecond, "60": 2 * time.Second,
+	} {
+		if got := retryWait(h); got != want {
+			t.Errorf("retryWait(%q) = %v, want %v", h, got, want)
 		}
 	}
 }

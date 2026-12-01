@@ -1466,8 +1466,10 @@ nothing is probed twice. A failed probe (no answer, a 404, a 429, or a
 5xx) leaves the model out with a warning rather than guessing — a wrong
 guess would be remembered, and a rate limit, a server error, or a model
 the cluster lists before the provider serves it says nothing about the
-route. A probe for each new model goes out at once, so a fresh
-setup can be rate limited; those models are added on a later run.
+route. A fresh setup probes every listed OpenAI model, and all at once
+the gateway rate-limited five of six, so `place` keeps two in flight
+(`probeConcurrency`) and a 429 is retried once after its `Retry-After`
+(at most 2s). A model still unanswered is added on a later run.
 
 **Thinking levels of a chat/completions-only model are asked too**
 (`probeChatThinking`, Pi only). Pi's registry doesn't describe Kimi or

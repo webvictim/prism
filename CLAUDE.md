@@ -235,14 +235,17 @@ requests, identically for the router and the MITM forward proxy:
 
 - **Trims `thinking` and `output_config`** to what the gateway accepts,
   so the thinking level a client picks reaches the model: `thinking` of
-  type `adaptive` with `display` `summarized` or `omitted`, `thinking` of
-  type `disabled` alone, and `output_config.effort`. Checked 2026-11-29
-  against claude-opus-5-5 and claude-sonnet-5: the gateway rejects display
-  `updates`, a display on `disabled`, and `output_config.task_budget`;
-  claude-opus-5-5 refuses `disabled` and both refuse type `enabled`, as
+  type `adaptive` with `display` `summarized` or `omitted`, and
+  `output_config.effort`. Checked 2026-11-29 against claude-opus-5-5 and
+  claude-sonnet-5: the gateway rejects display `updates` and
+  `output_config.task_budget`, and both models refuse type `enabled`, as
   Anthropic's API does for adaptive-only models. prism drops a thinking
-  object of type `enabled` (or any other) whole, so on a cluster serving
-  older models their thinking budget still doesn't reach them. A capped
+  object of any other type whole, so the model's default applies: on a
+  cluster serving older models their thinking budget still doesn't reach
+  them. **`disabled` is dropped too, on purpose**: claude-sonnet-5 takes
+  it but claude-opus-5-5 answers it with a 400, so passing it would break
+  a client that switches thinking off for a side request, where dropping
+  it leaves the model's default, as prism always has. A capped
   non-streaming request also loses an effort above `medium`, since
   thinking shares the 8192-token cap with the answer. Both fields used to be stripped
   outright, so neither Pi's thinking level nor Claude Code's effort

@@ -35,18 +35,17 @@ var anthropicStripFields = []string{
 // (checked 2026-11-29 against claude-opus-5-5 and claude-sonnet-5):
 //
 //   - thinking of type "adaptive", with display "summarized" or
-//     "omitted" ("updates" is rejected), and of type "disabled", alone
-//     (a display with it is rejected). claude-sonnet-5 takes disabled;
-//     claude-opus-5-5 refuses it, as Anthropic's own API does. Type
-//     "enabled" is refused by both, which only take adaptive thinking,
-//     so prism drops a thinking object of that or any other type and the
-//     model's default applies;
+//     "omitted" ("updates" is rejected). A thinking object of any other
+//     type is dropped whole and the model's default applies. Both models
+//     refuse "enabled", taking only adaptive thinking. claude-sonnet-5
+//     takes "disabled", but claude-opus-5-5 refuses it with a 400, as
+//     Anthropic's own API does, so passing it would turn a request that
+//     works today, on the model's default, into one that fails;
 //   - output_config.effort. task_budget is rejected ("Extra inputs are
 //     not permitted"). format is answered before this by
 //     shouldShortCircuit; if that goes, format has to be added here, or
 //     it would be stripped without a word.
 var (
-	thinkingTypes         = map[string]bool{"adaptive": true, "disabled": true}
 	thinkingDisplayValues = map[string]bool{"summarized": true, "omitted": true}
 	outputConfigKeys      = map[string]bool{"effort": true}
 )
@@ -209,22 +208,23 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 	return rewritten
 }
 
-// scrubThinking keeps the parts of a thinking object the gateway accepts
-// (see thinkingTypes), reporting whether it changed anything.
+// scrubThinking keeps an adaptive thinking object, with only the display
+// values the gateway accepts, and drops any other, reporting whether it
+// changed anything.
 func scrubThinking(obj map[string]any) bool {
 	v, present := obj["thinking"]
 	if !present {
 		return false
 	}
 	t, ok := v.(map[string]any)
-	if typ, _ := t["type"].(string); !ok || !thinkingTypes[typ] {
+	if !ok || t["type"] != "adaptive" {
 		delete(obj, "thinking")
 		return true
 	}
 	changed := false
 	for k, val := range t {
 		display, _ := val.(string)
-		keep := k == "type" || (k == "display" && t["type"] == "adaptive" && thinkingDisplayValues[display])
+		keep := k == "type" || (k == "display" && thinkingDisplayValues[display])
 		if !keep {
 			delete(t, k)
 			changed = true

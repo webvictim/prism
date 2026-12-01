@@ -230,6 +230,31 @@ func TestAnthropicMaxEffort(t *testing.T) {
 	}
 }
 
+// Both of prism's effort changes are visible in `prism logs` with debug
+// on, as the max_tokens cap is.
+func TestAnthropicLogsEffortChanges(t *testing.T) {
+	SetExtra(Extra{AnthropicMaxEffort: "high"})
+	t.Cleanup(func() { SetExtra(Extra{}) })
+	var buf bytes.Buffer
+	logger := log.New(&buf, "", 0)
+	for _, body := range []string{
+		`{"model":"m","messages":[],"max_tokens":100,"stream":true,"output_config":{"effort":"xhigh"}}`,
+		`{"model":"m","messages":[],"max_tokens":32000,"output_config":{"effort":"xhigh"}}`,
+	} {
+		req := httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		AnthropicMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), logger, true).ServeHTTP(httptest.NewRecorder(), req)
+	}
+	for _, want := range []string{
+		"scrub: capping effort xhigh → high (anthropic_max_effort)",
+		"scrub: dropping effort high (non-streaming, max_tokens capped)",
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, buf.String())
+		}
+	}
+}
+
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)

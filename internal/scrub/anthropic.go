@@ -193,8 +193,13 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 			// dropped and the model's default applies, as it did when prism
 			// stripped output_config from every request.
 			if oc, ok := obj["output_config"].(map[string]any); ok {
-				if e, _ := oc["effort"].(string); e != "low" && e != "medium" {
-					delete(oc, "effort")
+				if v, present := oc["effort"]; present {
+					if e, _ := v.(string); e != "low" && e != "medium" {
+						if debug {
+							logger.Printf("scrub: dropping effort %v (non-streaming, max_tokens capped)", v)
+						}
+						delete(oc, "effort")
+					}
 				}
 				if len(oc) == 0 {
 					delete(obj, "output_config")

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -9,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -210,6 +213,178 @@ func dig(v any, path ...string) any {
 		v = m[k]
 	}
 	return v
+}
+
+// The gateway serves Kimi and GLM thinking only at reasoning_effort
+// "high"; this server answers the way it did on 2026-11-29.
+func TestProbeChatThinking(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("probe went to %s", r.URL.Path)
+		}
+		var body struct {
+			Model  string `json:"model"`
+			Effort string `json:"reasoning_effort"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch {
+		case body.Model == "busy":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case body.Model == "gone":
+			w.WriteHeader(http.StatusNotFound)
+		case body.Model == "flaky":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case body.Model == "forbidden":
+			w.WriteHeader(http.StatusForbidden)
+		case body.Model == "html":
+			_, _ = w.Write([]byte(`<html>gateway</html>`))
+		case body.Model == "rc" && body.Effort == "high":
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"$12","reasoning_content":"3 pens cost $2..."}}]}`))
+		case body.Effort == "minimal" || body.Effort == "xhigh" || body.Effort == "max":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"the inference provider rejected the request as invalid"}}`))
+		case body.Effort == "high" && body.Model != "plain":
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"$12","reasoning":"3 pens cost $2, so 18 pens..."}}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"$12"}}]}`))
+		}
+	}))
+	defer srv.Close()
+	_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	port, _ := strconv.Atoi(portStr)
+
+	got, err := probeChatThinking(port, "kimi")
+	if err != nil || len(got) != 1 || !got["high"] {
+		t.Errorf("kimi: %v, %v; want only high", got, err)
+	}
+	if got, err := probeChatThinking(port, "plain"); err != nil || len(got) != 0 {
+		t.Errorf("a model that never thinks: %v, %v; want no levels", got, err)
+	}
+	if got, err := probeChatThinking(port, "rc"); err != nil || len(got) != 1 || !got["high"] {
+		t.Errorf("reasoning_content: %v, %v; want only high", got, err)
+	}
+	// Only a readable 200 or a 400 is an answer; anything else is asked again.
+	for _, m := range []string{"busy", "gone", "flaky", "forbidden", "html"} {
+		if got, err := probeChatThinking(port, m); err == nil {
+			t.Errorf("%s counted as an answer: %v", m, got)
+		}
+	}
+}
+
+func TestPiThinkingMap(t *testing.T) {
+	for _, tt := range []struct {
+		thinks map[string]bool
+		want   map[string]any
+	}{
+		{map[string]bool{"high": true}, map[string]any{"minimal": nil, "low": nil, "medium": nil, "high": "high"}},
+		{map[string]bool{"medium": true, "high": true, "max": true}, map[string]any{"minimal": nil, "low": nil, "medium": "medium", "high": "high", "max": "max"}},
+		{map[string]bool{}, nil},
+	} {
+		if got := piThinkingMap(tt.thinks); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("piThinkingMap(%v) = %v, want %v", tt.thinks, got, tt.want)
+		}
+	}
+}
+
+// A chat/completions-only model Pi's registry doesn't describe gets the
+// thinking levels the gateway answers for. One whose levels couldn't be
+// asked is left out and asked again next time; one already in the file is
+// kept as it was, and --overwrite keeps the levels an entry already has
+// rather than asking again.
+func TestWritePiModelsConfigAsksChatThinking(t *testing.T) {
+	piDir := t.TempDir()
+	writeJSONFixture(t, filepath.Join(piDir, "models-store.json"), map[string]piStoreProvider{
+		piAnthropic: {Models: []map[string]any{{"id": "anthropic-model"}}},
+		piOpenAI:    {Models: []map[string]any{{"id": "dsc", "reasoning": true}}},
+	})
+	writeJSONFixture(t, filepath.Join(piDir, "models.json"), map[string]any{"providers": map[string]any{
+		"prism-openai-chat": map[string]any{"models": []any{map[string]any{"id": "old", "name": "old via prism"}}},
+	}})
+	src, _ := fakeVia(nil, []string{"dsc", "glm", "gpt", "kimi", "old", "plain"}, "dsc", "glm", "kimi", "old", "plain")
+	var asked []string
+	answer := func(m string) (map[string]bool, error) {
+		asked = append(asked, m)
+		switch m {
+		case "glm":
+			return nil, errors.New("rate limited")
+		case "plain":
+			return map[string]bool{}, nil
+		}
+		return map[string]bool{"high": true}, nil
+	}
+	src.Thinking = answer
+	chatModels := func(t *testing.T) map[string]map[string]any {
+		t.Helper()
+		cfg, _ := loadPiConfig(filepath.Join(piDir, "models.json"))
+		out := map[string]map[string]any{}
+		for _, m := range cfg["providers"].(map[string]any)["prism-openai-chat"].(map[string]any)["models"].([]any) {
+			entry := m.(map[string]any)
+			out[entry["id"].(string)] = entry
+		}
+		return out
+	}
+
+	if _, err := writePiModelsConfig(piDir, 7331, "", "", src, false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{"glm", "kimi", "plain"}) {
+		t.Errorf("asked %v, want the new chat models Pi's registry doesn't describe", asked)
+	}
+	chat := chatModels(t)
+	if _, ok := chat["glm"]; ok {
+		t.Error("glm was written although its levels couldn't be asked")
+	}
+	want := map[string]any{"minimal": nil, "low": nil, "medium": nil, "high": "high"}
+	if kimi := chat["kimi"]; kimi["reasoning"] != true || !reflect.DeepEqual(kimi["thinkingLevelMap"], want) {
+		t.Errorf("kimi = %v, want reasoning with only high offered", kimi)
+	}
+	if plain := chat["plain"]; plain == nil || plain["reasoning"] != false || plain["thinkingLevelMap"] != nil {
+		t.Errorf("plain = %v, want an entry recorded as not thinking", plain)
+	}
+	if dsc := chat["dsc"]; dsc["reasoning"] != true || dsc["thinkingLevelMap"] != nil {
+		t.Errorf("dsc = %v, want the registry's reasoning and no probe", dsc)
+	}
+	warn := src.Warn.(*bytes.Buffer).String()
+	for _, w := range []string{"left out glm", "plain doesn't think"} {
+		if !strings.Contains(warn, w) {
+			t.Errorf("no %q in %q", w, warn)
+		}
+	}
+
+	asked = nil
+	src.Thinking = func(m string) (map[string]bool, error) {
+		asked = append(asked, m)
+		return map[string]bool{"high": true}, nil
+	}
+	if _, err := writePiModelsConfig(piDir, 7331, "", "", src, false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{"glm"}) {
+		t.Errorf("second run asked %v, want only the model left out before", asked)
+	}
+
+	asked = nil
+	src.Thinking = func(m string) (map[string]bool, error) {
+		asked = append(asked, m)
+		return nil, errors.New("rate limited")
+	}
+	src.Warn = &bytes.Buffer{}
+	if _, err := writePiModelsConfig(piDir, 7331, "", "", src, true); err != nil {
+		t.Fatal(err)
+	}
+	chat = chatModels(t)
+	if chat["kimi"]["reasoning"] != true || chat["glm"]["reasoning"] != true {
+		t.Errorf("--overwrite lost levels an entry had: kimi %v, glm %v", chat["kimi"], chat["glm"])
+	}
+	if old := chat["old"]; old == nil {
+		t.Error("--overwrite dropped old, whose levels couldn't be asked")
+	}
+	if chat["plain"]["reasoning"] != false {
+		t.Errorf("--overwrite lost plain's answer: %v", chat["plain"])
+	}
+	if !slices.Equal(asked, []string{"old"}) {
+		t.Errorf("--overwrite asked %v, want only the entry never asked", asked)
+	}
 }
 
 func TestWriteOpencodeConfigAddsViaPrismProviders(t *testing.T) {

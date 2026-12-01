@@ -1471,6 +1471,20 @@ the gateway rate-limited five of six, so `place` keeps two in flight
 (`probeConcurrency`) and a 429 is retried once after its `Retry-After`
 (at most 2s). A model still unanswered is added on a later run.
 
+**Thinking levels of a chat/completions-only model are asked too**
+(`probeChatThinking`, Pi only). Pi's registry doesn't describe Kimi or
+GLM, so when prism first adds one it sends one short chat/completions
+request per Pi thinking level above off, as `reasoning_effort`, and
+offers the levels whose reply carries reasoning (`piThinkingMap`: the
+others map to null, and xhigh and max are left out, which hides them).
+Verified 2026-11-29: both think only at `high`; `minimal`, `xhigh` and
+`max` are refused and `low` and `medium` accepted and ignored. A 64-token
+reply limit still shows the reasoning. Anything but a readable 200 or a
+400 is no answer and leaves a new model out, as with routes. A normal run
+doesn't ask about an entry already there; `--overwrite` asks only about
+entries with no recorded `reasoning`, copies the levels of the rest, and
+keeps the old entry when asking fails.
+
 - **Additive by default.** Provider-level fields (base URL — the port can
   change — key, npm/api) are refreshed; a model gets an entry only if no
   prism provider has one, so user edits to an entry survive.

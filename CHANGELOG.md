@@ -8,6 +8,22 @@ call out when more than that is needed.
 
 ## [Unreleased]
 
+### Added
+
+- **Kimi and GLM think in Pi.** Pi's catalog doesn't describe them, so
+  prism wrote their entries without thinking and Pi never asked them to
+  think. The first time `prism setup pi` or `prism pi` adds such a
+  chat/completions-only model, prism now asks the gateway which thinking
+  levels work, one short request per level, and offers only those: `high`
+  for both on 2026-11-29. Pi's default level (`medium`) then runs them at
+  `high`, which is slower and uses more tokens than before; pick `off` to
+  turn it off. That run takes about 10 seconds longer for the two of them.
+  A normal run doesn't change entries already in `models.json`.
+  `prism setup pi --overwrite` asks about the ones with no recorded
+  answer, such as Kimi and GLM entries an earlier prism wrote, but it also
+  replaces every provider that isn't prism's. To keep those, delete the
+  two entries from `prism-openai-chat` and run `prism setup pi` again.
+
 ### Fixed
 
 - **`openai/gpt-6-luna` is the chat model again in Pi.** Pi 1.7.0's

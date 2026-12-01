@@ -84,6 +84,15 @@ func TestProbeOpenAIRoute(t *testing.T) {
 		case strings.Contains(b.String(), `"down"`):
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte(`tunnel down`))
+		case strings.Contains(b.String(), `"busy"`):
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+		case strings.Contains(b.String(), `"gone"`):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"type":"invalid_request_error","message":"The model 'openai.gone' does not exist"}`))
+		case strings.Contains(b.String(), `"flaky"`):
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"message":"try again"}}`))
 		case strings.Contains(b.String(), `"odd"`):
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"message":"something else"}}`))
@@ -103,6 +112,14 @@ func TestProbeOpenAIRoute(t *testing.T) {
 	}
 	if _, err := probeOpenAIRoute(port, "down"); err == nil {
 		t.Error("a 502 from the router should be an error, not a route")
+	}
+	// A 429, a 404 or a 5xx says nothing about the route: filing the model
+	// under Responses would be remembered, and a chat-only model would stay
+	// broken.
+	for _, model := range []string{"busy", "gone", "flaky"} {
+		if got, err := probeOpenAIRoute(port, model); err == nil {
+			t.Errorf("%s: route %q, want an error", model, got)
+		}
 	}
 }
 
@@ -347,5 +364,34 @@ func TestPiForGatewayDropsMidConvoEffort(t *testing.T) {
 	}
 	if compat["supportsMidConvoEffort"] != true {
 		t.Error("the registry's own compat map was modified")
+	}
+}
+
+// Pi 1.7.0's catalog lists a classifier under the same id as a chat model.
+// Copying it into models.json, where overrides are keyed by id, would hide
+// the chat model; prism's entries take only the chat one.
+func TestPiSkipsNonChatCatalogEntries(t *testing.T) {
+	store := map[string]piStoreProvider{piOpenAI: {Models: []map[string]any{
+		{"id": "luna", "type": "classifier", "api": "openai-decisions", "contextWindow": 922000},
+		{"id": "luna", "type": "chat", "api": "openai-responses", "contextWindow": 272000},
+		{"id": "sol", "contextWindow": 400000},
+	}}}
+
+	got := piOverrides(store[piOpenAI], "", "http://127.0.0.1:7331/v1")
+	if len(got) != 2 {
+		t.Fatalf("overrides = %v, want the chat luna and sol", got)
+	}
+	for _, m := range got {
+		if m["type"] == "classifier" {
+			t.Errorf("override copied the classifier: %v", m)
+		}
+	}
+	if only := piOverrides(store[piOpenAI], "luna", "http://127.0.0.1:7331/v1"); len(only) != 1 || only[0]["contextWindow"] != 272000 {
+		t.Errorf("--openai-model luna = %v, want only the chat entry", only)
+	}
+
+	via := piViaPrismModel(store, routeResponses, "luna")
+	if via["contextWindow"] != 272000 || via["type"] == "classifier" {
+		t.Errorf("via prism luna = %v, want the chat entry's metadata", via)
 	}
 }

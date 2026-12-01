@@ -1462,8 +1462,12 @@ route and prism keeps no per-model knowledge, so `probeOpenAIRoute` sends
 each *new* model one tiny `/v1/responses` request through the router;
 `chatcompat.RefusesResponses` recognising the gateway's refusal means
 chat. The answer is remembered by which provider the entry sits under, so
-nothing is probed twice. A failed probe leaves the model out with a
-warning rather than guessing — a wrong guess would be remembered.
+nothing is probed twice. A failed probe (no answer, a 404, a 429, or a
+5xx) leaves the model out with a warning rather than guessing — a wrong
+guess would be remembered, and a rate limit, a server error, or a model
+the cluster lists before the provider serves it says nothing about the
+route. A probe for each new model goes out at once, so a fresh
+setup can be rate limited; those models are added on a later run.
 
 - **Additive by default.** Provider-level fields (base URL — the port can
   change — key, npm/api) are refreshed; a model gets an entry only if no
@@ -1487,6 +1491,9 @@ warning rather than guessing — a wrong guess would be remembered.
 **`prism pi` also routes Pi's own models** (kept by decision alongside the
 "via prism" entries): it mirrors Pi's catalog for the built-in anthropic
 and openai providers and writes them back with only `baseUrl` repointed.
+Only chat models are mirrored (`piChatModel`: `type` is `chat` or
+unset), since an override replaces every model of its id and a copied
+classifier would hide the chat model of the same id.
 **Overrides match by model id** — an entry whose id Pi doesn't know
 intercepts nothing — which is why the catalog is copied rather than
 invented. Other custom providers in `models.json` (llama-swap) are
@@ -1494,9 +1501,9 @@ preserved. `--anthropic-model` / `--openai-model` narrow that rerouting to
 one id; launch a narrowed or `--overwrite` config with `prism exec pi`.
 
 - "via prism" entries copy Pi's registry metadata for the id when it has
-  one (first match: the catalog can list an id twice, the second a
-  `classifier` with `api: openai-decisions`), minus `baseUrl`/`api`/
-  `provider`, which the provider supplies.
+  one (its chat entry, by `piChatModel`: the catalog can list an id
+  twice, once as a `classifier` with `api: openai-decisions`), minus
+  `baseUrl`/`api`/`provider`, which the provider supplies.
 - **`piForGateway` turns off `compat.supportsMidConvoEffort`** on every
   entry prism writes, kept ones included. With it, Pi carries the thinking
   level in `configuration_update` input items, which the gateway rejects

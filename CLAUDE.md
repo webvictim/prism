@@ -255,6 +255,17 @@ requests, identically for the router and the MITM forward proxy:
   Claude Code's retry dropped it. For the same reason `piForGateway` turns
   off `supportsMidConvoEffort` on every entry prism writes, Claude ones
   included: with it, Pi sends the level inside `role: "system"` messages.
+- **Caps the effort at `anthropic_max_effort`** when it's set (empty by
+  default): an `output_config.effort` above it, in the API's order `low`
+  < `medium` < `high` < `xhigh` < `max` (`scrub.EffortLevels`), is
+  lowered to it. A value outside that list passes untouched. Output
+  tokens bind the tenant's daily quota (see
+  [Tenant token quotas](#tenant-token-quotas)) and Claude Code sends
+  `xhigh`, so this is the lever for a tenant that runs short. It lives in
+  `scrub.Extra` and is read at daemon startup, like the strip lists, and
+  runs before the non-streaming cap, so `low` survives that cap. Both
+  the lowering and the non-streaming drop log a `scrub:` line in debug
+  mode, as the `max_tokens` cap does.
 - **Strips top-level fields**: `metadata`, `context_management`,
   `diagnostics`, `fallbacks`. Pi sends
   `fallbacks` for models with refusal fallbacks, but the Bedrock-backed

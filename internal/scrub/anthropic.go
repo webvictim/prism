@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -49,6 +50,10 @@ var (
 	thinkingDisplayValues = map[string]bool{"summarized": true, "omitted": true}
 	outputConfigKeys      = map[string]bool{"effort": true}
 )
+
+// EffortLevels are the values of output_config.effort, lowest first:
+// the API's vocabulary, which anthropic_max_effort is checked against.
+var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // anthropicStripToolTypePrefixes match the "type" of server tools the
 // Bedrock-backed gateway rejects ("tool type '...' is not supported for
@@ -147,6 +152,9 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 		changed = true
 	}
 	if scrubOutputConfig(obj) {
+		changed = true
+	}
+	if capEffort(obj, logger, debug) {
 		changed = true
 	}
 	// Sanitize cache_control everywhere it can appear: system blocks,
@@ -257,6 +265,22 @@ func scrubOutputConfig(obj map[string]any) bool {
 		changed = true
 	}
 	return changed
+}
+
+// capEffort lowers an output_config.effort above anthropic_max_effort to
+// the cap. An effort not in EffortLevels is left for the gateway to judge.
+func capEffort(obj map[string]any, logger *log.Logger, debug bool) bool {
+	limit := slices.Index(EffortLevels, extra.AnthropicMaxEffort)
+	oc, _ := obj["output_config"].(map[string]any)
+	effort, _ := oc["effort"].(string)
+	if limit < 0 || slices.Index(EffortLevels, effort) <= limit {
+		return false
+	}
+	if debug {
+		logger.Printf("scrub: capping effort %s → %s (anthropic_max_effort)", effort, extra.AnthropicMaxEffort)
+	}
+	oc["effort"] = extra.AnthropicMaxEffort
+	return true
 }
 
 // scrubCacheControls recursively drops unsupported keys from every

@@ -483,6 +483,12 @@ in Claude Code (below).
   (`--auth-server=<proxy>`), never at whichever cluster your shell last
   logged into, and numbers saved for one proxy are never shown for
   another.
+- **Running short on Claude output tokens?** Claude Code asks for effort
+  `xhigh`, which makes the model think more and spend more output.
+  `prism config set anthropic_max_effort medium` (or `low`, `high`,
+  `xhigh`, `max`) lowers any higher effort to that one, for every client;
+  `prism config unset anthropic_max_effort` removes the cap. Restart the
+  daemon to apply either.
 
 #### In statusline
 
@@ -750,7 +756,7 @@ Two limitations worth knowing:
 | `prism setup opencode [--overwrite]` | Add a "via prism" model to OpenCode's config for every model the cluster serves. `--overwrite` replaces its providers with prism's only. See [OpenCode and Pi](#opencode-and-pi-integration). |
 | `prism setup pi [--overwrite]` | The same for Pi, plus routing Pi's own models through prism; `--anthropic-model` / `--openai-model` narrow that part to one id. |
 | `prism setup statusline [--remove]` | Show the tenant's quota in statusline. |
-| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_test_model, openai_test_model, quota_limits, statusline_auto). |
+| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_max_effort, anthropic_test_model, openai_test_model, quota_limits, statusline_auto). |
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |
 | `prism tbot status` | Validate the tbot working directory. |

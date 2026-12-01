@@ -23,6 +23,13 @@ call out when more than that is needed.
   answer, such as Kimi and GLM entries an earlier prism wrote, but it also
   replaces every provider that isn't prism's. To keep those, delete the
   two entries from `prism-openai-chat` and run `prism setup pi` again.
+- **`anthropic_max_effort` caps the effort Claude runs at.** With the
+  thinking level now reaching Claude (below), Claude Code's `xhigh` costs
+  more output tokens, which is what a tenant's daily quota limits. `prism
+  config set anthropic_max_effort medium` lowers any higher effort to
+  `medium` for every client; `low`, `high`, `xhigh` and `max` work too.
+  Unset by default, so nothing is capped. Restart the daemon after
+  setting it.
 
 ### Changed
 
@@ -35,7 +42,8 @@ call out when more than that is needed.
   it still rejects (display `updates`, `output_config.task_budget`) and
   any `thinking` other than adaptive. Things that change:
   - Claude Code's effort (it sends `xhigh`) now applies, so its replies
-    through prism can take longer and use more of the tenant's quota. A
+    through prism can take longer and use more of the tenant's quota;
+    `anthropic_max_effort` (above) caps it. A
     mid-conversation effort change in Claude Code still doesn't: the
     gateway rejects `output_config` inside a message.
   - A non-streaming request whose `max_tokens` prism caps at 8192 loses

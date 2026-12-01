@@ -199,6 +199,37 @@ func TestAnthropicCapDropsEffort(t *testing.T) {
 	}
 }
 
+// anthropic_max_effort lowers a higher effort to the cap, before the
+// non-streaming cap looks at it, and leaves the rest alone.
+func TestAnthropicMaxEffort(t *testing.T) {
+	SetExtra(Extra{AnthropicMaxEffort: "medium"})
+	t.Cleanup(func() { SetExtra(Extra{}) })
+	for in, want := range map[string]string{
+		"xhigh":  "medium", // Claude Code's
+		"max":    "medium",
+		"high":   "medium",
+		"medium": "medium",
+		"low":    "low",
+		"turbo":  "turbo", // not the API's vocabulary: the gateway decides
+	} {
+		got, _ := anthropicPOST(t, `{"model":"m","messages":[],"max_tokens":100,"stream":true,"output_config":{"effort":"`+in+`"}}`)
+		if oc, _ := got["output_config"].(map[string]any); oc["effort"] != want {
+			t.Errorf("effort %s → %v, want %s", in, got["output_config"], want)
+		}
+	}
+	if got, _ := anthropicPOST(t, `{"model":"m","messages":[],"max_tokens":100}`); got["output_config"] != nil {
+		t.Errorf("output_config = %v, want none added", got["output_config"])
+	}
+
+	// Capped to low first, so the non-streaming cap keeps it rather than
+	// dropping xhigh and leaving the model's higher default.
+	SetExtra(Extra{AnthropicMaxEffort: "low"})
+	got, _ := anthropicPOST(t, `{"model":"m","messages":[],"max_tokens":32000,"output_config":{"effort":"xhigh"}}`)
+	if oc, _ := got["output_config"].(map[string]any); oc["effort"] != "low" {
+		t.Errorf("non-streaming xhigh under a low cap = %v, want low", got["output_config"])
+	}
+}
+
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)

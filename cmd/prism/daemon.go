@@ -109,7 +109,11 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 			AnthropicToolTypes: cfg.AnthropicStripToolTypes,
 			OpenAIFields:       cfg.OpenAIStripFields,
 			OpenAIToolTypes:    cfg.OpenAIStripToolTypes,
+			AnthropicMaxEffort: cfg.AnthropicMaxEffort,
 		})
+		if cfg.AnthropicMaxEffort != "" {
+			logger.Printf("daemon: anthropic_max_effort=%s", cfg.AnthropicMaxEffort)
+		}
 		for _, l := range []struct {
 			key  string
 			vals []string

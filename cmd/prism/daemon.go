@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/logfile"
 	"github.com/webvictim/prism/internal/machineid"
@@ -140,7 +141,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	// the restart is an exit (launchd).
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	go watchOwnBinary(ctx, logger, supervisedByServiceManager(), func() error { return restartForUpgrade(stop) })
+	go watchOwnBinary(ctx, logger, supervisedByServiceManager(), capture.InFlight.Load, func() error { return restartForUpgrade(stop) })
 
 	// Keeps the cluster's model list cached, so launches never wait on it.
 	go runModelsRefresher(ctx, logger)

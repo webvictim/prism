@@ -29,8 +29,9 @@ Takes no flags. Re-running it rewrites the definition for the prism
 binary you ran it with, which is also how a stale one is repaired.
 
 Under the service, the daemon restarts itself about a minute after the
-prism binary is replaced, so an upgrade takes effect without
-` + "`prism down && prism up`" + `.`,
+prism binary is replaced, once no request is in flight, so an upgrade
+takes effect without ` + "`prism down && prism up`" + `.
+` + "`prism config set auto_restart false`" + ` turns that off.`,
 
 	"uninstall": `prism uninstall — remove the system service
 

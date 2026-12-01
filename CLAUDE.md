@@ -1014,6 +1014,20 @@ closes that from inside the daemon:
   works. One that doesn't is logged once and retried, because the failure
   may be a timeout or a file its installer still holds open. A missing
   path (mid-upgrade, or uninstalled) resets the wait.
+- **It waits until no request is in flight.** `capture.InFlight` counts
+  what the router's `observeRequests` is serving and what the forward
+  proxy sends to the Anthropic tunnel. It doesn't count blind-tunneled
+  CONNECTs, or what the forward proxy passes on to the real
+  api.anthropic.com, because a long-lived one (Remote Control) would
+  keep the daemon from ever restarting. Once a replacement qualifies,
+  the watch reads the count every second (`idlePoll`), which catches the
+  gaps between an agent's requests, and logs once that it is waiting.
+  After a check interval with no idle moment it checks the file and the
+  config again before waiting more.
+- **`auto_restart false` holds it back**, for choosing the moment
+  yourself. It is read at each check that finds a replacement, so it
+  takes effect either way without a restart, and the daemon logs once
+  that it is holding.
 - **The restart goes through the service manager**
   (`restartForUpgrade`), only when `supervisedByServiceManager` says this
   process is prism's service: its cgroup ends in `/prism.service` under
@@ -1028,7 +1042,11 @@ closes that from inside the daemon:
     orion). Exiting non-zero for `Restart=on-failure` also works, but
     leaves `RestartSec` during which the unit reads as inactive, and a
     `prism down` then deletes the state the restarted daemon needs,
-    which leaves it failing "no state file" every 5 s.
+    which leaves it failing "no state file" every 5 s. The stop signals
+    every process in the unit, and `systemctl` is one if it hasn't
+    exited yet, so a `systemctl` killed by a signal counts as success:
+    until that, the restart sometimes logged "restart failed (signal:
+    terminated)" while it was working.
   - **launchd**: the daemon exits with `errBinaryReplaced` and
     `KeepAlive.SuccessfulExit=false` starts the new binary, after
     launchd's 10-second throttle only if the job started less than 10 s
@@ -1037,10 +1055,13 @@ closes that from inside the daemon:
     `launchctl print` still finds it, so `prism down` behaves.
 
 **What a restart still costs.** It is the same shutdown as any other:
-`run*Daemon` returns without waiting for the router, so a reply still
-streaming through prism is cut off, and tbot is killed rather than
-stopped (`internal/tunnel/tunnel.go`). The difference is that nobody
-picks the moment.
+`run*Daemon` returns without waiting for the router. The idle wait means
+no reply is streaming when it starts, except one that arrived in the
+milliseconds between the zero reading and the stop. And tbot is killed
+rather than stopped (`internal/tunnel/tunnel.go`), the open follow-up in
+[Generation-mismatch locks](#generation-mismatch-locks): every automatic
+restart is one more SIGKILL, so it makes that window a little more
+frequent.
 
 **`prism version` output is an interface now.** Every daemon from this
 change on runs the new binary's `version` and looks for a line starting
@@ -1216,7 +1237,8 @@ developer machine's own logs:
 - **A lost write**: SIGKILL between the server committing and tbot saving
   storage. prism still SIGKILLs its own tbot on every stop and on the
   health-loop restart (152 + 70 times on that machine), which widens the
-  window; making those graceful is an open follow-up.
+  window; making those graceful is an open follow-up. The daemon's
+  restart into an upgraded binary adds one more SIGKILL per upgrade.
 
 To tell them apart from a user's logs: a `renewable cert generation
 mismatch … stored=X presented=Y` line means the logged tbot presented the

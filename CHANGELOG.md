@@ -30,10 +30,11 @@ call out when more than that is needed.
   been replaced by one with different contents. Once the new file has
   stayed the same for two checks and runs `prism version`, the daemon
   has systemd restart it, or exits for launchd to start it again, about
-  a minute after the upgrade. As with any restart, a reply still
-  streaming through prism at that moment is cut off. A daemon that
-  `prism up` started without a service only logs that the binary
-  changed. **The upgrade to this version itself still needs
+  a minute after the upgrade. It waits until no request is going through
+  prism, so a reply that is still streaming isn't cut off. `prism config
+  set auto_restart false` turns it off, for choosing the moment yourself;
+  the daemon then logs that the binary changed. A daemon that `prism up`
+  started without a service only logs that the binary changed. **The upgrade to this version itself still needs
   `prism down && prism up`**: the daemon running now doesn't have the
   check yet.
 

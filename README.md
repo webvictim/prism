@@ -53,10 +53,11 @@ Release notes live in [CHANGELOG.md](CHANGELOG.md) and on the
 [releases page](https://github.com/webvictim/prism/releases). Upgrading is
 usually just `prism down && prism up` afterwards. With `prism install` it
 isn't even that: the daemon checks every 30 seconds whether its binary
-has been replaced, and about a minute after an upgrade systemd or
-launchd is running the new one. The daemon has to have that check
-already, so the upgrade to the first version with it still needs the
-`prism down && prism up`.
+has been replaced, and about a minute after an upgrade, once no request
+is going through it, systemd or launchd is running the new one
+(`prism config set auto_restart false` turns that off). The daemon has
+to have that check already, so the upgrade to the first version with it
+still needs the `prism down && prism up`.
 
 ---
 
@@ -752,7 +753,7 @@ Two limitations worth knowing:
 | `prism setup opencode [--overwrite]` | Add a "via prism" model to OpenCode's config for every model the cluster serves. `--overwrite` replaces its providers with prism's only. See [OpenCode and Pi](#opencode-and-pi-integration). |
 | `prism setup pi [--overwrite]` | The same for Pi, plus routing Pi's own models through prism; `--anthropic-model` / `--openai-model` narrow that part to one id. |
 | `prism setup statusline [--remove]` | Show the tenant's quota in statusline. |
-| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_test_model, openai_test_model, quota_limits, statusline_auto). |
+| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_test_model, openai_test_model, quota_limits, statusline_auto, auto_restart). |
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |
 | `prism tbot status` | Validate the tbot working directory. |

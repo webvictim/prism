@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/webvictim/prism/internal/config"
 )
 
 // A daemon keeps running the binary it was started from, so an upgrade
@@ -24,12 +26,18 @@ import (
 // So the daemon looks for itself. Every binaryCheckInterval it stats the
 // binary its service definition names (upgradeWatchPath; the stat
 // follows the opt symlink to whatever keg is current) and, when the stat
-// differs from the file it started from, hashes the new file. Different bytes, unchanged across two
-// checks and able to run `version`, make it ask the service manager for
-// a restart (restartForUpgrade). Run without a service, nothing would
-// start it again, so it only logs.
+// differs from the file it started from, hashes the new file. Different
+// bytes, unchanged across two checks and able to run `version`, make it
+// ask the service manager for a restart (restartForUpgrade), once no
+// request is in flight and unless auto_restart is off. Run without a
+// service, nothing would start it again, so it only logs.
 
 const binaryCheckInterval = 30 * time.Second
+
+// idlePoll is how often the watch reads the in-flight count while it
+// waits for a moment with no request, often enough to catch the gaps
+// between an agent's requests.
+const idlePoll = time.Second
 
 // errBinaryReplaced is the daemon's exit reason where restartForUpgrade
 // restarts by exiting.
@@ -79,11 +87,23 @@ type binaryWatch struct {
 	// next check before it counts: an installer may still be writing it,
 	// and a restart into half a binary fails.
 	pending *binaryFile
-	// failed is the hash of a replacement that didn't run, so that a
-	// binary which keeps failing is logged once rather than every minute.
-	// It is still retried: the failure may have been a timeout or a file
-	// still held open by its installer.
-	failed *[sha256.Size]byte
+	// noted is the last thing logged about a replacement, so that a
+	// binary which keeps failing, or keeps waiting, is logged once rather
+	// than at every check. A replacement that failed is still retried:
+	// the failure may have been a timeout or a file still held open by
+	// its installer.
+	noted string
+
+	logf       func(string, ...any)
+	supervised bool
+	// autoRestart reads the auto_restart config key, at each check.
+	autoRestart func() bool
+	// busy is the number of requests in flight (capture.InFlight).
+	busy    func() int64
+	restart func() error
+	// poll and within pace the wait for an idle moment: idlePoll and
+	// binaryCheckInterval outside tests.
+	poll, within time.Duration
 }
 
 // check looks at the path once and returns a replacement to restart
@@ -138,28 +158,68 @@ func runsAsPrism(ctx context.Context, path string) error {
 // step runs one check and acts on it. It returns true once the watch is
 // over: the daemon is being restarted, or it isn't supervised and has
 // said so.
-func (w *binaryWatch) step(ctx context.Context, logf func(string, ...any), supervised bool, restart func() error) bool {
+func (w *binaryWatch) step(ctx context.Context) bool {
 	next, ok := w.check()
 	if !ok {
 		return false
 	}
-	if !supervised {
-		logf("daemon: %s was replaced; run `prism down && prism up` to use the new binary", w.path)
+	if !w.supervised {
+		w.logf("daemon: %s was replaced; run `prism down && prism up` to use the new binary", w.path)
 		return true
 	}
+	if !w.autoRestart() {
+		w.note(next, "off", "daemon: %s was replaced; auto_restart is off, so run `prism down && prism up` to use it", w.path)
+		return false
+	}
 	if err := runsAsPrism(ctx, w.path); err != nil {
-		if w.failed == nil || *w.failed != next.sum {
-			logf("daemon: %s was replaced, but the new binary doesn't run (%v); staying on this one", w.path, err)
-			w.failed = &next.sum
-		}
+		w.note(next, "fails", "daemon: %s was replaced, but the new binary doesn't run (%v); staying on this one", w.path, err)
 		w.pending = nil
 		return false
 	}
-	logf("daemon: %s was replaced; restarting into the new binary", w.path)
-	if err := restart(); err != nil {
-		logf("daemon: restart failed (%v); trying again at the next check", err)
+	if n := w.busy(); n > 0 {
+		w.note(next, "busy", "daemon: %s was replaced; restarting once the %d request(s) in flight are done", w.path, n)
+	}
+	// shortcut: a request that arrives between this zero reading and the
+	// stop (milliseconds) is still cut off; closing that would need the
+	// router to stop accepting first.
+	if !w.waitIdle(ctx) {
+		// Still busy: the next check looks at the file and the config
+		// again before waiting some more.
+		return false
+	}
+	w.logf("daemon: %s was replaced; restarting into the new binary", w.path)
+	if err := w.restart(); err != nil {
+		w.logf("daemon: restart failed (%v); trying again at the next check", err)
 		w.pending = nil
 		return false
+	}
+	return true
+}
+
+// note logs a conclusion about the replacement next once, however many
+// checks in a row reach it.
+func (w *binaryWatch) note(next binaryFile, why, format string, args ...any) {
+	key := fmt.Sprintf("%s %x", why, next.sum)
+	if w.noted == key {
+		return
+	}
+	w.noted = key
+	w.logf(format, args...)
+}
+
+// waitIdle reads the in-flight count every w.poll until it is zero, for
+// at most w.within, and reports whether it saw zero.
+func (w *binaryWatch) waitIdle(ctx context.Context) bool {
+	deadline := time.Now().Add(w.within)
+	for w.busy() > 0 {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(w.poll):
+		}
 	}
 	return true
 }
@@ -178,8 +238,8 @@ func upgradeWatchPath(supervised bool) (string, error) {
 
 // watchOwnBinary runs until ctx ends or the binary has been replaced,
 // calling restart (see restartForUpgrade) when the daemon runs under its
-// service.
-func watchOwnBinary(ctx context.Context, logger *log.Logger, supervised bool, restart func() error) {
+// service, auto_restart allows it and busy reads zero.
+func watchOwnBinary(ctx context.Context, logger *log.Logger, supervised bool, busy func() int64, restart func() error) {
 	path, err := upgradeWatchPath(supervised)
 	if err != nil {
 		logger.Printf("daemon: not watching for upgrades: %v", err)
@@ -190,7 +250,17 @@ func watchOwnBinary(ctx context.Context, logger *log.Logger, supervised bool, re
 		logger.Printf("daemon: not watching for upgrades: %v", err)
 		return
 	}
-	w := binaryWatch{path: path, running: running}
+	w := binaryWatch{
+		path: path, running: running,
+		logf: logger.Printf, supervised: supervised,
+		autoRestart: func() bool {
+			// An unreadable config doesn't turn it off: the default is on.
+			c, _ := config.Load()
+			return c.AutoRestartEnabled()
+		},
+		busy: busy, restart: restart,
+		poll: idlePoll, within: binaryCheckInterval,
+	}
 	t := time.NewTicker(binaryCheckInterval)
 	defer t.Stop()
 	for {
@@ -199,7 +269,7 @@ func watchOwnBinary(ctx context.Context, logger *log.Logger, supervised bool, re
 			return
 		case <-t.C:
 		}
-		if w.step(ctx, logger.Printf, supervised, restart) {
+		if w.step(ctx) {
 			return
 		}
 	}

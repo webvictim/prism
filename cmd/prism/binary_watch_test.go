@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -202,14 +203,24 @@ func TestCgroupInUnit(t *testing.T) {
 	}
 }
 
-// scriptWatch starts a watch on an executable shell script that answers
-// `version` with the given line, standing in for a prism binary.
-func scriptWatch(t *testing.T, versionLine string) (*binaryWatch, string) {
+// scriptWatch starts a supervised watch on an executable shell script
+// that answers `version` with the given line, standing in for a prism
+// binary. auto_restart is on, nothing is in flight, and restarts are
+// counted in *restarts.
+func scriptWatch(t *testing.T, versionLine string) (*binaryWatch, string, *stepLog, *int) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses shell scripts")
 	}
-	return newWatch(t, "#!/bin/sh\necho '"+versionLine+"'\n")
+	w, bin := newWatch(t, "#!/bin/sh\necho '"+versionLine+"'\n")
+	l, restarts := &stepLog{}, new(int)
+	w.logf = l.logf
+	w.supervised = true
+	w.autoRestart = func() bool { return true }
+	w.busy = func() int64 { return 0 }
+	w.restart = func() error { *restarts++; return nil }
+	w.poll, w.within = time.Millisecond, 50*time.Millisecond
+	return w, bin, l, restarts
 }
 
 type stepLog struct{ lines []string }
@@ -220,31 +231,26 @@ func (l *stepLog) logf(format string, args ...any) {
 
 // Run directly (no service), a replaced binary is only reported.
 func TestStepUnsupervisedOnlyLogs(t *testing.T) {
-	w, bin := scriptWatch(t, "prism v1")
+	w, bin, l, restarts := scriptWatch(t, "prism v1")
+	w.supervised = false
 	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-newer'\n")
-	var l stepLog
-	restarts := 0
-	restart := func() error { restarts++; return nil }
-	if w.step(context.Background(), l.logf, false, restart) || !w.step(context.Background(), l.logf, false, restart) {
+	if w.step(context.Background()) || !w.step(context.Background()) {
 		t.Fatal("unsupervised watch didn't end at the second check")
 	}
-	if restarts != 0 || len(l.lines) != 1 || !strings.Contains(l.lines[0], "prism down && prism up") {
-		t.Fatalf("restarts=%d log=%q", restarts, l.lines)
+	if *restarts != 0 || len(l.lines) != 1 || !strings.Contains(l.lines[0], "prism down && prism up") {
+		t.Fatalf("restarts=%d log=%q", *restarts, l.lines)
 	}
 }
 
 // Under the service, a replacement that runs gets one restart.
 func TestStepRestartsOnceWhenTheBinaryRuns(t *testing.T) {
-	w, bin := scriptWatch(t, "prism v1")
+	w, bin, l, restarts := scriptWatch(t, "prism v1")
 	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-newer'\n")
-	var l stepLog
-	restarts := 0
-	restart := func() error { restarts++; return nil }
-	if w.step(context.Background(), l.logf, true, restart) {
+	if w.step(context.Background()) {
 		t.Fatal("restart at the first check")
 	}
-	if !w.step(context.Background(), l.logf, true, restart) || restarts != 1 {
-		t.Fatalf("second check: restarts=%d log=%q", restarts, l.lines)
+	if !w.step(context.Background()) || *restarts != 1 {
+		t.Fatalf("second check: restarts=%d log=%q", *restarts, l.lines)
 	}
 }
 
@@ -252,32 +258,28 @@ func TestStepRestartsOnceWhenTheBinaryRuns(t *testing.T) {
 // once however often it is retried, and doesn't stop a later fix from
 // being picked up.
 func TestStepStaysOnABinaryThatDoesntRun(t *testing.T) {
-	w, bin := scriptWatch(t, "prism v1")
+	w, bin, l, restarts := scriptWatch(t, "prism v1")
 	replaceFile(t, bin, "#!/bin/sh\nexit 1\n")
-	var l stepLog
-	restarts := 0
-	restart := func() error { restarts++; return nil }
 	for i := range 6 {
-		if w.step(context.Background(), l.logf, true, restart) {
+		if w.step(context.Background()) {
 			t.Fatalf("check %d: watch ended on a binary that doesn't run", i)
 		}
 	}
-	if restarts != 0 || len(l.lines) != 1 || !strings.Contains(l.lines[0], "doesn't run") {
-		t.Fatalf("restarts=%d log=%q", restarts, l.lines)
+	if *restarts != 0 || len(l.lines) != 1 || !strings.Contains(l.lines[0], "doesn't run") {
+		t.Fatalf("restarts=%d log=%q", *restarts, l.lines)
 	}
 	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-fixed'\n")
-	if w.step(context.Background(), l.logf, true, restart) || !w.step(context.Background(), l.logf, true, restart) || restarts != 1 {
-		t.Fatalf("fixed binary: restarts=%d log=%q", restarts, l.lines)
+	if w.step(context.Background()) || !w.step(context.Background()) || *restarts != 1 {
+		t.Fatalf("fixed binary: restarts=%d log=%q", *restarts, l.lines)
 	}
 }
 
 // A restart the service manager refused is tried again.
 func TestStepRetriesAFailedRestart(t *testing.T) {
-	w, bin := scriptWatch(t, "prism v1")
+	w, bin, l, _ := scriptWatch(t, "prism v1")
 	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-newer'\n")
-	var l stepLog
 	calls := 0
-	restart := func() error {
+	w.restart = func() error {
 		calls++
 		if calls == 1 {
 			return errors.New("bus busy")
@@ -286,9 +288,74 @@ func TestStepRetriesAFailedRestart(t *testing.T) {
 	}
 	done := []bool{}
 	for range 4 {
-		done = append(done, w.step(context.Background(), l.logf, true, restart))
+		done = append(done, w.step(context.Background()))
 	}
 	if !slices.Equal(done, []bool{false, false, false, true}) || calls != 2 {
 		t.Fatalf("steps=%v calls=%d log=%q", done, calls, l.lines)
+	}
+}
+
+// While requests are in flight the restart waits, across as many checks
+// as it takes, says so once, and happens as soon as the count reads zero.
+func TestStepWaitsForNoRequestsInFlight(t *testing.T) {
+	w, bin, l, restarts := scriptWatch(t, "prism v1")
+	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-newer'\n")
+	var inFlight atomic.Int64
+	inFlight.Store(2)
+	w.busy = inFlight.Load
+	w.step(context.Background()) // the first sight of the replacement
+	for i := range 3 {
+		if w.step(context.Background()) {
+			t.Fatalf("check %d: restarted with requests in flight", i)
+		}
+	}
+	if *restarts != 0 || len(l.lines) != 1 || !strings.Contains(l.lines[0], "2 request(s) in flight") {
+		t.Fatalf("restarts=%d log=%q", *restarts, l.lines)
+	}
+
+	// The last request finishes partway through a check's wait.
+	w.within = 5 * time.Second
+	time.AfterFunc(20*time.Millisecond, func() { inFlight.Store(0) })
+	start := time.Now()
+	if !w.step(context.Background()) || *restarts != 1 {
+		t.Fatalf("after the requests finished: restarts=%d log=%q", *restarts, l.lines)
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("restart came %s after the count reached zero, want within a poll", waited)
+	}
+}
+
+// The wait ends with the daemon: shutting down isn't held up by it.
+func TestStepWaitEndsWithTheDaemon(t *testing.T) {
+	w, bin, _, restarts := scriptWatch(t, "prism v1")
+	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-newer'\n")
+	w.busy = func() int64 { return 1 }
+	w.within = time.Hour
+	w.step(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if w.step(ctx) || *restarts != 0 {
+		t.Fatalf("restarts=%d after the daemon's context ended", *restarts)
+	}
+}
+
+// auto_restart off holds the restart, says so once, and is read again at
+// every check, so turning it back on restarts without anything else.
+func TestStepAutoRestartOff(t *testing.T) {
+	w, bin, l, restarts := scriptWatch(t, "prism v1")
+	replaceFile(t, bin, "#!/bin/sh\necho 'prism v2-newer'\n")
+	on := false
+	w.autoRestart = func() bool { return on }
+	for i := range 4 {
+		if w.step(context.Background()) {
+			t.Fatalf("check %d: watch ended with auto_restart off", i)
+		}
+	}
+	if *restarts != 0 || len(l.lines) != 1 || !strings.Contains(l.lines[0], "auto_restart is off") {
+		t.Fatalf("restarts=%d log=%q", *restarts, l.lines)
+	}
+	on = true
+	if !w.step(context.Background()) || *restarts != 1 {
+		t.Fatalf("after turning it on: restarts=%d log=%q", *restarts, l.lines)
 	}
 }

@@ -221,8 +221,6 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 	case <-ctx.Done():
 		return nil
 	case err := <-errCh:
-		cancel := func() {} // already cancelled by signal
-		_ = cancel
 		return err
 	}
 }

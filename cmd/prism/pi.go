@@ -445,7 +445,7 @@ type piResult struct {
 	Path     string
 	Backup   string
 	Hijacked map[string]int      // Pi's own provider → models repointed
-	Keyed    map[string]bool     // Pi's own provider → its mirror carries prism's key
+	Keyed    map[string]bool     // Pi's own provider → its mirror carries a key, prism's or the user's
 	Added    map[string][]string // prism provider → models added
 	ViaPrism int                 // models under prism's providers afterwards
 }
@@ -454,7 +454,8 @@ type piResult struct {
 // models repointed at prism (narrowed to one id by anthropicModel or
 // openaiModel), plus prism's "via prism" providers when via is set. The
 // mirror of Pi's own models gets prism's dummy key when routeOwn is set
-// or the provider was narrowed to one id, and none otherwise.
+// or the provider was narrowed to one id, and none otherwise; the rest of
+// the user's entry for the provider, a key of their own included, stays.
 //
 // The "via prism" part only adds: each provider's baseUrl, api and apiKey
 // are kept current, and a model gets an entry only if none of prism's
@@ -492,7 +493,12 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 			if len(models) == 0 {
 				continue
 			}
-			entry := map[string]any{"models": models}
+			// Only models is prism's: the user's own settings there (a key, headers) stay.
+			entry, _ := existing[provider].(map[string]any)
+			if entry == nil {
+				entry = map[string]any{}
+			}
+			entry["models"] = models
 			// Pi hides a provider's models when it has no key, and with
 			// one it lists the provider's whole catalog, most of which the
 			// cluster doesn't serve. So the mirror gets prism's dummy key
@@ -503,6 +509,10 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 			// mTLS.
 			if routeOwn || only[provider] != "" {
 				entry["apiKey"] = "teleport"
+			} else if entry["apiKey"] == "teleport" {
+				delete(entry, "apiKey") // an earlier prism's
+			}
+			if _, ok := entry["apiKey"]; ok {
 				res.Keyed[provider] = true
 			}
 			providers[provider] = entry

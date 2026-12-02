@@ -195,6 +195,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   with a copy of a file that had already lost your own providers, so
   nothing held them any more. When a `.bak` exists, the new backup now
   goes to `<file>.bak-<date>-<time>`, and prism prints which name it used.
+- **`prism pi` keeps your own settings on Pi's `anthropic` and `openai`
+  providers.** Each launch rewrote those two entries in `models.json`
+  with only prism's copy of their models, so an `apiKey`, `headers` or
+  anything else you had put there was gone after one launch, with no
+  backup. prism now changes only `models` there, and removes a key only
+  when it is prism's own `teleport`.
 
 ## [v0.5.0] — 2026-11-23
 

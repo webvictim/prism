@@ -1662,6 +1662,8 @@ keeps the old entry when asking fails.
 **`prism pi` also routes Pi's own models** (kept by decision alongside the
 "via prism" entries): it mirrors Pi's catalog for the built-in anthropic
 and openai providers and writes them back with only `baseUrl` repointed.
+Only the provider entry's `models` is prism's: anything else the user put
+there (a key of their own, headers) stays, and their key lists the mirror.
 **The mirror has no key unless `pi_route_own_models` is set** (or the
 provider is narrowed to one id). Pi hides a provider's models without a
 key, and with one it lists the provider's whole catalog (59 models across

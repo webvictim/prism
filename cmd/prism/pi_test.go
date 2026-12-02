@@ -327,6 +327,33 @@ func TestPreparePiForLaunchDropsTheKeyFromAnEarlierMirror(t *testing.T) {
 	}
 }
 
+// The user's own settings on Pi's built-in providers survive a launch, and
+// a key of theirs there means Pi lists the mirror.
+func TestWritePiModelsConfigKeepsTheUsersProviderSettings(t *testing.T) {
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	headers := map[string]any{"OpenAI-Organization": "org-1"}
+	writeJSONFixture(t, filepath.Join(piDir, "models.json"), map[string]any{
+		"providers": map[string]any{piOpenAI: map[string]any{"apiKey": "sk-users-own", "headers": headers}},
+	})
+	res, err := writePiModelsConfig(piDir, 7331, false, "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadPiConfig(res.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := cfg["providers"].(map[string]any)[piOpenAI].(map[string]any)
+	models, _ := entry["models"].([]any)
+	if entry["apiKey"] != "sk-users-own" || !reflect.DeepEqual(entry["headers"], headers) || len(models) != 1 {
+		t.Errorf("openai = %v, want the user's key and headers beside the mirror", entry)
+	}
+	if !res.Keyed[piOpenAI] || res.Keyed[piAnthropic] {
+		t.Errorf("Keyed = %v, want openai only", res.Keyed)
+	}
+}
+
 // A config linked from a dotfiles repo (stow, chezmoi, home-manager) is
 // written through the link.
 func TestWriteFileAtomicKeepsASymlink(t *testing.T) {

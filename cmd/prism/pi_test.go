@@ -79,6 +79,21 @@ func TestLoadPiConfigRejectsMalformedProviders(t *testing.T) {
 	}
 }
 
+// Pi reads a models.json saved with a byte-order mark, so prism must too.
+func TestLoadPiConfigReadsABOM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.json")
+	if err := os.WriteFile(path, []byte("\xef\xbb\xbf{\"providers\":{\"llama-swap\":{}}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := loadPiConfig(path)
+	if err != nil {
+		t.Fatalf("loadPiConfig: %v", err)
+	}
+	if _, ok := config["providers"].(map[string]any)["llama-swap"]; !ok {
+		t.Fatalf("providers = %v, want llama-swap kept", config["providers"])
+	}
+}
+
 func TestLoadPiStoreMissingIsSentinel(t *testing.T) {
 	_, err := loadPiStore(filepath.Join(t.TempDir(), "models-store.json"))
 	if !errors.Is(err, errPiStoreMissing) {

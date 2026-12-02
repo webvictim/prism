@@ -386,7 +386,7 @@ func piDefaultModelNote(piDir string, res piResult, args []string) string {
 		Model    string `json:"defaultModel"`
 	}
 	// Pi strips a byte-order mark before parsing; Go's decoder refuses one.
-	if b, err := os.ReadFile(filepath.Join(piDir, "settings.json")); err != nil || json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &settings) != nil {
+	if b, err := os.ReadFile(filepath.Join(piDir, "settings.json")); err != nil || json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &settings) != nil {
 		return ""
 	}
 	p := settings.Provider
@@ -394,7 +394,7 @@ func piDefaultModelNote(piDir string, res piResult, args []string) string {
 		return ""
 	}
 	var auth map[string]json.RawMessage
-	if b, err := os.ReadFile(filepath.Join(piDir, "auth.json")); err == nil && json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &auth) == nil && auth[p] != nil {
+	if b, err := os.ReadFile(filepath.Join(piDir, "auth.json")); err == nil && json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &auth) == nil && auth[p] != nil {
 		return ""
 	}
 	twin := piViaPrismTwin(res.Path, settings.Model)
@@ -796,6 +796,10 @@ type piStoreProvider struct {
 
 var errPiStoreMissing = errors.New("no Pi model catalog")
 
+// utf8BOM is the byte-order mark some editors put at the start of a file.
+// Pi strips it from the JSON files it reads; Go's decoder refuses it.
+var utf8BOM = []byte("\xef\xbb\xbf")
+
 func loadPiConfig(path string) (map[string]any, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -808,7 +812,7 @@ func loadPiConfig(path string) (map[string]any, error) {
 	}
 
 	var config map[string]any
-	if err := json.Unmarshal(b, &config); err != nil {
+	if err := json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &config); err != nil {
 		return nil, fmt.Errorf("pi setup: parse %s: %w", path, err)
 	}
 	if config == nil {

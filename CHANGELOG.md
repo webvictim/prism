@@ -107,9 +107,11 @@ call out when more than that is needed.
   refresh went to the other directory. A quoted bare `~`, as the flag or
   in `PI_CODING_AGENT_DIR`, now means the home directory, as it does for
   Pi, instead of a directory named `~` in the current one.
-- **A Pi `settings.json` that starts with a byte-order mark is read.** Pi
-  skips the mark; prism didn't, so it missed the default model and
-  didn't say when that model was hidden.
+- **Pi files that start with a byte-order mark are read.** Pi skips the
+  mark; prism didn't. In `settings.json` and `auth.json` it missed the
+  default model and didn't say when that model was hidden, and a
+  `models.json` with one stopped `prism pi` and `prism setup pi` with a
+  parse error.
 - **`prism pi --model openai/gpt-6-luna` works again.** Naming one of
   Pi's own models on the command line, by `--model provider/id`,
   `--provider` or `--models`, failed with "No API key found for openai"

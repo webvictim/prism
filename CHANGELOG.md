@@ -101,6 +101,18 @@ call out when more than that is needed.
 
 ### Fixed
 
+- **Forward-proxy mode starts a Claude Code session a round trip
+  sooner.** With `claude_forward_proxy_mode` on, Claude Code believes it
+  is talking to api.anthropic.com and adds a top-level `data_flow` to its
+  first request, which the gateway rejects ("Extra inputs are not
+  permitted"). Claude Code retried without it, so every session's first
+  reply waited on an extra 400. prism now strips it. The `thread` field
+  the same request carries keeps its 400, since that is what turns off
+  Claude Code's server-side threads, which the gateway doesn't keep. The
+  `tool_addition` content block that the same request
+  carries still gets its 400, because Claude Code's retry rewrites the
+  conversation rather than dropping the block, so stripping it wouldn't
+  send what the retry sends. Router mode is unchanged.
 - **`openai/gpt-6-luna` is the chat model again in Pi.** Pi 1.7.0's
   catalog lists `gpt-6-luna` twice, as a chat model and as a classifier,
   and `prism setup pi` / `prism pi` copied both into `models.json`,

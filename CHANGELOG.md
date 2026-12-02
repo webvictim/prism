@@ -199,6 +199,9 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   doesn't know when it saves the config, so from this version on an
   older build leaves a newer one's settings alone. The file's keys are
   now in alphabetical order.
+- **`prism usage --statusline` prints its error once.** A request it
+  couldn't answer, such as one for protocol version 2, printed the same
+  error line twice.
 
 ## [v0.5.0] — 2026-11-23
 

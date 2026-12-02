@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -249,7 +248,7 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 	default:
 		fmt.Fprintf(w, "\nTenant quota, output tokens (%s, read %s)\n", quota.TenantLabel(c.Proxy), formatAge(now.Sub(c.FetchedAt)))
 	}
-	fmt.Fprintln(w, repeat("─", 60))
+	fmt.Fprintln(w, strings.Repeat("─", 60))
 	defaulted := false
 	for _, r := range rows {
 		used := approx(rows) + usagepkg.FormatTokens(int64(r.Window.OutputTokens))
@@ -281,9 +280,12 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 	case estimated:
 		fmt.Fprintln(w, "≈ this machine's requests only: other users and beams count too, so the tenant's figure is usually higher.")
 	default:
-		if mine := localOutputSince(cfg, rows); mine != "" {
-			fmt.Fprintf(w, "this machine, same windows: %s\n", mine)
+		var mine []string
+		for _, r := range rows {
+			_, out, _ := localTokens(localRecords(r.Window), cfg.Proxy, r.App, r.Window)
+			mine = append(mine, r.App+" "+usagepkg.FormatTokens(out))
 		}
+		fmt.Fprintf(w, "this machine, same windows: %s\n", strings.Join(mine, "  "))
 	}
 	if defaulted {
 		fmt.Fprintln(w, "* assumed (5M output / 35M input daily, 30M / 90M lifetime): the cluster doesn't say; `prism config set quota_limits anthropic=5M,openai=5M` sets the output limit")
@@ -295,34 +297,6 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 		}
 		fmt.Fprintf(w, "%s: %s\n", label, c.Problem)
 	}
-}
-
-// localOutputSince sums this machine's output, per app, over each row's
-// window (all of it, for a lifetime window), for the configured proxy.
-func localOutputSince(cfg *config.Config, rows []quotaRow) string {
-	dir, err := usagepkg.Dir()
-	if err != nil {
-		return ""
-	}
-	var parts []string
-	for _, r := range rows {
-		var since time.Time
-		if r.Window.StartsAt != nil {
-			since = *r.Window.StartsAt
-		}
-		records, err := usagepkg.Load(dir, since)
-		if err != nil {
-			return ""
-		}
-		var out int64
-		for _, rec := range records {
-			if rec.Backend == r.App && rec.Proxy == cfg.Proxy && !rec.Timestamp.Before(since) {
-				out += rec.OutputTokens
-			}
-		}
-		parts = append(parts, fmt.Sprintf("%s %s", r.App, usagepkg.FormatTokens(out)))
-	}
-	return strings.Join(parts, "  ")
 }
 
 // quotaStatusLine is `prism status`'s one line, or "" with nothing to say.
@@ -430,7 +404,6 @@ func cmdUsageStatusline(in io.Reader, out io.Writer) error {
 	}
 	resp, err := quota.Statusline(req, cfg.Proxy, observed, entries, now)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "prism:", err)
 		return err
 	}
 	_, err = out.Write(append(resp, '\n'))

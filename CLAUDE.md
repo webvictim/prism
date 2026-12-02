@@ -922,9 +922,11 @@ receive.
 `client canceled` line and answers 499 (nginx's "client closed request";
 net/http has no constant, so `proxyerr.StatusClientClosedRequest`).
 Every `ErrorHandler` calls it first and returns early — one in
-`internal/router`, three in `internal/mitm`. It is shared for the same
+`internal/router`, three in `internal/mitm` — and so does
+`internal/chatcompat` when its own upstream call fails, since it builds
+its requests itself. It is shared for the same
 reason `scrub` and `capture` are: both paths front the same tunnels, and
-four private copies of this check is how they drift.
+five private copies of this check is how they drift.
 
 `context.DeadlineExceeded` is deliberately **not** treated as a cancel —
 a timeout talking to the gateway is a real upstream failure and keeps its

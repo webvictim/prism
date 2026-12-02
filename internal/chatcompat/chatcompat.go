@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/webvictim/prism/internal/proxyerr"
 	"github.com/webvictim/prism/internal/scrub"
 )
 
@@ -144,6 +145,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for attempt := 0; ; attempt++ {
 		resp, err := h.post(r.Context(), path, req, streaming)
 		if err != nil {
+			if proxyerr.HandleClientCanceled(w, r, err, h.Logger, "chatcompat") {
+				return
+			}
 			h.Logger.Printf("chatcompat: upstream error: %v", err)
 			writeError(w, http.StatusBadGateway, "prism: openai gateway unavailable: "+err.Error())
 			return

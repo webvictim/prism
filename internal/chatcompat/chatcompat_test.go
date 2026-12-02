@@ -1,8 +1,11 @@
 package chatcompat
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -274,6 +277,35 @@ func TestRelayKeepsLargeIntegers(t *testing.T) {
 	post(t, testHandler(t, upstream, false), `{"model":"m","seed":1790000000000000123,"messages":[{"role":"user","content":"hi"}]}`)
 	if !strings.Contains(gotBody, `"seed":1790000000000000123`) {
 		t.Errorf("seed changed: %s", gotBody)
+	}
+}
+
+// A client that hangs up is not a gateway failure: 499 and a
+// "client canceled" line, as on the router's other paths.
+func TestClientCancelIsNotAGatewayFailure(t *testing.T) {
+	arrived := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // the server notices a hang-up only after the body
+		close(arrived)
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+
+	var logs bytes.Buffer
+	h := testHandler(t, upstream, true)
+	h.Logger = log.New(&logs, "", 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-arrived; cancel() }()
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != 499 {
+		t.Errorf("status = %d, want 499", rec.Code)
+	}
+	if got := logs.String(); !strings.Contains(got, "client canceled") || strings.Contains(got, "upstream error") {
+		t.Errorf("log = %q, want a client-canceled line", got)
 	}
 }
 

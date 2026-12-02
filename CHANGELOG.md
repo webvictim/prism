@@ -178,6 +178,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism answered itself, such as the 400 for structured output, left no
   line in the log. It now gets the same line as any other request, as it
   already did without forward-proxy mode.
+- **A chat/completions client that hangs up is no longer logged as a
+  gateway failure.** When a client gave up on a `/v1/chat/completions`
+  request, prism logged `chatcompat: upstream error ... context canceled`
+  and answered 502, which read as the gateway being down. It now logs
+  `client canceled` and answers 499, as it already did on every other
+  path.
 
 ## [v0.5.0] — 2026-11-23
 

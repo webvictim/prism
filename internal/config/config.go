@@ -111,6 +111,11 @@ type Config struct {
 	// on; `prism setup statusline --remove` sets false so a removal
 	// sticks, and `prism setup statusline` clears it.
 	StatuslineAuto *bool `json:"statusline_auto,omitempty"`
+	// AutoRestart lets a daemon under `prism install` restart itself into
+	// a replaced prism binary (cmd/prism/binary_watch.go). A pointer so
+	// that absent means on; false is for choosing the moment yourself.
+	// Read at each check, so it needs no restart either way.
+	AutoRestart *bool `json:"auto_restart,omitempty"`
 }
 
 // ChatCompletionsShimEnabled reports whether the router should translate
@@ -122,6 +127,10 @@ func (c *Config) ChatCompletionsShimEnabled() bool {
 
 func (c *Config) StatuslineAutoEnabled() bool {
 	return c == nil || c.StatuslineAuto == nil || *c.StatuslineAuto
+}
+
+func (c *Config) AutoRestartEnabled() bool {
+	return c == nil || c.AutoRestart == nil || *c.AutoRestart
 }
 
 func (c *Config) ModelDiscoveryEnabled() bool {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/logfile"
 	"github.com/webvictim/prism/internal/machineid"
@@ -146,6 +148,12 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), forwardedSignals()...)
 	defer cancel()
+	// Restarts into an upgraded binary under the service manager; see
+	// binary_watch.go. stop ends this daemon with errBinaryReplaced where
+	// the restart is an exit (launchd).
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	go watchOwnBinary(ctx, logger, supervisedByServiceManager(), capture.InFlight.Load, func() error { return restartForUpgrade(stop) })
 
 	// Keeps the cluster's model list cached, so launches never wait on it.
 	go runModelsRefresher(ctx, logger)
@@ -155,9 +163,15 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	// In tbot mode, a single tbot process manages both tunnels via
 	// multi-service yaml. In tsh mode, we run two tsh proxy app subprocesses.
 	if s.Identity() == state.IdentitySourceTbot {
-		return runTbotDaemon(ctx, s, logger, uw, proxy, proxyHandler, chatShim)
+		err = runTbotDaemon(ctx, s, logger, uw, proxy, proxyHandler, chatShim)
+	} else {
+		err = runTshDaemon(ctx, s, logger, uw, proxy, proxyHandler, chatShim)
 	}
-	return runTshDaemon(ctx, s, logger, uw, proxy, proxyHandler, chatShim)
+	if err == nil && errors.Is(context.Cause(ctx), errBinaryReplaced) {
+		// Non-zero, so KeepAlive.SuccessfulExit=false starts it again.
+		return errBinaryReplaced
+	}
+	return err
 }
 
 func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *usagepkg.Writer, proxy string, proxyHandler http.Handler, chatShim bool) error {

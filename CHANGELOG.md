@@ -23,6 +23,20 @@ call out when more than that is needed.
   answer, such as Kimi and GLM entries an earlier prism wrote, but it also
   replaces every provider that isn't prism's. To keep those, delete the
   two entries from `prism-openai-chat` and run `prism setup pi` again.
+- **The service picks up an upgrade by itself.** A daemon installed with
+  `prism install` kept running the old binary until `prism down &&
+  prism up` or a reboot, so a fix you had installed didn't apply. It now
+  checks every 30 seconds whether the prism binary its service starts has
+  been replaced by one with different contents. Once the new file has
+  stayed the same for two checks and runs `prism version`, the daemon
+  has systemd restart it, or exits for launchd to start it again, about
+  a minute after the upgrade. It waits until no request is going through
+  prism, so a reply that is still streaming isn't cut off. `prism config
+  set auto_restart false` turns it off, for choosing the moment yourself;
+  the daemon then logs that the binary changed. A daemon that `prism up`
+  started without a service only logs that the binary changed. **The
+  upgrade to this version itself still needs `prism down && prism up`**:
+  the daemon running now doesn't have the check yet.
 - **`anthropic_max_effort` caps the effort Claude runs at.** With the
   thinking level now reaching Claude (below), Claude Code's `xhigh` costs
   more output tokens, which is what a tenant's daily quota limits. `prism
@@ -1102,6 +1116,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[Unreleased]: https://github.com/webvictim/prism/compare/v0.5.0...main
 [v0.5.0]: https://github.com/webvictim/prism/compare/v0.4.1...v0.5.0
 [v0.4.1]: https://github.com/webvictim/prism/compare/v0.4.0...v0.4.1
 [v0.4.0]: https://github.com/webvictim/prism/compare/v0.3.0...v0.4.0

@@ -32,7 +32,9 @@ func cmdDaemon(_ []string) error {
 		return fmt.Errorf("daemon: load state: %w", err)
 	}
 	if s == nil {
-		return fmt.Errorf("daemon: no state file — was prism up run?")
+		// Exit 0, so neither systemd nor launchd keeps starting it again.
+		fmt.Fprintln(os.Stderr, "prism: daemon: no state file — was prism up run?")
+		return nil
 	}
 
 	logFlags := log.LstdFlags

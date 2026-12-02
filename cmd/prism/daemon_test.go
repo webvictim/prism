@@ -93,3 +93,14 @@ func TestTbotDaemonStopsTbotBeforeReturning(t *testing.T) {
 		t.Errorf("runTbotDaemon returned while its tbot (pid %d) was still running", pid)
 	}
 }
+
+// `prism down` deletes the state and leaves an installed service, so the
+// next login starts a daemon with nothing to run. It has to exit 0:
+// systemd and launchd restart a failure forever.
+func TestDaemonWithoutStateExitsCleanly(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := cmdDaemon(nil); err != nil {
+		t.Errorf("cmdDaemon with no state file = %v, want nil", err)
+	}
+}

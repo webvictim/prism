@@ -51,7 +51,7 @@ func cmdUp(args []string) error {
 
 	// If already running, just reprint env.
 	existing, _ := state.Load()
-	if isServiceManaged() && serviceIsActive() {
+	if existing != nil && isServiceManaged() && serviceIsActive() {
 		fmt.Fprintln(os.Stderr, "prism: already running (service-managed); reprinting env")
 		return printEnv(envOut())
 	}

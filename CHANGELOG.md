@@ -185,6 +185,16 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   then said prism was already running, and `prism down` sent that
   program the signal to quit. prism now checks that the process is a
   prism daemon first.
+- **An installed service no longer restarts forever after `prism
+  down`.** `prism down` stops the daemon and keeps the service that
+  `prism install` set up, so at the next login the service started a
+  daemon with nothing to run. It failed, and systemd started it again
+  every 5 seconds, launchd every 10, for as long as you were logged in.
+  On macOS, `prism up` then said prism was already running, and `prism
+  claude` crashed. The same crash could happen on Linux when prism's
+  state file couldn't be read. That daemon now exits without an error,
+  so it isn't restarted, and `prism up`, `prism claude` and the other
+  launchers start prism as usual.
 
 ## [v0.5.0] — 2026-11-23
 

@@ -41,7 +41,7 @@ func runToolWithPrism(tool string, args []string) error {
 func runToolWithPrismSetup(tool string, args []string, setup func(bin string, port int, env []string) error) error {
 	s, _ := state.Load()
 	running := false
-	if isServiceManaged() && serviceIsActive() {
+	if s != nil && isServiceManaged() && serviceIsActive() {
 		running = true
 	} else if s != nil && s.DaemonPID != 0 && daemonAlive(s.DaemonPID) {
 		running = true

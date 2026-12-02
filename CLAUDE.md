@@ -1001,6 +1001,15 @@ These are called from `up.go`, `down.go`, `logs.go`, and `status.go`.
 The plist uses `KeepAlive.SuccessfulExit=false` for crash restart and
 `RunAtLoad=true` for login persistence.
 
+`prism down` deletes the state file and leaves the unit or plist, so at
+the next login the service starts a daemon with no state. That daemon
+exits 0, never 1: either manager would restart a failure forever
+(systemd every 5 s, launchd every 10). For the same reason the launchd
+`serviceIsActive` looks for `state = running`, since `launchctl print`
+also succeeds for a job that is loaded and not running, and `prism up`
+and the launchers don't treat an active service as a session unless the
+state file exists.
+
 ### Service definitions record a path that survives upgrades
 
 A unit or plist names an absolute path to the prism binary, and
@@ -1113,8 +1122,9 @@ closes that from inside the daemon:
     `KeepAlive.SuccessfulExit=false` starts the new binary, after
     launchd's 10-second throttle only if the job started less than 10 s
     before. `launchctl kickstart -k` from inside the job would skip the
-    exit, but it ended a test job with SIGKILL. While the job waits,
-    `launchctl print` still finds it, so `prism down` behaves.
+    exit, but it ended a test job with SIGKILL. A `prism down` while
+    the job waits deletes the state, and the restarted daemon then finds
+    none and exits 0, which launchd doesn't restart.
 
 **What a restart still costs.** It is the same shutdown as any other:
 `run*Daemon` returns without waiting for the router (it does wait for

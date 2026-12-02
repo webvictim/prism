@@ -6,7 +6,13 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
-## [Unreleased]
+## [v0.6.0] — 2026-12-02
+
+Upgrade with `brew upgrade prism`, then `prism down && prism up` once.
+From this version on, a daemon installed with `prism install` restarts
+into an upgrade by itself (below). Two changes affect how much quota a
+session uses: Claude now runs at the effort the client asks for, and Kimi
+and GLM think in Pi; `anthropic_max_effort` caps the first.
 
 ### Added
 
@@ -104,6 +110,12 @@ call out when more than that is needed.
 
 ### Fixed
 
+- **An app nobody has used since its quota reset no longer vanishes from
+  the quota displays.** The cluster keeps reporting such an app's old
+  window until something uses it again, and prism dropped any window that
+  had ended, so `prism usage`, `prism status --json` and statusline showed
+  nothing for it — openai, say, the morning after a day of Claude only. It
+  now shows as the current day's or week's window, from zero.
 - **`prism pi --agent-dir X` sets Pi up in X.** prism wrote `models.json`
   to `PI_CODING_AGENT_DIR` or `~/.pi/agent` while Pi used X, so Pi
   started without prism's models and the catalog refresh went to the
@@ -1166,7 +1178,8 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
-[Unreleased]: https://github.com/webvictim/prism/compare/v0.5.0...main
+[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.0...main
+[v0.6.0]: https://github.com/webvictim/prism/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/webvictim/prism/compare/v0.4.1...v0.5.0
 [v0.4.1]: https://github.com/webvictim/prism/compare/v0.4.0...v0.4.1
 [v0.4.0]: https://github.com/webvictim/prism/compare/v0.3.0...v0.4.0

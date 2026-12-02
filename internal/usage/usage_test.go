@@ -97,6 +97,41 @@ func TestLoadSinceInAZoneAheadOfUTC(t *testing.T) {
 	}
 }
 
+// Load skips a line older than its start by the timestamp the Writer puts
+// first, without decoding the rest; a line in any other shape is decoded
+// and filtered as before.
+func TestLoadSkipsOldLinesByTheirTimestamp(t *testing.T) {
+	dir := t.TempDir()
+	w, err := NewWriter(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	w.Write(Record{Timestamp: at, Backend: "anthropic", OutputTokens: 1})
+	w.Close()
+	b, err := os.ReadFile(filepath.Join(dir, monthFile(at)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !olderThan(b, at.Add(time.Nanosecond)) || olderThan(b, at) {
+		t.Fatalf("the Writer's line isn't read by its prefix: %s", b)
+	}
+
+	// ts not first: decoded, and still filtered.
+	old, cur := at.Add(-2*time.Hour).Format(time.RFC3339Nano), at.Format(time.RFC3339Nano)
+	lines := `{"backend":"anthropic","ts":"` + old + `"}` + "\n" + `{"backend":"openai","ts":"` + cur + `"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, monthFile(at)), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	records, err := Load(dir, at.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Backend != "openai" {
+		t.Fatalf("records = %+v, want only the newer openai one", records)
+	}
+}
+
 func TestFilesForRangeIncludesLegacyFile(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "usage")

@@ -13,6 +13,7 @@ import (
 
 // Record represents one API call's token usage.
 type Record struct {
+	// First, so Load can skip an old line by its prefix (reader.go).
 	Timestamp time.Time `json:"ts"`
 	Model     string    `json:"model,omitempty"`
 	// RequestedModel is the model the client asked for, recorded only

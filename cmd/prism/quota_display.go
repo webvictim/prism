@@ -62,6 +62,8 @@ func staleReadingRows(cfg *config.Config, c *quota.Cache, rows []quotaRow) []quo
 		proxy = cfg.Proxy
 	}
 	overrides := quotaOverrides(cfg)
+	// Every row counts from the reading or later, so one read serves all.
+	records := localRecords(quota.Window{StartsAt: &c.FetchedAt})
 	for i, r := range rows {
 		// From the reading, or from the window's start when it reset after
 		// the reading: a window moved forward by measuredRows counts nothing
@@ -72,7 +74,7 @@ func staleReadingRows(cfg *config.Config, c *quota.Cache, rows []quotaRow) []quo
 			from = *since.StartsAt
 		}
 		since.StartsAt = &from
-		in, out, _ := localTokens(proxy, r.App, since)
+		in, out, _ := localTokens(records, proxy, r.App, since)
 		r.Window.InputTokens += uint64(in)
 		r.Window.OutputTokens += uint64(out)
 		r.Limit = quota.Resolve(r.App, r.Window, overrides)
@@ -139,7 +141,7 @@ func estimatedRows(cfg *config.Config, c *quota.Cache, now time.Time) []quotaRow
 		if !ok {
 			continue
 		}
-		in, out, n := localTokens(cfg.Proxy, app, w)
+		in, out, n := localTokens(localRecords(w), cfg.Proxy, app, w)
 		if n == 0 {
 			continue
 		}
@@ -151,23 +153,26 @@ func estimatedRows(cfg *config.Config, c *quota.Cache, now time.Time) []quotaRow
 	return rows
 }
 
-// localTokens sums this machine's recorded tokens for app on proxy within
-// w (all of them, for a lifetime window), and how many requests that was.
-func localTokens(proxy, app string, w quota.Window) (in, out int64, n int) {
+// localRecords are this machine's usage records from w's start (all of
+// them, for a lifetime window), or none when they can't be read.
+func localRecords(w quota.Window) []usagepkg.Record {
 	dir, err := usagepkg.Dir()
 	if err != nil {
-		return 0, 0, 0
+		return nil
 	}
 	var since time.Time
 	if w.StartsAt != nil {
 		since = *w.StartsAt
 	}
-	records, err := usagepkg.Load(dir, since)
-	if err != nil {
-		return 0, 0, 0
-	}
+	records, _ := usagepkg.Load(dir, since)
+	return records
+}
+
+// localTokens sums records' tokens for app on proxy within w, and how many
+// requests that was.
+func localTokens(records []usagepkg.Record, proxy, app string, w quota.Window) (in, out int64, n int) {
 	for _, rec := range records {
-		if rec.Backend != app || rec.Proxy != proxy || rec.Timestamp.Before(since) {
+		if rec.Backend != app || rec.Proxy != proxy || (w.StartsAt != nil && rec.Timestamp.Before(*w.StartsAt)) {
 			continue
 		}
 		if w.EndsAt != nil && !rec.Timestamp.Before(*w.EndsAt) {

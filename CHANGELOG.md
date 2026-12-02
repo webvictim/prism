@@ -182,6 +182,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   UTC, which in California is 4 pm the day before, and `--week` covered
   seven days plus part of an eighth. Both now start at midnight in your
   time zone: today, and today plus the six days before it.
+- **The status line answers fast when the quota reading is old.** Once the
+  last reading was more than 35 minutes old, `prism usage --statusline`
+  and `prism status --json` read and decoded every request this month,
+  twice: 1.6 seconds with 200,000 requests in the month. They now pass
+  over older requests without decoding them and read the month once,
+  which took 70 ms on the same data.
 
 ## [v0.5.0] — 2026-11-23
 

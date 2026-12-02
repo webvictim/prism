@@ -171,6 +171,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   `prism tbot reset`, which runs it) logged out of the other cluster's
   `anthropic` and `openai` apps. It now names prism's cluster, as every
   other tsh call does.
+- **`prism up --proxy` logs in to the cluster it names.** On a machine set
+  to one cluster, `prism up --proxy <other>` saved the new cluster but
+  still ran `tsh app login` against the old one, so the daemon started
+  on the new cluster without its app logins. The login now goes to the
+  cluster `--proxy` names.
 
 ## [v0.5.0] — 2026-11-23
 

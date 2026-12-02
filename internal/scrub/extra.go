@@ -16,6 +16,11 @@ type Extra struct {
 	AnthropicToolTypes []string // tool "type" prefixes in /v1/messages
 	OpenAIFields       []string // top-level /v1/responses + chat/completions fields
 	OpenAIToolTypes    []string // tool "type" prefixes in /v1/responses
+	// AnthropicMaxEffort (anthropic_max_effort) is the highest
+	// output_config.effort passed to the gateway, one of EffortLevels;
+	// empty is no cap. Output tokens are what bind a tenant's daily
+	// quota, and Claude Code sends xhigh.
+	AnthropicMaxEffort string
 }
 
 var extra Extra
@@ -28,6 +33,7 @@ func SetExtra(e Extra) {
 		AnthropicToolTypes: cleanList(e.AnthropicToolTypes),
 		OpenAIFields:       cleanList(e.OpenAIFields),
 		OpenAIToolTypes:    cleanList(e.OpenAIToolTypes),
+		AnthropicMaxEffort: strings.TrimSpace(e.AnthropicMaxEffort),
 	}
 }
 

@@ -23,6 +23,41 @@ call out when more than that is needed.
   answer, such as Kimi and GLM entries an earlier prism wrote, but it also
   replaces every provider that isn't prism's. To keep those, delete the
   two entries from `prism-openai-chat` and run `prism setup pi` again.
+- **`anthropic_max_effort` caps the effort Claude runs at.** With the
+  thinking level now reaching Claude (below), Claude Code's `xhigh` costs
+  more output tokens, which is what a tenant's daily quota limits. `prism
+  config set anthropic_max_effort medium` lowers any higher effort to
+  `medium` for every client; `low`, `high`, `xhigh` and `max` work too.
+  Unset by default, so nothing is capped. Restart the daemon after
+  setting it.
+
+### Changed
+
+- **The thinking level reaches Claude.** prism stripped `thinking` and
+  `output_config` from every `/v1/messages` request, because the gateway
+  once rejected them, so Claude always ran at its default: Pi's thinking
+  levels and Claude Code's effort setting did nothing, and Pi showed no
+  thinking for Claude models. The gateway now accepts both for models
+  that take adaptive thinking, and prism passes them on minus the parts
+  it still rejects (display `updates`, `output_config.task_budget`) and
+  any `thinking` other than adaptive. Things that change:
+  - Claude Code's effort (it sends `xhigh`) now applies, so its replies
+    through prism can take longer and use more of the tenant's quota;
+    `anthropic_max_effort` (above) caps it. A
+    mid-conversation effort change in Claude Code still doesn't: the
+    gateway rejects `output_config` inside a message.
+  - A non-streaming request whose `max_tokens` prism caps at 8192 loses
+    an effort above `medium`, since thinking shares that cap with the
+    answer.
+  - Claude models that take a thinking budget (type `enabled`) instead of
+    adaptive thinking still run at their default; prism drops that form.
+  - `thinking: {"type": "disabled"}` is still dropped, so the model's
+    default applies as before: claude-opus-5-5 answers it with a 400.
+
+  To bring the old stripping back if the gateway starts rejecting these,
+  add `thinking,output_config` to `anthropic_strip_fields` (`prism config
+  set` replaces the list, so include any entries already there) and
+  restart the daemon.
 
 ### Fixed
 

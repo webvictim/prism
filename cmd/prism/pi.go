@@ -375,7 +375,7 @@ func refreshPiModelCatalog(bin string, env []string, routine bool, logPath strin
 // carries prism's key (pi_route_own_models).
 func piDefaultModelNote(piDir string, res piResult, args []string) string {
 	for _, a := range args {
-		for _, flag := range []string{"--model", "--provider"} {
+		for _, flag := range []string{"--model", "--models", "--provider"} {
 			if a == flag || strings.HasPrefix(a, flag+"=") {
 				return ""
 			}
@@ -394,7 +394,7 @@ func piDefaultModelNote(piDir string, res piResult, args []string) string {
 		return ""
 	}
 	var auth map[string]json.RawMessage
-	if b, err := os.ReadFile(filepath.Join(piDir, "auth.json")); err == nil && json.Unmarshal(b, &auth) == nil && auth[p] != nil {
+	if b, err := os.ReadFile(filepath.Join(piDir, "auth.json")); err == nil && json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &auth) == nil && auth[p] != nil {
 		return ""
 	}
 	twin := piViaPrismTwin(res.Path, settings.Model)

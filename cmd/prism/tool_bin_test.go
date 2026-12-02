@@ -205,6 +205,12 @@ func TestPiLaunchKeysTheProviderItsCommandLineNames(t *testing.T) {
 	if got, found := envValue(runs[1].env, "ANTHROPIC_API_KEY"); found {
 		t.Errorf("launch: ANTHROPIC_API_KEY = %q, want it unset", got)
 	}
+	// `prism exec pi` doesn't point Pi's own models at prism, so a key
+	// there would go to the vendor.
+	runs = sb.launch(t, cmdExec, []string{"pi", "-p", "--model", "openai/gpt-6-luna", "hi"})
+	if got, found := envValue(runs[len(runs)-1].env, "OPENAI_API_KEY"); found {
+		t.Errorf("prism exec pi: OPENAI_API_KEY = %q, want it unset", got)
+	}
 }
 
 // prism writes models.json where Pi's --agent-dir puts Pi, relative paths
@@ -241,6 +247,12 @@ func TestPiLaunchFollowsAgentDirArg(t *testing.T) {
 	runs = sb.launch(t, cmdExec, []string{"pi", "--agent-dir", "agent", "-p", "hi"})
 	if got, _ := envValue(runs[len(runs)-1].env, "PI_CODING_AGENT_DIR"); got != want {
 		t.Errorf("prism exec pi: PI_CODING_AGENT_DIR = %q, want %q", got, want)
+	}
+	// A bare ~ is the home directory, as Pi's normalizePath has it.
+	t.Setenv("PI_CODING_AGENT_DIR", sb.piDir)
+	runs = sb.launch(t, cmdExec, []string{"pi", "--agent-dir", "~", "-p", "hi"})
+	if got, _ := envValue(runs[len(runs)-1].env, "PI_CODING_AGENT_DIR"); got != os.Getenv("HOME") {
+		t.Errorf("--agent-dir ~: PI_CODING_AGENT_DIR = %q, want %q", got, os.Getenv("HOME"))
 	}
 }
 

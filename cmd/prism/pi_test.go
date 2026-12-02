@@ -430,6 +430,7 @@ func TestPiDefaultModelNote(t *testing.T) {
 		"--model given":    {unkeyed, []string{"--model", "anthropic/claude-x"}},
 		"--model= given":   {unkeyed, []string{"--model=claude-x"}},
 		"--provider given": {unkeyed, []string{"--provider", "anthropic"}},
+		"--models given":   {unkeyed, []string{"--models", "anthropic/claude-x"}},
 	} {
 		if note := piDefaultModelNote(piDir, tt.res, tt.args); note != "" {
 			t.Errorf("%s: note = %q, want none", name, note)
@@ -438,6 +439,13 @@ func TestPiDefaultModelNote(t *testing.T) {
 	writeJSONFixture(t, filepath.Join(piDir, "auth.json"), map[string]any{piAnthropic: map[string]any{"type": "api_key", "key": "k"}})
 	if note := piDefaultModelNote(piDir, unkeyed, nil); note != "" {
 		t.Errorf("with a credential in auth.json: note = %q, want none", note)
+	}
+	// Pi reads an auth.json that starts with a byte-order mark too.
+	if err := os.WriteFile(filepath.Join(piDir, "auth.json"), []byte("\xef\xbb\xbf{\"anthropic\":{\"type\":\"api_key\",\"key\":\"k\"}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if note := piDefaultModelNote(piDir, unkeyed, nil); note != "" {
+		t.Errorf("with a credential in an auth.json with a BOM: note = %q, want none", note)
 	}
 	if err := os.Remove(filepath.Join(piDir, "auth.json")); err != nil {
 		t.Fatal(err)
@@ -546,6 +554,11 @@ func TestPiModelsDirExpandsTilde(t *testing.T) {
 	}
 	if want := filepath.Join(home, "pi-agent"); got != want {
 		t.Fatalf("piModelsDir = %q, want %q", got, want)
+	}
+	// Pi expands a bare ~ in PI_CODING_AGENT_DIR too.
+	t.Setenv("PI_CODING_AGENT_DIR", "~")
+	if got, err := piModelsDir(); err != nil || got != home {
+		t.Fatalf("piModelsDir with ~ = %q, %v; want %q", got, err, home)
 	}
 }
 

@@ -120,9 +120,12 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 		}
 		env = withStatuslineSource(cfg, env, notes)
 	}
-	if tool == "pi" {
+	if tool == "pi" && setup != nil {
 		// A key for each of Pi's own providers its command line names,
-		// for this launch only; see piArgKeys.
+		// for this launch only; see piArgKeys. Only `prism pi` (the one
+		// caller with a setup) points those models at prism: under
+		// `prism exec pi` they may still name the vendor, and the dummy
+		// key would go there.
 		env = append(env, piArgKeys(args)...)
 	}
 	// Codex no longer reads OPENAI_BASE_URL, so it has to be pointed at

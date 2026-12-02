@@ -285,17 +285,8 @@ func AppLogin(name string) error {
 }
 
 // AppLogout drops cached app credentials. Best-effort.
-func AppLogout(name string) error {
-	bin, err := tshBin()
-	if err != nil {
-		return nil
-	}
-	cmd := exec.Command(bin, "app", "logout", name)
-	HideWindow(cmd)
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
-	_ = cmd.Run()
-	return nil
+func AppLogout(name string) {
+	_, _ = run("app", "logout", name)
 }
 
 // AppConfigJSON returns the JSON config for a logged-in app.

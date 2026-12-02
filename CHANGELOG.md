@@ -166,6 +166,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
+- **`prism down` logs out of prism's own cluster.** With prism set to one
+  cluster and your shell last logged in to another, `prism down` (and
+  `prism tbot reset`, which runs it) logged out of the other cluster's
+  `anthropic` and `openai` apps. It now names prism's cluster, as every
+  other tsh call does.
 
 ## [v0.5.0] — 2026-11-23
 

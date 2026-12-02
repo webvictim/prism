@@ -234,6 +234,12 @@ func (h *Handler) prepare(raw []byte, model string, translate bool) (map[string]
 		if req, err = translateRequest(req, h.Logger, h.Debug); err != nil {
 			return nil, "", err
 		}
+	} else if mt, ok := req["max_tokens"]; ok {
+		// Kimi and GLM ignore max_tokens on this route (checked 2026-12-02).
+		if _, ok := req["max_completion_tokens"]; !ok {
+			req["max_completion_tokens"] = mt
+			delete(req, "max_tokens")
+		}
 	}
 	h.dropKnownRejected(model, req)
 	// Config-supplied openai_strip_fields; applied to the body actually

@@ -44,28 +44,6 @@ func TestOpenAIStripsAuthHeaders(t *testing.T) {
 	}
 }
 
-func TestOpenAIRenamesMaxTokens(t *testing.T) {
-	gotBody := openaiPOST(t, `{"model":"gpt-4o","messages":[],"max_tokens":4096}`)
-
-	if _, ok := gotBody["max_tokens"]; ok {
-		t.Error("max_tokens was not removed")
-	}
-	if mct, _ := gotBody["max_completion_tokens"].(float64); mct != 4096 {
-		t.Errorf("max_completion_tokens = %v, want 4096", mct)
-	}
-}
-
-func TestOpenAIKeepsExistingMaxCompletionTokens(t *testing.T) {
-	gotBody := openaiPOST(t, `{"model":"gpt-4o","messages":[],"max_tokens":1000,"max_completion_tokens":2000}`)
-
-	if mt, _ := gotBody["max_tokens"].(float64); mt != 1000 {
-		t.Errorf("max_tokens = %v, want 1000 (should be preserved)", mt)
-	}
-	if mct, _ := gotBody["max_completion_tokens"].(float64); mct != 2000 {
-		t.Errorf("max_completion_tokens = %v, want 2000", mct)
-	}
-}
-
 // Temperature and other per-model parameter quirks are no longer handled
 // here: internal/chatcompat discovers them from the gateway's error
 // message, so no model names live in prism. A non-default temperature
@@ -96,8 +74,7 @@ func responsesPOST(t *testing.T, body string) []byte {
 }
 
 func TestOpenAIResponsesUntouchedByDefault(t *testing.T) {
-	// No openai_strip_* config: Responses bodies pass byte-for-byte,
-	// including max_tokens (the rename is chat/completions only).
+	// No openai_strip_* config: Responses bodies pass byte-for-byte.
 	body := `{"model":"m",  "input":"hi","max_tokens":5,"tools":[{"type":"web_search"}]}`
 	if got := responsesPOST(t, body); string(got) != body {
 		t.Errorf("body modified:\n got: %s\nwant: %s", got, body)

@@ -330,9 +330,6 @@ through the router with fields removed) rather than guessing.
 The scrub package (`internal/scrub/openai.go`) normalises OpenAI requests
 on the paths that are proxied directly:
 
-- **Renames `max_tokens` → `max_completion_tokens`** when the new field
-  isn't already present. Newer models reject the legacy name; older
-  models accept both.
 - **Config-supplied strip lists** (`openai_strip_fields`,
   `openai_strip_tool_types`, empty by default) apply to `/v1/responses`
   here and to `/v1/chat/completions` inside `internal/chatcompat`, which
@@ -381,6 +378,11 @@ whole tenant, and the route is learned per model:
   cache would keep stripping a parameter after the gateway started
   accepting it again. The retry runs in both modes, so legacy gateways get
   the same treatment without a model list.
+- **A native relay sends `max_tokens` as `max_completion_tokens`**,
+  unless the client sent both. Kimi K2.5 and GLM 5 ignore `max_tokens`
+  there: checked 2026-12-02, `max_tokens: 16` got 200 tokens and
+  `finish_reason: "stop"`, `max_completion_tokens: 16` got 16 and
+  `"length"`. Translation maps either onto `max_output_tokens`.
 - **Translation is text only, so tools go native.** A request carrying
   `tools` is never translated: it is relayed to `/v1/chat/completions`
   whatever the default, which is what lets Kimi and GLM work in an agent

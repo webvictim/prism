@@ -184,6 +184,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   and answered 502, which read as the gateway being down. It now logs
   `client canceled` and answers 499, as it already did on every other
   path.
+- **`max_tokens` limits Kimi and GLM replies again.** These models
+  ignore `max_tokens` on `/v1/chat/completions` and only honour
+  `max_completion_tokens`, and prism no longer renamed it there, so a
+  client asking for 16 tokens got 200. prism now sends it as
+  `max_completion_tokens` when the client didn't send that too.
 
 ## [v0.5.0] — 2026-11-23
 

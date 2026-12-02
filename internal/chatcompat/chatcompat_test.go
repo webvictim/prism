@@ -255,11 +255,31 @@ func TestShimOffRelaysVerbatim(t *testing.T) {
 	if _, ok := obj["messages"]; !ok {
 		t.Error("messages should not be translated when the shim is off")
 	}
-	if _, ok := obj["max_tokens"]; !ok {
-		t.Error("max_tokens should not be renamed when the shim is off")
-	}
 	if rec.Body.String() != `{"object":"chat.completion","model":"legacy"}` {
 		t.Errorf("reply = %s, want verbatim relay", rec.Body.String())
+	}
+}
+
+// Relayed natively, max_tokens goes as max_completion_tokens: Kimi and
+// GLM ignore the old name there. A client that sent both keeps both.
+func TestRelayRenamesMaxTokens(t *testing.T) {
+	var got map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"chat.completion"}`))
+	}))
+	defer upstream.Close()
+	h := testHandler(t, upstream, false)
+
+	post(t, h, `{"model":"kimi","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
+	if _, ok := got["max_tokens"]; ok || got["max_completion_tokens"] != float64(16) {
+		t.Errorf("max_tokens 16 went upstream as %v", got)
+	}
+	post(t, h, `{"model":"kimi","max_tokens":16,"max_completion_tokens":32,"messages":[{"role":"user","content":"hi"}]}`)
+	if got["max_tokens"] != float64(16) || got["max_completion_tokens"] != float64(32) {
+		t.Errorf("both limits went upstream as %v", got)
 	}
 }
 
@@ -455,8 +475,8 @@ func TestChatOnlyModelIsRelayedNatively(t *testing.T) {
 	if _, ok := native["input"]; ok {
 		t.Error("native relay carried the Responses field input")
 	}
-	if _, ok := native["max_tokens"]; !ok {
-		t.Error("native relay lost max_tokens")
+	if _, ok := native["max_completion_tokens"]; !ok {
+		t.Error("native relay lost the client's max_tokens")
 	}
 
 	post(t, h, body)

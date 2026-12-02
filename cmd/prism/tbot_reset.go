@@ -111,14 +111,8 @@ func cmdTbotReset(args []string) error {
 	owner, err := botMachine(resolvedProxy, want.Bot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "prism tbot reset: could not read the cluster's bots (%v), so it can't check which machine bot/%s was made for.\n", err, want.Bot)
-	} else if mine := tbot.MachineHash(currentMachine); owner != "" && mine != "" && owner != mine {
-		return fmt.Errorf("cannot reset tbot yet:\n"+
-			"  - bot/%s was made for another machine with the same names, so a reset would delete the bot\n"+
-			"    that machine is using. Machines get the same names when their hostnames start the same (%s).\n"+
-			"    Give this machine names of its own:\n\n"+
-			"      prism tbot reset --bot-name prism-bot-<something> --role-name prism-bot-role-<something> --token-name prism-bot-token-<something>\n\n"+
-			"    If no other machine uses that bot any more, remove it first (`tctl bots rm %s`) and run this again.",
-			want.Bot, want.Host(), want.Bot)
+	} else if problem := foreignBot(want, owner, currentMachine); problem != "" {
+		return fmt.Errorf("cannot reset tbot yet:\n%s", problem)
 	}
 
 	fmt.Fprintln(os.Stderr, "prism tbot reset: tctl, tbot and your Teleport login all check out.")
@@ -352,6 +346,26 @@ func resetPreflight(proxy string, want tbot.Names, existing *tbot.SidecarConfig)
 				"    --bot-name/--role-name/--token-name.", want.Host()))
 	}
 	return problems
+}
+
+// foreignBot explains why a reset on the machine whose id is current
+// mustn't delete want.Bot, labelled owner, or returns "". With no
+// readable id, a labelled bot can't be shown to be this machine's.
+func foreignBot(want tbot.Names, owner, current string) string {
+	mine := tbot.MachineHash(current)
+	if owner == "" || owner == mine {
+		return ""
+	}
+	why := "was made for another machine with the same names"
+	if mine == "" {
+		why = "was made for a machine, and this one has no readable machine id to compare"
+	}
+	return fmt.Sprintf("  - bot/%s %s, so a reset could delete the bot\n"+
+		"    another machine is using. Machines get the same names when their hostnames start the same (%s).\n"+
+		"    Give this machine names of its own:\n\n"+
+		"      prism tbot reset --bot-name prism-bot-<something> --role-name prism-bot-role-<something> --token-name prism-bot-token-<something>\n\n"+
+		"    If no other machine uses that bot any more, remove it first (`tctl bots rm %s`) and run this again.",
+		want.Bot, why, want.Host(), want.Bot)
 }
 
 // botMachine reads the tbot.MachineLabel of bot/name in the cluster: ""

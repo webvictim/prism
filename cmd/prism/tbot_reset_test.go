@@ -341,3 +341,14 @@ func TestResetRefusesAnotherMachinesBot(t *testing.T) {
 		})
 	}
 }
+
+// A machine with no readable id can't show a labelled bot is its own.
+func TestForeignBotWithoutAMachineID(t *testing.T) {
+	want := tbot.NamesForHost("devbox")
+	if foreignBot(want, tbot.MachineHash("MACHINE-A"), "") == "" {
+		t.Error("a labelled bot passed on a machine with no readable id")
+	}
+	if p := foreignBot(want, "", ""); p != "" {
+		t.Errorf("an unlabelled bot was refused: %s", p)
+	}
+}

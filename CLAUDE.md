@@ -1235,7 +1235,8 @@ request through it. Design rules:
   the bot prism creates carries a `prism/machine` label, a short sha256
   of the machine id (`tbot.MachineHash`; the raw id is never published),
   and preflight reads `tctl get bots` and refuses when the label names
-  another machine. A bot without the label predates it and passes. So
+  another machine, or when this machine has no readable id to compare.
+  A bot without the label predates it and passes. So
   does a failed read, with a warning, so that a tctl that answers
   differently can't block every reset. Pass explicit names, or remove
   the other bot if nothing uses it. The label and the read have not been

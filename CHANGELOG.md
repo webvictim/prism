@@ -204,7 +204,10 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   create now carry a label made from a hash of the machine's id, and a
   reset refuses to go ahead when the bot belongs to another machine,
   telling you to pass names of your own. A bot made before this has no
-  label, so a reset can't tell whose it is and goes ahead as before.
+  label, so a reset can't tell whose it is and goes ahead as before. A
+  machine whose own id can't be read is refused for any labelled bot. On
+  a cluster that asks for MFA on admin actions, reading the bots asks for
+  it too, `--dry-run` included.
 
 ## [v0.5.0] — 2026-11-23
 

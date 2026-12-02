@@ -218,6 +218,12 @@ func (h *Handler) scrubAndProxy(w http.ResponseWriter, r *http.Request) {
 		h.forwardUpstream(w, r)
 		return
 	}
+	// Counted like the router's requests, so an upgrade restart waits
+	// for them. Requests passed on to the real api.anthropic.com are
+	// not, like blind tunnels: Remote Control's bridge talks there, and a
+	// request it held open would keep the daemon from ever restarting.
+	capture.InFlight.Add(1)
+	defer capture.InFlight.Add(-1)
 	if scrub.AnthropicRequest(w, r, h.Logger, h.Debug) {
 		return
 	}

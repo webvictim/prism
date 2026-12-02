@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 
 	"github.com/webvictim/prism/internal/config"
@@ -103,6 +104,21 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 		}
 	}
 
+	if tool == "pi" {
+		// Pi applies --agent-dir by setting PI_CODING_AGENT_DIR, so prism
+		// does too, for the files it reads and writes there and for the
+		// environment it hands Pi and Pi's catalog refresh.
+		if dir := piAgentDirArg(args); dir != "" {
+			dir, err := piExpandHome(dir)
+			if err == nil {
+				dir, err = filepath.Abs(dir)
+			}
+			if err != nil {
+				return err
+			}
+			os.Setenv("PI_CODING_AGENT_DIR", dir)
+		}
+	}
 	env := toolEnv(tool, s.LocalPort, forwardProxy, caPath, auth, os.Environ())
 	// Which repository this session works in, so its beam is recorded
 	// against it and, when beams run short, shared only within it.
@@ -118,6 +134,14 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 			notes = os.Stderr
 		}
 		env = withStatuslineSource(cfg, env, notes)
+	}
+	if tool == "pi" && setup != nil {
+		// A key for each of Pi's own providers its command line names,
+		// for this launch only; see piArgKeys. Only `prism pi` (the one
+		// caller with a setup) points those models at prism: under
+		// `prism exec pi` they may still name the vendor, and the dummy
+		// key would go there.
+		env = append(env, piArgKeys(args)...)
 	}
 	// Codex no longer reads OPENAI_BASE_URL, so it has to be pointed at
 	// prism on the command line; see codex.go.
@@ -208,14 +232,18 @@ func toolEnv(tool string, port int, forwardProxy bool, caPath string, auth claud
 		env = append(env, fmt.Sprintf("ANTHROPIC_BASE_URL=http://127.0.0.1:%d", port))
 	}
 
-	env = append(env,
-		fmt.Sprintf("OPENAI_BASE_URL=http://127.0.0.1:%d/v1", port),
-		"OPENAI_API_KEY=teleport",
-	)
+	env = append(env, fmt.Sprintf("OPENAI_BASE_URL=http://127.0.0.1:%d/v1", port))
 
-	// OpenCode and Pi register a provider only when credentials are
-	// available. A dummy Anthropic key makes the provider visible on a
-	// fresh install; Pi also needs it when bootstrapping models-store.json.
+	// Pi gets neither dummy key. A key makes Pi list that provider's whole
+	// built-in catalog, most of which the cluster doesn't serve, and Pi
+	// doesn't need one: prism's providers in models.json carry their own.
+	// Its catalog refresh gets the keys separately (piCatalogEnv).
+	if tool != "pi" {
+		env = append(env, "OPENAI_API_KEY=teleport")
+	}
+
+	// OpenCode registers a provider only when credentials are available.
+	// A dummy Anthropic key makes the provider visible on a fresh install.
 	// The value is never used: the router strips X-Api-Key before
 	// forwarding, the same reason OPENAI_API_KEY above can be a dummy.
 	// Claude Code is deliberately excluded, since a key in the environment
@@ -224,7 +252,7 @@ func toolEnv(tool string, port int, forwardProxy bool, caPath string, auth claud
 	// onboarding step, whose pre-selected answer is "No (recommended)"
 	// and lands the user in the browser login flow. Claude Code gets
 	// ANTHROPIC_AUTH_TOKEN below instead, which has no such gate.
-	if tool == "opencode" || tool == "pi" {
+	if tool == "opencode" {
 		env = append(env, "ANTHROPIC_API_KEY=teleport")
 	}
 

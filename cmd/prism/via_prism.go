@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,12 +79,16 @@ func viaPrismRouteOf(providerID string) (string, bool) {
 func viaPrismModelName(model string) string { return model + " via prism" }
 
 // viaPrismSource is what the config writers need: the cluster's model
-// names, and a way to learn an OpenAI model's route.
+// names, and a way to learn an OpenAI model's route and, for a
+// chat/completions-only model, which thinking levels it has.
 type viaPrismSource struct {
 	Anthropic []string
 	OpenAI    []string
 	Probe     func(model string) (string, error)
-	Warn      io.Writer
+	// Thinking reports which of piThinkingLevels make a
+	// chat/completions-only model think. Nil means don't ask.
+	Thinking func(model string) (map[string]bool, error)
+	Warn     io.Writer
 }
 
 // newViaPrismSource lists the models of the cluster's two LLM apps, by the
@@ -90,6 +96,8 @@ type viaPrismSource struct {
 func newViaPrismSource(apps []tshwrap.App, port int, warn io.Writer) viaPrismSource {
 	s := viaPrismSource{Warn: warn, Probe: func(model string) (string, error) {
 		return probeOpenAIRoute(port, model)
+	}, Thinking: func(model string) (map[string]bool, error) {
+		return probeChatThinking(port, model)
 	}}
 	for _, a := range llmApps(apps) {
 		var names []string
@@ -119,15 +127,24 @@ func (s viaPrismSource) place(known map[string]string) map[string]string {
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, probeConcurrency)
+	var unknown []string
 	for _, m := range s.OpenAI {
 		if r, ok := known[m]; ok && r != routeMessages {
 			out[m] = r
-			continue
+		} else {
+			unknown = append(unknown, m)
 		}
+	}
+	// Probes start only once out has every known route: a write to it
+	// beside a running probe goroutine would race.
+	for _, m := range unknown {
 		wg.Add(1)
 		go func(m string) {
 			defer wg.Done()
+			slots <- struct{}{}
 			r, err := s.Probe(m)
+			<-slots
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -140,6 +157,17 @@ func (s viaPrismSource) place(known map[string]string) map[string]string {
 	wg.Wait()
 	return out
 }
+
+// probeConcurrency caps the route probes in flight. A fresh setup probes
+// every OpenAI model the cluster lists, and all at once the gateway
+// rate-limits most of them — each such model is then left out until a
+// later run.
+const probeConcurrency = 2
+
+// probeRateLimitWait is how long a rate-limited probe waits before its one
+// retry when the reply carries no usable Retry-After, and the most it
+// waits when one does.
+var probeRateLimitWait = 2 * time.Second
 
 // byRoute groups placed models per route, sorted.
 func byRoute(placed map[string]string) map[string][]string {
@@ -156,9 +184,24 @@ func byRoute(placed map[string]string) map[string][]string {
 // probeOpenAIRoute asks the gateway, through the router, whether model is
 // served on /v1/responses. The gateway's refusal names the other route;
 // anything else — success, or some other complaint — means Responses.
+// A rate limit, a 404 (the cluster can list a model before the provider
+// serves it) or a server error is not an answer about the route, so it
+// is an error: the model is left out and probed again next time. A rate
+// limit is first retried once, after a short wait.
 // It is one tiny real request per model, made only for a model the
 // tool's config doesn't have yet.
 func probeOpenAIRoute(port int, model string) (string, error) {
+	route, retryAfter, err := probeOpenAIRouteOnce(port, model)
+	if retryAfter > 0 {
+		time.Sleep(retryAfter)
+		route, _, err = probeOpenAIRouteOnce(port, model)
+	}
+	return route, err
+}
+
+// probeOpenAIRouteOnce is one probe. A 429 also returns how long to wait
+// before trying again.
+func probeOpenAIRouteOnce(port int, model string) (string, time.Duration, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model":             model,
 		"input":             "Reply with OK.",
@@ -169,7 +212,7 @@ func probeOpenAIRoute(port int, model string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		fmt.Sprintf("http://127.0.0.1:%d/v1/responses", port), bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	setProbeHeaders(req, "route-probe")
@@ -178,17 +221,107 @@ func probeOpenAIRoute(port int, model string) (string, error) {
 	req.Header.Set(egress.InternalHeader, "1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer resp.Body.Close()
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode == http.StatusBadGateway {
-		return "", fmt.Errorf("the router answered %d: %s", resp.StatusCode, bytes.TrimSpace(reply))
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		err := fmt.Errorf("the router answered %d: %s", resp.StatusCode, bytes.TrimSpace(reply))
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return "", retryWait(resp.Header.Get("Retry-After")), err
+		}
+		return "", 0, err
 	}
 	if chatcompat.RefusesResponses(resp.StatusCode, reply) {
-		return routeChat, nil
+		return routeChat, 0, nil
 	}
-	return routeResponses, nil
+	return routeResponses, 0, nil
+}
+
+// retryWait reads a Retry-After in seconds, capped at probeRateLimitWait,
+// which is also the default.
+func retryWait(h string) time.Duration {
+	if n, err := strconv.Atoi(strings.TrimSpace(h)); err == nil && n >= 0 {
+		if d := time.Duration(n) * time.Second; d < probeRateLimitWait {
+			return max(d, time.Millisecond)
+		}
+	}
+	return probeRateLimitWait
+}
+
+// piThinkingLevels are Pi's thinking levels above off, in Pi's order.
+var piThinkingLevels = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+
+// thinkingProbePrompt takes a little working out, so a model thinks
+// about it at a level where it thinks at all.
+const thinkingProbePrompt = "A shop sells pens at 3 for $2. How much do 18 pens cost? Reply with just the amount."
+
+// probeChatThinking asks the gateway, through the router, which
+// reasoning_effort values make a chat/completions-only model think: one
+// short request per level in piThinkingLevels. A level counts when a
+// readable 200 reply carries reasoning; a 400 (the gateway refusing the
+// level) or a readable 200 without reasoning doesn't. Kimi K2.5 and GLM-5
+// think only at "high" (2026-11-29): "minimal", "xhigh" and "max" are
+// refused, "low" and "medium" accepted and ignored. Anything else (a
+// rate limit, a 404, a 5xx, another status, an unreadable reply) is no
+// answer, so it is an error and the model is asked again next time, as
+// with probeOpenAIRoute. It runs when a model is first added (an entry's
+// levels survive --overwrite); a 64-token reply limit still shows the
+// reasoning.
+func probeChatThinking(port int, model string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, level := range piThinkingLevels {
+		body, _ := json.Marshal(map[string]any{
+			"model":            model,
+			"messages":         []map[string]string{{"role": "user", "content": thinkingProbePrompt}},
+			"max_tokens":       64,
+			"reasoning_effort": level,
+		})
+		thinks, err := chatThinksAt(port, body)
+		if err != nil {
+			return nil, fmt.Errorf("reasoning_effort %s: %w", level, err)
+		}
+		if thinks {
+			out[level] = true
+		}
+	}
+	return out, nil
+}
+
+func chatThinksAt(port int, body []byte) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", port), bytes.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusBadRequest {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("the router answered %d: %s", resp.StatusCode, bytes.TrimSpace(reply))
+	}
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Reasoning        string `json:"reasoning"`
+				ReasoningContent string `json:"reasoning_content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(reply, &parsed); err != nil || len(parsed.Choices) == 0 {
+		return false, fmt.Errorf("unreadable reply: %.200s", bytes.TrimSpace(reply))
+	}
+	m := parsed.Choices[0].Message
+	return m.Reasoning != "" || m.ReasoningContent != "", nil
 }
 
 // configModelApps is the model list for an explicit config command: a

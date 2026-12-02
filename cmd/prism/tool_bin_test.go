@@ -72,15 +72,24 @@ func TestToolBinOverrideGetsPATHSetup(t *testing.T) {
 				if len(runs) != 2 || !slices.Equal(runs[0].args, []string{"update", "--models"}) {
 					t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
 				}
-				if got, _ := envValue(runs[1].env, "ANTHROPIC_API_KEY"); got != "teleport" {
-					t.Errorf("ANTHROPIC_API_KEY = %q, want the dummy key", got)
+				// The catalog refresh gets the dummy keys and Pi doesn't: a key
+				// makes Pi list that provider's whole catalog.
+				for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
+					if got, _ := envValue(runs[0].env, key); got != "teleport" {
+						t.Errorf("update --models: %s = %q, want the dummy key", key, got)
+					}
+					if got, found := envValue(runs[1].env, key); found {
+						t.Errorf("launch: %s = %q, want it unset", key, got)
+					}
 				}
+				// The mirror of Pi's own models carries no key.
 				b, err := os.ReadFile(filepath.Join(sb.piDir, "models.json"))
 				if err != nil {
 					t.Fatalf("models.json was not written: %v", err)
 				}
 				var cfg struct {
 					Providers map[string]struct {
+						APIKey string `json:"apiKey"`
 						Models []struct {
 							BaseURL string `json:"baseUrl"`
 						} `json:"models"`
@@ -90,9 +99,9 @@ func TestToolBinOverrideGetsPATHSetup(t *testing.T) {
 					t.Fatal(err)
 				}
 				for provider, want := range map[string]string{piAnthropic: router, piOpenAI: router + "/v1"} {
-					models := cfg.Providers[provider].Models
-					if len(models) != 1 || models[0].BaseURL != want {
-						t.Errorf("%s models = %+v, want one at %s", provider, models, want)
+					p := cfg.Providers[provider]
+					if p.APIKey != "" || len(p.Models) != 1 || p.Models[0].BaseURL != want {
+						t.Errorf("%s = %+v, want no key and one model at %s", provider, p, want)
 					}
 				}
 			},
@@ -139,6 +148,111 @@ func TestToolBinOverrideGetsPATHSetup(t *testing.T) {
 			}
 			tt.check(t, sb, fromOverride)
 		})
+	}
+}
+
+// With pi_route_own_models on, `prism pi` routes Pi's own models at
+// launch, still without handing Pi the dummy keys.
+func TestPiLaunchRoutesOwnModelsWhenAsked(t *testing.T) {
+	const router = "http://127.0.0.1:7399"
+	sb := newToolSandbox(t, "pi")
+	if err := config.Save(&config.Config{ClaudeAuth: claudeAuthToken, PiRouteOwnModels: true}); err != nil {
+		t.Fatal(err)
+	}
+	runs := sb.launch(t, cmdPi, []string{"-p", "say hi"})
+	if len(runs) != 2 {
+		t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
+	}
+	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
+		if got, found := envValue(runs[1].env, key); found {
+			t.Errorf("launch: %s = %q, want it unset", key, got)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(sb.piDir, "models.json"))
+	if err != nil {
+		t.Fatalf("models.json was not written: %v", err)
+	}
+	var cfg struct {
+		Providers map[string]struct {
+			APIKey string `json:"apiKey"`
+			Models []struct {
+				BaseURL string `json:"baseUrl"`
+			} `json:"models"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for provider, want := range map[string]string{piAnthropic: router, piOpenAI: router + "/v1"} {
+		p := cfg.Providers[provider]
+		if p.APIKey != "teleport" || len(p.Models) != 1 || p.Models[0].BaseURL != want {
+			t.Errorf("%s = %+v, want the dummy key and one model at %s", provider, p, want)
+		}
+	}
+}
+
+// Naming one of Pi's own models on the command line gets that provider a
+// key for the launch; without one Pi refuses it.
+func TestPiLaunchKeysTheProviderItsCommandLineNames(t *testing.T) {
+	sb := newToolSandbox(t, "pi")
+	runs := sb.launch(t, cmdPi, []string{"-p", "--model", "openai/gpt-6-luna", "hi"})
+	if len(runs) != 2 || runs[1].args[0] != "-p" {
+		t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
+	}
+	if got, _ := envValue(runs[1].env, "OPENAI_API_KEY"); got != "teleport" {
+		t.Errorf("launch: OPENAI_API_KEY = %q, want teleport", got)
+	}
+	if got, found := envValue(runs[1].env, "ANTHROPIC_API_KEY"); found {
+		t.Errorf("launch: ANTHROPIC_API_KEY = %q, want it unset", got)
+	}
+	// `prism exec pi` doesn't point Pi's own models at prism, so a key
+	// there would go to the vendor.
+	runs = sb.launch(t, cmdExec, []string{"pi", "-p", "--model", "openai/gpt-6-luna", "hi"})
+	if got, found := envValue(runs[len(runs)-1].env, "OPENAI_API_KEY"); found {
+		t.Errorf("prism exec pi: OPENAI_API_KEY = %q, want it unset", got)
+	}
+}
+
+// prism writes models.json where Pi's --agent-dir puts Pi, relative paths
+// resolved the way Pi resolves them, and hands Pi and its catalog refresh
+// the same directory.
+func TestPiLaunchFollowsAgentDirArg(t *testing.T) {
+	sb := newToolSandbox(t, "pi")
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("agent", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.Abs("agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := sb.launch(t, cmdPi, []string{"--agent-dir", "agent", "-p", "hi"})
+	if len(runs) != 2 {
+		t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
+	}
+	for _, r := range runs {
+		if got, _ := envValue(r.env, "PI_CODING_AGENT_DIR"); got != want {
+			t.Errorf("%q: PI_CODING_AGENT_DIR = %q, want %q", r.args, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(want, "models.json")); err != nil {
+		t.Errorf("models.json not written under --agent-dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sb.piDir, "models.json")); !os.IsNotExist(err) {
+		t.Errorf("models.json written under PI_CODING_AGENT_DIR too (%v)", err)
+	}
+	// `prism exec pi` takes the same path through runToolWithPrismSetup.
+	// The launch above set PI_CODING_AGENT_DIR in this process; undo that.
+	t.Setenv("PI_CODING_AGENT_DIR", sb.piDir)
+	runs = sb.launch(t, cmdExec, []string{"pi", "--agent-dir", "agent", "-p", "hi"})
+	if got, _ := envValue(runs[len(runs)-1].env, "PI_CODING_AGENT_DIR"); got != want {
+		t.Errorf("prism exec pi: PI_CODING_AGENT_DIR = %q, want %q", got, want)
+	}
+	// A bare ~ is the home directory, as Pi's normalizePath has it.
+	t.Setenv("PI_CODING_AGENT_DIR", sb.piDir)
+	runs = sb.launch(t, cmdExec, []string{"pi", "--agent-dir", "~", "-p", "hi"})
+	if got, _ := envValue(runs[len(runs)-1].env, "PI_CODING_AGENT_DIR"); got != os.Getenv("HOME") {
+		t.Errorf("--agent-dir ~: PI_CODING_AGENT_DIR = %q, want %q", got, os.Getenv("HOME"))
 	}
 }
 

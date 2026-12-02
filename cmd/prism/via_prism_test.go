@@ -2,16 +2,23 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/webvictim/prism/internal/jsonc"
 )
@@ -71,6 +78,9 @@ func TestPlaceLeavesOutUnprobeableModels(t *testing.T) {
 }
 
 func TestProbeOpenAIRoute(t *testing.T) {
+	defer func(d time.Duration) { probeRateLimitWait = d }(probeRateLimitWait)
+	probeRateLimitWait = time.Millisecond
+	var busyOnce atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" {
 			t.Errorf("probe went to %s", r.URL.Path)
@@ -84,6 +94,19 @@ func TestProbeOpenAIRoute(t *testing.T) {
 		case strings.Contains(b.String(), `"down"`):
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte(`tunnel down`))
+		case strings.Contains(b.String(), `"busy-once"`) && !busyOnce.Swap(true):
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+		case strings.Contains(b.String(), `"busy"`):
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limited"}}`))
+		case strings.Contains(b.String(), `"gone"`):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"type":"invalid_request_error","message":"The model 'openai.gone' does not exist"}`))
+		case strings.Contains(b.String(), `"flaky"`):
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"message":"try again"}}`))
 		case strings.Contains(b.String(), `"odd"`):
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"message":"something else"}}`))
@@ -95,7 +118,8 @@ func TestProbeOpenAIRoute(t *testing.T) {
 	_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
 	port, _ := strconv.Atoi(portStr)
 
-	for model, want := range map[string]string{"gpt": routeResponses, "kimi": routeChat, "odd": routeResponses} {
+	// "busy-once" is rate limited the first time only: the retry answers.
+	for model, want := range map[string]string{"gpt": routeResponses, "kimi": routeChat, "odd": routeResponses, "busy-once": routeResponses} {
 		got, err := probeOpenAIRoute(port, model)
 		if err != nil || got != want {
 			t.Errorf("%s: route %q, err %v; want %q", model, got, err, want)
@@ -103,6 +127,54 @@ func TestProbeOpenAIRoute(t *testing.T) {
 	}
 	if _, err := probeOpenAIRoute(port, "down"); err == nil {
 		t.Error("a 502 from the router should be an error, not a route")
+	}
+	// A 429, a 404 or a 5xx says nothing about the route: filing the model
+	// under Responses would be remembered, and a chat-only model would stay
+	// broken.
+	for _, model := range []string{"busy", "gone", "flaky"} {
+		if got, err := probeOpenAIRoute(port, model); err == nil {
+			t.Errorf("%s: route %q, want an error", model, got)
+		}
+	}
+}
+
+// A fresh setup probes every listed OpenAI model; all at once, the gateway
+// rate-limits most of them, so place keeps probeConcurrency in flight.
+func TestPlaceCapsProbesInFlight(t *testing.T) {
+	var inFlight, peak atomic.Int32
+	s := viaPrismSource{Warn: io.Discard, Probe: func(string) (string, error) {
+		n := inFlight.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		inFlight.Add(-1)
+		return routeResponses, nil
+	}}
+	for i := range 8 {
+		s.OpenAI = append(s.OpenAI, fmt.Sprintf("m%d", i))
+	}
+	if got := len(s.place(nil)); got != 8 {
+		t.Fatalf("placed %d models, want 8", got)
+	}
+	if p := peak.Load(); p > probeConcurrency {
+		t.Errorf("%d probes in flight, want at most %d", p, probeConcurrency)
+	}
+}
+
+func TestRetryWait(t *testing.T) {
+	defer func(d time.Duration) { probeRateLimitWait = d }(probeRateLimitWait)
+	probeRateLimitWait = 2 * time.Second
+	for h, want := range map[string]time.Duration{
+		"": 2 * time.Second, "soon": 2 * time.Second, "1": time.Second,
+		"0": time.Millisecond, "60": 2 * time.Second,
+	} {
+		if got := retryWait(h); got != want {
+			t.Errorf("retryWait(%q) = %v, want %v", h, got, want)
+		}
 	}
 }
 
@@ -141,6 +213,178 @@ func dig(v any, path ...string) any {
 		v = m[k]
 	}
 	return v
+}
+
+// The gateway serves Kimi and GLM thinking only at reasoning_effort
+// "high"; this server answers the way it did on 2026-11-29.
+func TestProbeChatThinking(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("probe went to %s", r.URL.Path)
+		}
+		var body struct {
+			Model  string `json:"model"`
+			Effort string `json:"reasoning_effort"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch {
+		case body.Model == "busy":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case body.Model == "gone":
+			w.WriteHeader(http.StatusNotFound)
+		case body.Model == "flaky":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case body.Model == "forbidden":
+			w.WriteHeader(http.StatusForbidden)
+		case body.Model == "html":
+			_, _ = w.Write([]byte(`<html>gateway</html>`))
+		case body.Model == "rc" && body.Effort == "high":
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"$12","reasoning_content":"3 pens cost $2..."}}]}`))
+		case body.Effort == "minimal" || body.Effort == "xhigh" || body.Effort == "max":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"the inference provider rejected the request as invalid"}}`))
+		case body.Effort == "high" && body.Model != "plain":
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"$12","reasoning":"3 pens cost $2, so 18 pens..."}}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"$12"}}]}`))
+		}
+	}))
+	defer srv.Close()
+	_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	port, _ := strconv.Atoi(portStr)
+
+	got, err := probeChatThinking(port, "kimi")
+	if err != nil || len(got) != 1 || !got["high"] {
+		t.Errorf("kimi: %v, %v; want only high", got, err)
+	}
+	if got, err := probeChatThinking(port, "plain"); err != nil || len(got) != 0 {
+		t.Errorf("a model that never thinks: %v, %v; want no levels", got, err)
+	}
+	if got, err := probeChatThinking(port, "rc"); err != nil || len(got) != 1 || !got["high"] {
+		t.Errorf("reasoning_content: %v, %v; want only high", got, err)
+	}
+	// Only a readable 200 or a 400 is an answer; anything else is asked again.
+	for _, m := range []string{"busy", "gone", "flaky", "forbidden", "html"} {
+		if got, err := probeChatThinking(port, m); err == nil {
+			t.Errorf("%s counted as an answer: %v", m, got)
+		}
+	}
+}
+
+func TestPiThinkingMap(t *testing.T) {
+	for _, tt := range []struct {
+		thinks map[string]bool
+		want   map[string]any
+	}{
+		{map[string]bool{"high": true}, map[string]any{"minimal": nil, "low": nil, "medium": nil, "high": "high"}},
+		{map[string]bool{"medium": true, "high": true, "max": true}, map[string]any{"minimal": nil, "low": nil, "medium": "medium", "high": "high", "max": "max"}},
+		{map[string]bool{}, nil},
+	} {
+		if got := piThinkingMap(tt.thinks); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("piThinkingMap(%v) = %v, want %v", tt.thinks, got, tt.want)
+		}
+	}
+}
+
+// A chat/completions-only model Pi's registry doesn't describe gets the
+// thinking levels the gateway answers for. One whose levels couldn't be
+// asked is left out and asked again next time; one already in the file is
+// kept as it was, and --overwrite keeps the levels an entry already has
+// rather than asking again.
+func TestWritePiModelsConfigAsksChatThinking(t *testing.T) {
+	piDir := t.TempDir()
+	writeJSONFixture(t, filepath.Join(piDir, "models-store.json"), map[string]piStoreProvider{
+		piAnthropic: {Models: []map[string]any{{"id": "anthropic-model"}}},
+		piOpenAI:    {Models: []map[string]any{{"id": "dsc", "reasoning": true}}},
+	})
+	writeJSONFixture(t, filepath.Join(piDir, "models.json"), map[string]any{"providers": map[string]any{
+		"prism-openai-chat": map[string]any{"models": []any{map[string]any{"id": "old", "name": "old via prism"}}},
+	}})
+	src, _ := fakeVia(nil, []string{"dsc", "glm", "gpt", "kimi", "old", "plain"}, "dsc", "glm", "kimi", "old", "plain")
+	var asked []string
+	answer := func(m string) (map[string]bool, error) {
+		asked = append(asked, m)
+		switch m {
+		case "glm":
+			return nil, errors.New("rate limited")
+		case "plain":
+			return map[string]bool{}, nil
+		}
+		return map[string]bool{"high": true}, nil
+	}
+	src.Thinking = answer
+	chatModels := func(t *testing.T) map[string]map[string]any {
+		t.Helper()
+		cfg, _ := loadPiConfig(filepath.Join(piDir, "models.json"))
+		out := map[string]map[string]any{}
+		for _, m := range cfg["providers"].(map[string]any)["prism-openai-chat"].(map[string]any)["models"].([]any) {
+			entry := m.(map[string]any)
+			out[entry["id"].(string)] = entry
+		}
+		return out
+	}
+
+	if _, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{"glm", "kimi", "plain"}) {
+		t.Errorf("asked %v, want the new chat models Pi's registry doesn't describe", asked)
+	}
+	chat := chatModels(t)
+	if _, ok := chat["glm"]; ok {
+		t.Error("glm was written although its levels couldn't be asked")
+	}
+	want := map[string]any{"minimal": nil, "low": nil, "medium": nil, "high": "high"}
+	if kimi := chat["kimi"]; kimi["reasoning"] != true || !reflect.DeepEqual(kimi["thinkingLevelMap"], want) {
+		t.Errorf("kimi = %v, want reasoning with only high offered", kimi)
+	}
+	if plain := chat["plain"]; plain == nil || plain["reasoning"] != false || plain["thinkingLevelMap"] != nil {
+		t.Errorf("plain = %v, want an entry recorded as not thinking", plain)
+	}
+	if dsc := chat["dsc"]; dsc["reasoning"] != true || dsc["thinkingLevelMap"] != nil {
+		t.Errorf("dsc = %v, want the registry's reasoning and no probe", dsc)
+	}
+	warn := src.Warn.(*bytes.Buffer).String()
+	for _, w := range []string{"left out glm", "plain doesn't think"} {
+		if !strings.Contains(warn, w) {
+			t.Errorf("no %q in %q", w, warn)
+		}
+	}
+
+	asked = nil
+	src.Thinking = func(m string) (map[string]bool, error) {
+		asked = append(asked, m)
+		return map[string]bool{"high": true}, nil
+	}
+	if _, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{"glm"}) {
+		t.Errorf("second run asked %v, want only the model left out before", asked)
+	}
+
+	asked = nil
+	src.Thinking = func(m string) (map[string]bool, error) {
+		asked = append(asked, m)
+		return nil, errors.New("rate limited")
+	}
+	src.Warn = &bytes.Buffer{}
+	if _, err := writePiModelsConfig(piDir, 7331, false, "", "", src, true); err != nil {
+		t.Fatal(err)
+	}
+	chat = chatModels(t)
+	if chat["kimi"]["reasoning"] != true || chat["glm"]["reasoning"] != true {
+		t.Errorf("--overwrite lost levels an entry had: kimi %v, glm %v", chat["kimi"], chat["glm"])
+	}
+	if old := chat["old"]; old == nil {
+		t.Error("--overwrite dropped old, whose levels couldn't be asked")
+	}
+	if chat["plain"]["reasoning"] != false {
+		t.Errorf("--overwrite lost plain's answer: %v", chat["plain"])
+	}
+	if !slices.Equal(asked, []string{"old"}) {
+		t.Errorf("--overwrite asked %v, want only the entry never asked", asked)
+	}
 }
 
 func TestWriteOpencodeConfigAddsViaPrismProviders(t *testing.T) {
@@ -277,7 +521,7 @@ func TestWritePiModelsConfigAddsViaPrismProviders(t *testing.T) {
 	})
 	src, probed := fakeVia([]string{"anthropic-model", "claude-new"}, []string{"kimi"}, "kimi")
 
-	res, err := writePiModelsConfig(piDir, 7331, "", "", src, false)
+	res, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,14 +559,14 @@ func TestWritePiModelsConfigAddsViaPrismProviders(t *testing.T) {
 	}
 
 	*probed = nil
-	if _, err := writePiModelsConfig(piDir, 7331, "", "", src, false); err != nil {
+	if _, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(*probed) != 0 {
 		t.Errorf("second run re-probed %v", *probed)
 	}
 
-	res, err = writePiModelsConfig(piDir, 7331, "", "", src, true)
+	res, err = writePiModelsConfig(piDir, 7331, false, "", "", src, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +612,7 @@ func TestWritePiModelsConfigRefreshesRetainedMessagesAffinity(t *testing.T) {
 			}
 			run := func() []byte {
 				t.Helper()
-				if _, err := writePiModelsConfig(piDir, 7331, "", "", src, false); err != nil {
+				if _, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false); err != nil {
 					t.Fatal(err)
 				}
 				b, err := os.ReadFile(path)
@@ -410,10 +654,15 @@ func TestWritePiModelsConfigRefreshesRetainedMessagesAffinity(t *testing.T) {
 // off without touching the registry's own copy.
 func TestPiForGatewayDropsMidConvoEffort(t *testing.T) {
 	compat := map[string]any{"supportsMidConvoEffort": true, "supportsStrictMode": true}
-	store := map[string]piStoreProvider{piOpenAI: {Models: []map[string]any{{"id": "gpt", "compat": compat}}}}
+	store := map[string]piStoreProvider{
+		piOpenAI:    {Models: []map[string]any{{"id": "gpt", "compat": compat}}},
+		piAnthropic: {Models: []map[string]any{{"id": "claude", "compat": compat}}},
+	}
 	for name, entry := range map[string]map[string]any{
-		"via prism": piViaPrismModel(store, routeResponses, "gpt"),
-		"override":  piOverrides(store[piOpenAI], "", "http://127.0.0.1:7331/v1")[0],
+		"via prism":        piViaPrismModel(store, routeResponses, "gpt"),
+		"override":         piOverrides(store[piOpenAI], "", "http://127.0.0.1:7331/v1")[0],
+		"claude via prism": piViaPrismModel(store, routeMessages, "claude"),
+		"claude override":  piOverrides(store[piAnthropic], "", "http://127.0.0.1:7331")[0],
 	} {
 		got := entry["compat"].(map[string]any)
 		if got["supportsMidConvoEffort"] != false || got["supportsStrictMode"] != true {
@@ -422,5 +671,78 @@ func TestPiForGatewayDropsMidConvoEffort(t *testing.T) {
 	}
 	if compat["supportsMidConvoEffort"] != true {
 		t.Error("the registry's own compat map was modified")
+	}
+}
+
+// The mirror of Pi's own models gets prism's key only when asked for: all
+// of it with pi_route_own_models, a provider narrowed to one id always.
+// Without a key Pi lists those models only when its environment has one.
+func TestWritePiModelsConfigKeysPiOwnModelsOnlyWhenAsked(t *testing.T) {
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	src, _ := fakeVia([]string{"anthropic-model"}, nil)
+	keys := func(t *testing.T, res piResult) map[string]any {
+		t.Helper()
+		cfg, _ := loadPiConfig(res.Path)
+		providers := cfg["providers"].(map[string]any)
+		out := map[string]any{}
+		for _, p := range []string{piAnthropic, piOpenAI} {
+			entry := providers[p].(map[string]any)
+			out[p] = entry["apiKey"]
+		}
+		return out
+	}
+
+	res, err := writePiModelsConfig(piDir, 7331, false, "", "", src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(t, res); got[piAnthropic] != nil || got[piOpenAI] != nil || len(res.Keyed) != 0 {
+		t.Errorf("default: keys = %v, keyed = %v; want none", got, res.Keyed)
+	}
+
+	res, err = writePiModelsConfig(piDir, 7331, true, "", "", src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(t, res); got[piAnthropic] != "teleport" || got[piOpenAI] != "teleport" {
+		t.Errorf("pi_route_own_models: keys = %v, want teleport on both", got)
+	}
+
+	res, err = writePiModelsConfig(piDir, 7331, false, "anthropic-model", "", src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(t, res); got[piAnthropic] != "teleport" || got[piOpenAI] != nil || res.Hijacked[piAnthropic] != 1 {
+		t.Errorf("--anthropic-model: keys = %v, hijacked = %v; want only anthropic keyed, with one model", got, res.Hijacked)
+	}
+}
+
+// Pi 1.7.0's catalog lists a classifier under the same id as a chat model.
+// Copying it into models.json, where overrides are keyed by id, would hide
+// the chat model; prism's entries take only the chat one.
+func TestPiSkipsNonChatCatalogEntries(t *testing.T) {
+	store := map[string]piStoreProvider{piOpenAI: {Models: []map[string]any{
+		{"id": "luna", "type": "classifier", "api": "openai-decisions", "contextWindow": 922000},
+		{"id": "luna", "type": "chat", "api": "openai-responses", "contextWindow": 272000},
+		{"id": "sol", "contextWindow": 400000},
+	}}}
+
+	got := piOverrides(store[piOpenAI], "", "http://127.0.0.1:7331/v1")
+	if len(got) != 2 {
+		t.Fatalf("overrides = %v, want the chat luna and sol", got)
+	}
+	for _, m := range got {
+		if m["type"] == "classifier" {
+			t.Errorf("override copied the classifier: %v", m)
+		}
+	}
+	if only := piOverrides(store[piOpenAI], "luna", "http://127.0.0.1:7331/v1"); len(only) != 1 || only[0]["contextWindow"] != 272000 {
+		t.Errorf("--openai-model luna = %v, want only the chat entry", only)
+	}
+
+	via := piViaPrismModel(store, routeResponses, "luna")
+	if via["contextWindow"] != 272000 || via["type"] == "classifier" {
+		t.Errorf("via prism luna = %v, want the chat entry's metadata", via)
 	}
 }

@@ -92,8 +92,8 @@ func TestVersionlessAnthropicRequestIsFullyHandled(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// "thinking" is one of the fields Bedrock rejects, so it doubles as
-	// the marker for whether scrubbing ran at all.
+	// A thinking of type "enabled" is dropped by the scrub (the gateway
+	// rejects it), so it doubles as the marker for whether scrubbing ran.
 	body := `{"max_tokens":16,"thinking":{"type":"enabled","budget_tokens":1024},` +
 		`"messages":[{"role":"user","content":"hi"}]}`
 	req := httptest.NewRequest("POST", "/messages", strings.NewReader(body))

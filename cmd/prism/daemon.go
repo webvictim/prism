@@ -3,16 +3,19 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/webvictim/prism/internal/beam"
+	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/egress"
 	"github.com/webvictim/prism/internal/logfile"
@@ -121,7 +124,17 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 			AnthropicToolTypes: cfg.AnthropicStripToolTypes,
 			OpenAIFields:       cfg.OpenAIStripFields,
 			OpenAIToolTypes:    cfg.OpenAIStripToolTypes,
+			AnthropicMaxEffort: cfg.AnthropicMaxEffort,
 		})
+		switch v := cfg.AnthropicMaxEffort; {
+		case v == "":
+		case slices.Contains(scrub.EffortLevels, v):
+			logger.Printf("daemon: anthropic_max_effort=%s", v)
+		default:
+			// Only `prism config set` checks the value; a hand edit would
+			// otherwise read as a cap in force.
+			logger.Printf("daemon: ignoring anthropic_max_effort=%q (use one of %s)", v, strings.Join(scrub.EffortLevels, ", "))
+		}
 		for _, l := range []struct {
 			key  string
 			vals []string
@@ -146,6 +159,17 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), forwardedSignals()...)
 	defer cancel()
+	// Restarts into an upgraded binary under the service manager; see
+	// binary_watch.go. stop ends this daemon with errBinaryReplaced where
+	// the restart is an exit (launchd).
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	// Busy is the higher of two counts: the router's and forward proxy's
+	// handlers (capture.InFlight), and the Switch's, which also covers a
+	// request waiting for its beam to start and a stream until its body
+	// closes, and is what restartIfOutdated waits on (Status.Busy).
+	busy := func() int64 { return max(capture.InFlight.Load(), egressSwitch.InFlight()) }
+	go watchOwnBinary(ctx, logger, supervisedByServiceManager(), busy, func() error { return restartForUpgrade(stop) })
 
 	// Keeps the cluster's model list cached, so launches never wait on it.
 	go runModelsRefresher(ctx, logger)
@@ -192,9 +216,15 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	// In tbot mode, a single tbot process manages both tunnels via
 	// multi-service yaml. In tsh mode, we run two tsh proxy app subprocesses.
 	if s.Identity() == state.IdentitySourceTbot {
-		return runTbotDaemon(ctx, s, logger, uw, proxy, proxyHandler, chatShim, d)
+		err = runTbotDaemon(ctx, s, logger, uw, proxy, proxyHandler, chatShim, d)
+	} else {
+		err = runTshDaemon(ctx, s, logger, uw, proxy, proxyHandler, chatShim, d)
 	}
-	return runTshDaemon(ctx, s, logger, uw, proxy, proxyHandler, chatShim, d)
+	if err == nil && errors.Is(context.Cause(ctx), errBinaryReplaced) {
+		// Non-zero, so KeepAlive.SuccessfulExit=false starts it again.
+		return errBinaryReplaced
+	}
+	return err
 }
 
 // daemonDeps are what both identity modes hand the router unchanged.

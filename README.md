@@ -51,7 +51,13 @@ sudo make install              # or: make install PREFIX=$HOME/.local
 
 Release notes live in [CHANGELOG.md](CHANGELOG.md) and on the
 [releases page](https://github.com/webvictim/prism/releases). Upgrading is
-usually just `prism down && prism up` afterwards.
+usually just `prism down && prism up` afterwards. With `prism install` it
+isn't even that: the daemon checks every 30 seconds whether its binary
+has been replaced, and about a minute after an upgrade, once no request
+is going through it, systemd or launchd is running the new one
+(`prism config set auto_restart false` turns that off). The daemon has
+to have that check already, so the upgrade to the first version with it
+still needs the `prism down && prism up`.
 
 ---
 
@@ -628,6 +634,12 @@ in Claude Code (below).
   (`--auth-server=<proxy>`), never at whichever cluster your shell last
   logged into, and numbers saved for one proxy are never shown for
   another.
+- **Running short on Claude output tokens?** Claude Code asks for effort
+  `xhigh`, which makes the model think more and spend more output.
+  `prism config set anthropic_max_effort medium` (or `low`, `high`,
+  `xhigh`, `max`) lowers any higher effort to that one, for every client;
+  `prism config unset anthropic_max_effort` removes the cap. Restart the
+  daemon to apply either.
 
 #### In statusline
 
@@ -768,21 +780,53 @@ from the daemon's cached model list so a launch never waits on the
 cluster. Plain `opencode` or `pi` work too once the entries exist, as long
 as prism is running.
 
-Pi gets a few extras:
+Pi gets these extras:
 
-- **`prism pi` also routes Pi's own models through prism**: it mirrors
-  Pi's catalog into `models.json` with each built-in Anthropic and OpenAI
-  entry's `baseUrl` pointed at the router, so whichever model you pick
-  goes through prism. Each `via prism` entry copies Pi's metadata (cost,
-  context window, capabilities) for its id when Pi's catalog has it. On a
-  fresh Pi install it first runs `pi update --models` to populate the
-  catalog, and stops rather than starting Pi with direct vendor routes if
-  that fails. `PI_CODING_AGENT_DIR` is respected.
-- **Mid-conversation effort is turned off** on the OpenAI entries prism
-  writes. With it on, Pi sends the thinking level as `configuration_update`
-  items, which the gateway rejects ("The 'configuration_update' item type
-  is not supported with this model"); without it Pi sends
-  `reasoning.effort`, so the level you pick still applies.
+- **Each `via prism` entry copies Pi's metadata** (cost, context window,
+  capabilities) for its id when Pi's catalog has it. On a fresh Pi
+  install `prism pi` first runs `pi update --models` to populate the
+  catalog, and stops if that fails. `PI_CODING_AGENT_DIR` and Pi's
+  `--agent-dir` are respected.
+- **Pi's own `anthropic` and `openai` models route through prism too.**
+  `prism setup pi` and `prism pi` copy Pi's catalog for both into
+  `models.json` with each entry's `baseUrl` pointed at the router. The
+  copy has no key, and `prism pi` and `prism exec pi` give Pi none, so
+  Pi lists only the "via prism" models. In a shell where Pi does have a
+  key, Pi lists that provider's own models too, and they go through prism
+  instead of to the vendor; `eval "$(prism env)"` gives it one for OpenAI,
+  and for Anthropic when it exports `ANTHROPIC_AUTH_TOKEN`. `prism config
+  set pi_route_own_models true` puts prism's dummy key on the copy so Pi
+  always lists it: 59 models across both providers with Pi 1.7.0, of
+  which the cluster serves only the ones `prism models` lists. The rest
+  fail with "requested model ... is not supported". Pi refreshes these
+  catalogs on its own only when it has a key for them, so `prism pi`
+  refreshes them itself, at most once a day, in the background while Pi
+  runs, unless Pi runs offline (`--offline`, `PI_OFFLINE`). Its output
+  goes to `pi-catalog-refreshed-*.log` in prism's config directory, and a
+  later launch says if it failed. `prism setup pi` doesn't refresh them.
+  If Pi's default model is one of its own (`anthropic/…` or `openai/…`),
+  Pi has no key for it under `prism pi` and starts on another model
+  without saying so; `prism pi` points that out and names the "via prism"
+  model to pick instead.
+- **Mid-conversation effort is turned off** on every entry prism writes.
+  With it on, Pi sends the thinking level as `configuration_update` items
+  to OpenAI models ("The 'configuration_update' item type is not supported
+  with this model") and inside `role: "system"` messages to Claude models,
+  and the gateway rejects both. Without it Pi sends the level as
+  `reasoning.effort` or `output_config.effort`, so the level you pick
+  applies, for Claude models that Pi runs with adaptive thinking (older
+  ones, which Pi gives a thinking budget instead, still get the default).
+- **Chat/completions-only models get their thinking levels.** Pi's
+  catalog doesn't describe Kimi or GLM, so the first time prism adds one
+  it asks the gateway which `reasoning_effort` values make it think, one
+  short request per level, and offers only those in Pi's `/thinking`.
+  On 2026-11-29 that was `high` alone for both, so Pi's default level
+  (`medium`) runs them at `high` unless you pick `off`. A model it
+  couldn't ask is left out with a warning and asked again next time. A
+  normal run leaves an entry already there alone; `--overwrite` keeps the
+  levels of one that has them and asks about one with no recorded answer.
+  To re-ask without `--overwrite`, delete the entry and run `prism setup
+  pi` again.
 - **Session affinity is enabled** for Anthropic Messages models routed
   through prism, so each Pi session gets a beam of its own: with it, Pi
   sends its session id on Anthropic requests, which it otherwise doesn't.
@@ -792,9 +836,10 @@ Pi gets a few extras:
   `models.json`; normal setup and launch refreshes keep that choice.
 
 `--anthropic-model` / `--openai-model` narrow the rerouting of Pi's own
-models to one id. Launch with `prism exec pi` after a narrowed or
-`--overwrite` setup to keep it, since `prism pi` restores every catalog
-model.
+models to one id, under prism's key, so Pi lists that provider's whole
+catalog and only the one id goes through prism. Launch with `prism exec
+pi` after a narrowed or `--overwrite` setup to keep it, since `prism pi`
+restores every catalog model.
 
 `prism setup pi` used to be `prism pi config`, which hid Pi's own `pi
 config`. The old spelling still works for now, with a notice; until it
@@ -904,7 +949,7 @@ Two limitations worth knowing:
 | `prism beam status\|link [--pr]\|end\|test\|start` | The beams recording your sessions in Beams: what's running, the PR section, ending them, proving the path works; see [Recording sessions in Teleport Beams](#recording-sessions-in-teleport-beams). |
 | `prism login [--ttl <min>]` | `tsh login` to prism's cluster for as long as your roles allow — the login beams need. |
 | `prism setup beams [--auto-login]` | The one-time switch to recording every session in Beams, for a machine set up for tbot. |
-| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_test_model, openai_test_model, beam_mode, beam_scope, beam_max, beam_auto_login, beam_roles, quota_limits, statusline_auto, statusline_beam). |
+| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_max_effort, anthropic_test_model, openai_test_model, beam_mode, beam_scope, beam_max, beam_auto_login, beam_roles, quota_limits, statusline_auto, statusline_beam, auto_restart, pi_route_own_models). |
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |
 | `prism tbot status` | Validate the tbot working directory. |
@@ -1139,7 +1184,8 @@ prism config set tbot.dir ~/prism-tbot
 
 The cluster's Anthropic gateway is Bedrock-backed and rejects some
 request fields the first-party API accepts (top-level fields such as
-`thinking` and Pi's `fallbacks`, plus unknown keys inside `cache_control`).
+Pi's `fallbacks`, some values inside `thinking` and `output_config`, and
+unknown keys inside `cache_control`).
 Prism strips the known ones; if a new one shows up, turn on debug logging and
 check the daemon log:
 
@@ -1383,7 +1429,8 @@ ls /var/lib/systemd/linger/$USER
 
 The router (`internal/router/`) dispatches by path; the shared scrub
 package (`internal/scrub/`) makes requests Bedrock-compatible (strips
-fields like `thinking` and `metadata`, sanitizes `cache_control`, caps
+fields like `metadata`, trims `thinking` and `output_config` to what the
+gateway takes, sanitizes `cache_control`, caps
 non-streaming `max_tokens` at 8192 — Bedrock requires streaming above
 that). For OpenAI requests, it renames `max_tokens` to
 `max_completion_tokens`, which newer models require. `/v1/chat/completions`

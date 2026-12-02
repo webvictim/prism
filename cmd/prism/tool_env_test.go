@@ -89,15 +89,16 @@ func TestToolEnvEndpoints(t *testing.T) {
 			},
 		},
 		{
-			// Pi routes through models.json, but its catalog refresh still
-			// needs both providers to appear configured on a fresh install.
-			name: "pi gets dummy keys for catalog bootstrap",
+			// A key makes Pi list that provider's whole built-in catalog.
+			// prism's providers in models.json carry their own, and the
+			// catalog refresh gets dummy keys separately (piCatalogEnv).
+			name: "pi gets no dummy keys",
 			tool: "pi",
 			want: map[string]string{
 				"ANTHROPIC_BASE_URL": "http://127.0.0.1:7331",
-				"ANTHROPIC_API_KEY":  "teleport",
+				"ANTHROPIC_API_KEY":  "",
 				"OPENAI_BASE_URL":    "http://127.0.0.1:7331/v1",
-				"OPENAI_API_KEY":     "teleport",
+				"OPENAI_API_KEY":     "",
 			},
 		},
 		{

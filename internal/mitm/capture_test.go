@@ -10,9 +10,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/usage"
 )
 
@@ -214,5 +216,21 @@ func TestForwardProxyLogsOneCombinedLine(t *testing.T) {
 	}
 	if strings.Contains(got, "usage: ") {
 		t.Errorf("separate usage line still emitted:\n%s", got)
+	}
+}
+
+// A request the forward proxy sends to the tunnel counts as in flight
+// while it is served, so an upgrade restart waits for it too.
+func TestForwardProxyCountsInFlight(t *testing.T) {
+	var during atomic.Int64
+	send, _ := mitmUsageHarness(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		during.Store(capture.InFlight.Load())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"usage":{"input_tokens":1,"output_tokens":1}}`)
+	})
+	before := capture.InFlight.Load()
+	send(`{"model":"claude-sonnet-5"}`)
+	if during.Load() != before+1 || capture.InFlight.Load() != before {
+		t.Fatalf("in flight: before=%d during=%d after=%d", before, during.Load(), capture.InFlight.Load())
 	}
 }

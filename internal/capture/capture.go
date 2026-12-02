@@ -16,10 +16,17 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/webvictim/prism/internal/quota"
 	"github.com/webvictim/prism/internal/usage"
 )
+
+// InFlight counts the requests the router and the forward proxy are
+// serving right now (not blind-tunneled CONNECTs). The daemon restarts
+// into an upgraded binary only when it reads zero; see
+// cmd/prism/binary_watch.go.
+var InFlight atomic.Int64
 
 // Backend names, as recorded in usage records.
 const (

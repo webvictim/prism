@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -26,11 +27,40 @@ const NonStreamMaxTokensCap = 8192
 var anthropicStripFields = []string{
 	"metadata",
 	"context_management",
-	"thinking",
 	"diagnostics",
-	"output_config",
 	"fallbacks",
+	// Claude Code sends this only when it thinks it's talking to
+	// api.anthropic.com (forward-proxy mode). The gateway refuses it and
+	// Claude Code only stops sending it for the session, so stripping it
+	// saves that round trip. Never add `thread` here: the gateway's 400 is
+	// what tells Claude Code to stop using server-side threads (see
+	// CLAUDE.md), and stripping it would silently lose the conversation.
+	"data_flow",
 }
+
+// thinking and output_config carry the thinking level, so they pass
+// through with only what the Bedrock-backed gateway accepts in them
+// (checked 2026-11-29 against claude-opus-5-5 and claude-sonnet-5):
+//
+//   - thinking of type "adaptive", with display "summarized" or
+//     "omitted" ("updates" is rejected). A thinking object of any other
+//     type is dropped whole and the model's default applies. Both models
+//     refuse "enabled", taking only adaptive thinking. claude-sonnet-5
+//     takes "disabled", but claude-opus-5-5 refuses it with a 400, as
+//     Anthropic's own API does, so passing it would turn a request that
+//     works today, on the model's default, into one that fails;
+//   - output_config.effort. task_budget is rejected ("Extra inputs are
+//     not permitted"). format is answered before this by
+//     shouldShortCircuit; if that goes, format has to be added here, or
+//     it would be stripped without a word.
+var (
+	thinkingDisplayValues = map[string]bool{"summarized": true, "omitted": true}
+	outputConfigKeys      = map[string]bool{"effort": true}
+)
+
+// EffortLevels are the values of output_config.effort, lowest first:
+// the API's vocabulary, which anthropic_max_effort is checked against.
+var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // anthropicStripToolTypePrefixes match the "type" of server tools the
 // Bedrock-backed gateway rejects ("tool type '...' is not supported for
@@ -125,6 +155,15 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 	if stripFields(obj, anthropicStripFields, extra.AnthropicFields) {
 		changed = true
 	}
+	if scrubThinking(obj) {
+		changed = true
+	}
+	if scrubOutputConfig(obj) {
+		changed = true
+	}
+	if capEffort(obj, logger, debug) {
+		changed = true
+	}
 	// Sanitize cache_control everywhere it can appear: system blocks,
 	// message content (including nested tool_result content), and
 	// tool definitions. The tools walk stays at the top level of each
@@ -156,6 +195,23 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 				logger.Printf("scrub: capping max_tokens %.0f → %d (non-streaming)", mt, NonStreamMaxTokensCap)
 			}
 			obj["max_tokens"] = NonStreamMaxTokensCap
+			// Thinking shares that cap with the answer, so an effort above
+			// low or medium (no current model's default is lower) is
+			// dropped and the model's default applies, as it did when prism
+			// stripped output_config from every request.
+			if oc, ok := obj["output_config"].(map[string]any); ok {
+				if v, present := oc["effort"]; present {
+					if e, _ := v.(string); e != "low" && e != "medium" {
+						if debug {
+							logger.Printf("scrub: dropping effort %v (non-streaming, max_tokens capped)", v)
+						}
+						delete(oc, "effort")
+					}
+				}
+				if len(oc) == 0 {
+					delete(obj, "output_config")
+				}
+			}
 			changed = true
 		}
 	}
@@ -170,6 +226,73 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 		return body
 	}
 	return rewritten
+}
+
+// scrubThinking keeps an adaptive thinking object, with only the display
+// values the gateway accepts, and drops any other, reporting whether it
+// changed anything.
+func scrubThinking(obj map[string]any) bool {
+	v, present := obj["thinking"]
+	if !present {
+		return false
+	}
+	t, ok := v.(map[string]any)
+	if !ok || t["type"] != "adaptive" {
+		delete(obj, "thinking")
+		return true
+	}
+	changed := false
+	for k, val := range t {
+		display, _ := val.(string)
+		keep := k == "type" || (k == "display" && thinkingDisplayValues[display])
+		if !keep {
+			delete(t, k)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// scrubOutputConfig keeps only the output_config keys the gateway
+// accepts, dropping the object when none is left.
+func scrubOutputConfig(obj map[string]any) bool {
+	v, present := obj["output_config"]
+	if !present {
+		return false
+	}
+	oc, ok := v.(map[string]any)
+	if !ok {
+		delete(obj, "output_config")
+		return true
+	}
+	changed := false
+	for k := range oc {
+		if !outputConfigKeys[k] {
+			delete(oc, k)
+			changed = true
+		}
+	}
+	if len(oc) == 0 {
+		delete(obj, "output_config")
+		changed = true
+	}
+	return changed
+}
+
+// capEffort lowers an output_config.effort above anthropic_max_effort to
+// the cap. An effort not in EffortLevels is left for the gateway to judge.
+func capEffort(obj map[string]any, logger *log.Logger, debug bool) bool {
+	limit := slices.Index(EffortLevels, extra.AnthropicMaxEffort)
+	oc, _ := obj["output_config"].(map[string]any)
+	effort, _ := oc["effort"].(string)
+	if limit < 0 || slices.Index(EffortLevels, effort) <= limit {
+		return false
+	}
+	if debug {
+		logger.Printf("scrub: capping effort %s → %s (anthropic_max_effort)", effort, extra.AnthropicMaxEffort)
+	}
+	oc["effort"] = extra.AnthropicMaxEffort
+	return true
 }
 
 // scrubCacheControls recursively drops unsupported keys from every

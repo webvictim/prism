@@ -31,3 +31,11 @@ func cmdUninstall(args []string) error {
 }
 
 func serviceManagedLabel() string { return "" }
+
+func supervisedByServiceManager() bool { return false }
+
+func restartForUpgrade(func(error)) error {
+	return fmt.Errorf("service management not available on this platform")
+}
+
+func serviceDefinitionProgram() string { return "" }

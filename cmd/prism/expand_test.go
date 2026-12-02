@@ -35,3 +35,16 @@ func TestExpandHome(t *testing.T) {
 		}
 	}
 }
+
+// Pi expands a bare ~ too (normalizePath), so prism must for Pi's dir.
+func TestPiExpandHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{"~": home, "~/agent": filepath.Join(home, "agent"), "agent": "agent", "~agent": "~agent"} {
+		if got, err := piExpandHome(in); err != nil || got != want {
+			t.Errorf("piExpandHome(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}

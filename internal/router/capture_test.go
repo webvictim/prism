@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/usage"
 )
 
@@ -242,5 +243,26 @@ func TestCaptureRecordsModelWhenRequestOmitsIt(t *testing.T) {
 	}
 	if records[0].Model != "openai.gpt-5.6-luna" {
 		t.Errorf("model = %q, want the model the gateway served", records[0].Model)
+	}
+}
+
+// A proxied request counts as in flight while it is being served, which
+// is what holds back an upgrade restart; prism's own endpoints don't.
+func TestObserveRequestsCountsInFlight(t *testing.T) {
+	var during int64
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		during = capture.InFlight.Load()
+	})
+	handler := observeRequests(backend, log.New(io.Discard, "", 0), nil, "")
+	before := capture.InFlight.Load()
+
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("{}")))
+	if during != before+1 || capture.InFlight.Load() != before {
+		t.Fatalf("in flight: before=%d during=%d after=%d", before, during, capture.InFlight.Load())
+	}
+
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/_prism/health", nil))
+	if during != before {
+		t.Fatalf("/_prism/health counted as in flight: during=%d, want %d", during, before)
 	}
 }

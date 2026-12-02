@@ -250,10 +250,63 @@ The cluster's Anthropic gateway is Bedrock-backed. The shared scrub
 package (`internal/scrub/anthropic.go`) mutates `/v1/messages`
 requests, identically for the router and the MITM forward proxy:
 
+- **Trims `thinking` and `output_config`** to what the gateway accepts,
+  so the thinking level a client picks reaches the model: `thinking` of
+  type `adaptive` with `display` `summarized` or `omitted`, and
+  `output_config.effort`. Checked 2026-11-29 against claude-opus-5-5 and
+  claude-sonnet-5: the gateway rejects display `updates` and
+  `output_config.task_budget`, and both models refuse type `enabled`, as
+  Anthropic's API does for adaptive-only models. prism drops a thinking
+  object of any other type whole, so the model's default applies: on a
+  cluster serving older models their thinking budget still doesn't reach
+  them. **`disabled` is dropped too, on purpose**: claude-sonnet-5 takes
+  it but claude-opus-5-5 answers it with a 400, so passing it would break
+  a client that switches thinking off for a side request, where dropping
+  it leaves the model's default, as prism always has. A capped
+  non-streaming request also loses an effort above `medium`, since
+  thinking shares the 8192-token cap with the answer. Both fields used to be stripped
+  outright, so neither Pi's thinking level nor Claude Code's effort
+  reached the model. Claude Code also puts an `output_config` inside a
+  message (a mid-conversation effort change), which the gateway rejects;
+  prism leaves messages alone, and in the requests captured on 2026-11-29
+  Claude Code's retry dropped it. For the same reason `piForGateway` turns
+  off `supportsMidConvoEffort` on every entry prism writes, Claude ones
+  included: with it, Pi sends the level inside `role: "system"` messages.
+- **Caps the effort at `anthropic_max_effort`** when it's set (empty by
+  default): an `output_config.effort` above it, in the API's order `low`
+  < `medium` < `high` < `xhigh` < `max` (`scrub.EffortLevels`), is
+  lowered to it. A value outside that list passes untouched. Output
+  tokens bind the tenant's daily quota (see
+  [Tenant token quotas](#tenant-token-quotas)) and Claude Code sends
+  `xhigh`, so this is the lever for a tenant that runs short. It lives in
+  `scrub.Extra` and is read at daemon startup, like the strip lists, and
+  runs before the non-streaming cap, so `low` survives that cap. Both
+  the lowering and the non-streaming drop log a `scrub:` line in debug
+  mode, as the `max_tokens` cap does.
 - **Strips top-level fields**: `metadata`, `context_management`,
-  `thinking`, `diagnostics`, `output_config`, `fallbacks`. Pi sends
+  `diagnostics`, `fallbacks`, `data_flow`. Pi sends
   `fallbacks` for models with refusal fallbacks, but the Bedrock-backed
-  gateway does not support Anthropic's server-side fallback beta. Add new
+  gateway does not support Anthropic's server-side fallback beta. Claude
+  Code adds `data_flow` only when it thinks it's talking to
+  api.anthropic.com (forward-proxy mode); the gateway rejects it with
+  "Extra inputs are not permitted", and Claude Code's retry drops exactly
+  that field and stops sending it for the session ("[data-flow] this
+  session stops sending data_flow"), so stripping it sends what the retry
+  would (checked 2026-12-02, Claude Code 2.1.333/2.1.334). **Never strip
+  `thread`**, which the same request carries: it is Message Threads,
+  where the server keeps the conversation and later turns send only the
+  new messages. The gateway's 400 is what switches Claude Code to
+  stateless for the session ("resending this turn stateless; this thread
+  stays stateless on this model for the session"). Stripped, the first
+  request would succeed, Claude Code would believe the thread exists, and
+  the next turn would reach the model without the conversation. The same
+  first request also carries `tool_addition` content
+  blocks (tool definitions added mid-conversation), which the gateway
+  also rejects; those are left alone, because Claude Code's retry
+  doesn't just drop them: it rewrites the message text, moving the tools
+  from "just became available" into its deferred-tools list, so
+  stripping them would leave the model told about tools it was never
+  given. Add new
   fields to `anthropicStripFields` when a client feature breaks; as a
   stopgap before a release, `prism config set anthropic_strip_fields
   a,b` adds to the list at daemon startup.
@@ -789,9 +842,10 @@ It must be `ANTHROPIC_AUTH_TOKEN`, not `ANTHROPIC_API_KEY`: an env API
 key is untrusted until approved, and raises a "Detected a custom API key
 … use this API key?" onboarding step whose pre-selected answer is "No
 (recommended)", which lands the user in the browser login flow. The
-token path has no such gate. That's also why `opencode`/`pi` keep the
-dummy `ANTHROPIC_API_KEY` and `claude` doesn't — those tools need a key
-to list a provider's models, and neither shows that prompt.
+token path has no such gate. That's also why `opencode` keeps the
+dummy `ANTHROPIC_API_KEY` and `claude` doesn't — OpenCode needs a key to
+list a provider's models, and doesn't show that prompt. Pi gets no dummy
+key at all: with one it lists the provider's whole catalog.
 
 ### Managed settings that pin sign-ins
 
@@ -1268,6 +1322,100 @@ PATH that exits 0 for `--user status` (prism's user-bus probe) and 3 for
 `is-active`, build a fake Cellar + `opt`/`bin` symlink layout, and run
 the real `prism install`/`up`/`status` against a scratch `HOME`.
 
+### The daemon restarts itself after an upgrade
+
+A running daemon keeps the binary it started from, so an upgrade
+changes nothing until something restarts it, and nothing used to. One
+machine ran a daemon for 73 days, three of them after an upgrade whose
+chat/completions fix it therefore didn't have. `cmd/prism/binary_watch.go`
+closes that from inside the daemon:
+
+- **Every 30 seconds it stats the binary the service definition names**
+  (`upgradeWatchPath`: `serviceDefinitionProgram` reads it back from the
+  unit or plist, since that is what the service manager will start;
+  without a service it is `serviceProgramPath()`). The stat follows
+  Homebrew's `opt` symlink, so a `brew upgrade` shows up as a new file.
+- **A changed stat is only a candidate; the contents decide.** The new
+  file is hashed (sha256, about 8 ms for an 8 MB binary) and compared
+  with the running one. Same bytes (a reinstall, or `go build` with
+  nothing to rebuild, which only touches the mtime) are not an upgrade.
+- **A replacement has to look the same on two consecutive checks**, since
+  an installer may still be writing it, and **it has to answer
+  `<path> version` like prism** before the daemon leaves a binary that
+  works. One that doesn't is logged once and retried, because the failure
+  may be a timeout or a file its installer still holds open. A missing
+  path (mid-upgrade, or uninstalled) resets the wait.
+- **It waits until no request is in flight.** `capture.InFlight` counts
+  what the router's `observeRequests` is serving and what the forward
+  proxy sends to the Anthropic tunnel. It doesn't count blind-tunneled
+  CONNECTs, or what the forward proxy passes on to the real
+  api.anthropic.com, because a long-lived one (Remote Control) would
+  keep the daemon from ever restarting. The daemon passes the higher of
+  that and the egress Switch's count (`Switch.InFlight`, what
+  `Status.Busy` reports), which also covers a request held while its beam
+  starts and a stream until its body closes. Once a replacement qualifies,
+  the watch reads the count every second (`idlePoll`), which catches the
+  gaps between an agent's requests, and logs once that it is waiting.
+  After a check interval with no idle moment it checks the file and the
+  config again before waiting more.
+- **`auto_restart false` holds it back**, for choosing the moment
+  yourself. It is read at each check that finds a replacement, so it
+  takes effect either way without a restart, and the daemon logs once
+  that it is holding.
+- **The restart goes through the service manager**
+  (`restartForUpgrade`), only when `supervisedByServiceManager` says this
+  process is prism's service: its cgroup ends in `/prism.service` under
+  the user manager (`/user@…`; not just `INVOCATION_ID`, which any
+  process under any unit inherits), or launchd's `XPC_SERVICE_NAME` is
+  prism's label. Run directly by `prism up`, nothing would start it
+  again, so it only logs. A refused restart is tried again at the next
+  check.
+  - **systemd**: `systemctl --user restart --no-block prism.service`. The
+    job stops the daemon with the usual SIGTERM and starts the new
+    binary straight away (about 45 ms between "Stopping" and "Started" on
+    orion). Exiting non-zero for `Restart=on-failure` also works, but
+    leaves `RestartSec` during which the unit reads as inactive, and a
+    `prism down` then deletes the state the restarted daemon needs,
+    which leaves it failing "no state file" every 5 s. The stop signals
+    every process in the unit, and `systemctl` is one if it hasn't
+    exited yet, so a `systemctl` killed by a signal counts as success:
+    until that, the restart sometimes logged "restart failed (signal:
+    terminated)" while it was working.
+  - **launchd**: the daemon exits with `errBinaryReplaced` and
+    `KeepAlive.SuccessfulExit=false` starts the new binary, after
+    launchd's 10-second throttle only if the job started less than 10 s
+    before. `launchctl kickstart -k` from inside the job would skip the
+    exit, but it ended a test job with SIGKILL. While the job waits,
+    `launchctl print` still finds it, so `prism down` behaves.
+
+**What a restart still costs.** It is the same shutdown as any other:
+`run*Daemon` returns without waiting for the router. The idle wait means
+no reply is streaming when it starts, except one that arrived in the
+milliseconds between the zero reading and the stop. And tbot is killed
+rather than stopped (`internal/tunnel/tunnel.go`), the open follow-up in
+[Generation-mismatch locks](#generation-mismatch-locks): every automatic
+restart is one more SIGKILL, so it makes that window a little more
+frequent. And the gate restarts in the gap between an agent's requests,
+so the next one can arrive while tbot is still binding the tunnel, a
+few seconds after the router listens (what `prism tbot reset`'s final
+check waits out), and get a 502. A client that retries a 5xx rides it
+out. In tsh mode the tunnels were back within 0.2 s.
+
+**`prism version` output is an interface now.** Every daemon from this
+change on runs the new binary's `version` and looks for a line starting
+`prism ` before restarting into it. A release that changed that output
+would quietly stop older daemons from restarting into it.
+
+**The first upgrade onto this still needs a manual restart.** The daemon
+already running predates the check, so the upgrade that brings it in
+takes `prism down && prism up` (or a reboot), like every upgrade before.
+
+**Why not a path unit or WatchPaths.** A systemd `PathChanged=` on
+`opt/prism/bin/prism` fired for neither the opt symlink swap nor the
+deletion of the old keg (systemd 255), so it would have missed the
+install method most people use. A stat every 30 seconds costs nothing
+and works the same on both platforms.
+
 ## Diagnosing a broken setup: `prism doctor` and `prism tbot reset`
 
 A broken tbot is the one prism failure a user can't talk their way out
@@ -1427,7 +1575,8 @@ developer machine's own logs:
 - **A lost write**: SIGKILL between the server committing and tbot saving
   storage. prism still SIGKILLs its own tbot on every stop and on the
   health-loop restart (152 + 70 times on that machine), which widens the
-  window; making those graceful is an open follow-up.
+  window; making those graceful is an open follow-up. The daemon's
+  restart into an upgraded binary adds one more SIGKILL per upgrade.
 
 To tell them apart from a user's logs: a `renewable cert generation
 mismatch … stored=X presented=Y` line means the logged tbot presented the
@@ -1739,8 +1888,28 @@ route and prism keeps no per-model knowledge, so `probeOpenAIRoute` sends
 each *new* model one tiny `/v1/responses` request through the router;
 `chatcompat.RefusesResponses` recognising the gateway's refusal means
 chat. The answer is remembered by which provider the entry sits under, so
-nothing is probed twice. A failed probe leaves the model out with a
-warning rather than guessing — a wrong guess would be remembered.
+nothing is probed twice. A failed probe (no answer, a 404, a 429, or a
+5xx) leaves the model out with a warning rather than guessing — a wrong
+guess would be remembered, and a rate limit, a server error, or a model
+the cluster lists before the provider serves it says nothing about the
+route. A fresh setup probes every listed OpenAI model, and all at once
+the gateway rate-limited five of six, so `place` keeps two in flight
+(`probeConcurrency`) and a 429 is retried once after its `Retry-After`
+(at most 2s). A model still unanswered is added on a later run.
+
+**Thinking levels of a chat/completions-only model are asked too**
+(`probeChatThinking`, Pi only). Pi's registry doesn't describe Kimi or
+GLM, so when prism first adds one it sends one short chat/completions
+request per Pi thinking level above off, as `reasoning_effort`, and
+offers the levels whose reply carries reasoning (`piThinkingMap`: the
+others map to null, and xhigh and max are left out, which hides them).
+Verified 2026-11-29: both think only at `high`; `minimal`, `xhigh` and
+`max` are refused and `low` and `medium` accepted and ignored. A 64-token
+reply limit still shows the reasoning. Anything but a readable 200 or a
+400 is no answer and leaves a new model out, as with routes. A normal run
+doesn't ask about an entry already there; `--overwrite` asks only about
+entries with no recorded `reasoning`, copies the levels of the rest, and
+keeps the old entry when asking fails.
 
 - **Additive by default.** Provider-level fields (base URL — the port can
   change — key, npm/api) are refreshed; a model gets an entry only if no
@@ -1765,23 +1934,88 @@ warning rather than guessing — a wrong guess would be remembered.
 "via prism" entries): it mirrors Pi's catalog for the built-in anthropic
 and openai providers and writes them back with `baseUrl` repointed and
 Prism-specific compatibility settings applied.
+**The mirror has no key unless `pi_route_own_models` is set** (or the
+provider is narrowed to one id). Pi hides a provider's models without a
+key, and with one it lists the provider's whole catalog (59 models across
+both with Pi 1.7.0) while the cluster serves a handful; the rest fail
+with "requested model ... is not supported". Keyless, the mirror shows up
+only when Pi's environment has a key for that provider (`prism env`
+exports `OPENAI_API_KEY`, and `ANTHROPIC_AUTH_TOKEN` when Claude Code gets
+the gateway token), and then it keeps those requests on prism instead of
+the vendor. A provider `prism pi`'s command line names (`--provider`, or
+the `provider/` prefix of `--model` or a `--models` entry, read as Pi
+reads them: up to `--`, lowercased) gets the dummy key in that launch's
+environment (`piArgKeys`), since Pi refuses such a model without one
+("No API key found for openai"). Never in models.json: Pi re-reads it
+each time `/model` opens, so the next launch's rewrite would take the
+key from a session still running. `prism exec pi` gets none: it doesn't
+point Pi's own models at prism, so the key could go to the vendor. Pi
+refreshes a built-in catalog on its own only when it has a key for the
+provider (an interactive Pi with a key refreshes a stale one during the
+session; without one it never does, verified with Pi 1.7.0), so `prism
+pi` runs `pi update --models` with prism's keys itself, at most once per
+`piCatalogMaxAge` (a day), unless Pi runs offline. `prism setup pi`
+doesn't refresh.
+
+- **In the background, never in front of the launch.** It starts, in a
+  session of its own (`setDetachedAttrs`) with its output in
+  `<marker>.log`, and Pi launches at once; nothing waits for it, and it
+  may outlive prism. That's safe because Pi reads and writes
+  models-store.json under a cross-process lock (`proper-lockfile`, 30 s
+  staleness), so the starting Pi waits out a write rather than reading
+  half of one. Nothing kills it, either: a kill mid-write would leave
+  that lock behind and hold up Pi's next start for 30 s. This launch
+  writes models.json from the catalog already there, the next from the
+  refreshed one. prism's own read (`loadPiStore`) doesn't take the lock,
+  so it rereads a file that doesn't parse for up to a second, and treats
+  an empty one (Pi creates it before its first write) as no catalog.
+- **The attempt is recorded, the outcome read from the catalog.** The
+  marker is prism's own, one `pi-catalog-refreshed-<hash>` JSON file per
+  Pi directory in prism's config directory (not models-store.json's
+  mtime, which Pi bumps for other providers). A successful `pi update
+  --models` moves each provider's `checkedAt`, even when nothing changed,
+  and a failed one leaves it (both verified), so a later launch, once
+  `piCatalogRefreshGrace` has passed, sees a `checkedAt` older than the
+  attempt and reports it once (`Reported`), naming the log. The next try
+  still waits for the day, since the catalog already there works. A
+  catalog without `checkedAt` can't say, and isn't reported.
+- **The default model.** Pi's settings can name one of its own anthropic
+  or openai models, which anyone using prism's earlier, keyed mirror would
+  have. Without a key Pi doesn't list it and falls back, silently, to the
+  first model of the first provider it does list, in models.json order,
+  which is alphabetical since prism writes the file from a map: a
+  user's `llama-swap` beats `prism-anthropic` (verified with Pi 1.7.0,
+  print and interactive). An explicit `--model anthropic/…` fails
+  clearly ("No API key found for anthropic"). So `piDefaultModelNote`
+  prints a line, terminal only, naming the "via prism" entry of the same
+  id when there is one, unless the launch names a model or provider, Pi's
+  auth.json has a credential for it, or the mirror is keyed. Keying the
+  default's provider instead was rejected: it would bring back the whole
+  catalog for exactly these users.
+Only chat models are mirrored (`piChatModel`: `type` is `chat` or
+unset), since an override replaces every model of its id and a copied
+classifier would hide the chat model of the same id.
 **Overrides match by model id** — an entry whose id Pi doesn't know
 intercepts nothing — which is why the catalog is copied rather than
 invented. Other custom providers in `models.json` (llama-swap) are
 preserved. `--anthropic-model` / `--openai-model` narrow that rerouting to
-one id; launch a narrowed or `--overwrite` config with `prism exec pi`.
+one id, under the key, so Pi lists the provider's whole catalog; launch a
+narrowed or `--overwrite` config with `prism exec pi`.
 
 - "via prism" entries copy Pi's registry metadata for the id when it has
-  one (first match: the catalog can list an id twice, the second a
-  `classifier` with `api: openai-decisions`), minus `baseUrl`/`api`/
-  `provider`, which the provider supplies.
+  one (its chat entry, by `piChatModel`: the catalog can list an id
+  twice, once as a `classifier` with `api: openai-decisions`), minus
+  `baseUrl`/`api`/`provider`, which the provider supplies.
 - **`piForGateway` turns off `compat.supportsMidConvoEffort`** on every
   entry prism writes, kept ones included. With it, Pi carries the thinking
-  level in `configuration_update` input items, which the gateway rejects
-  ("The 'configuration_update' item type is not supported with this
-  model"); without it Pi sends `reasoning.effort`, which it accepts. A
-  gateway capability, not a model quirk — verified for GPT-6 Luna and 6.1
-  Sol, including `:high`.
+  level in `configuration_update` input items to OpenAI models, which the
+  gateway rejects ("The 'configuration_update' item type is not supported
+  with this model"), and to Claude models it sends effort `low` at the top
+  and the real level in a `role: "system"` message's `output_config`,
+  which the gateway rejects too. Without it Pi sends `reasoning.effort` or
+  `output_config.effort`, which it accepts. A gateway capability, not a
+  model quirk — verified for GPT-6 Luna and 6.1 Sol, including `:high`,
+  and from a captured request for claude-opus-5-5 (2026-11-29).
 - **Pi's Messages models routed through prism get
   `compat.sendSessionAffinityHeaders: true`.** `prism setup pi` and
   launcher refreshes apply it even to existing entries with no model
@@ -1797,10 +2031,18 @@ one id; launch a narrowed or `--overwrite` config with `prism exec pi`.
   unchanged on `--session-id` resume; two concurrent sessions in one
   repository got two beams.
 - On a fresh install, or when either provider is absent from the catalog,
-  `prism pi` runs `pi update --models` first. `toolEnv` supplies dummy
-  Anthropic and OpenAI keys so both catalogs are available; entries also
-  carry `"apiKey": "teleport"`, since Pi hides a provider's models without
-  one. `PI_CODING_AGENT_DIR` is honoured, expanded with `expandHome`.
+  `prism pi` runs `pi update --models` first. Pi fetches a built-in
+  provider's catalog only when the provider has a key (Pi 1.7.0), so the
+  refresh runs with dummy keys (`piCatalogEnv`); a refresh without them
+  keeps the catalogs already there. Pi itself gets none from `toolEnv`.
+  prism's entries carry `"apiKey": "teleport"`, since Pi hides a
+  provider's models without one. `PI_CODING_AGENT_DIR` is honoured, and
+  so is Pi's own `--agent-dir X` (read as `cli/agent-dir-arg.js` reads
+  it: two arguments, last one wins, none after `--`), which prism applies
+  the way Pi does, by setting `PI_CODING_AGENT_DIR` to X's absolute path
+  before building Pi's environment. Both go through `piExpandHome`, which
+  expands a bare `~` as Pi's `normalizePath` does; `expandHome` doesn't,
+  and stays that way for `tbot.dir`.
 - **Setup is `prism setup <tool>`, never `prism <tool> <word>`.**
   Everything after `prism <tool>` belongs to the tool: `prism pi config`
   hid Pi's own `pi config` TUI from v0.1.12 until `prism setup`

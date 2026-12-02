@@ -75,6 +75,12 @@ type Config struct {
 	// escape hatch for a new body field the gateway rejects. Read at
 	// daemon startup.
 	AnthropicStripFields []string `json:"anthropic_strip_fields,omitempty"`
+	// AnthropicMaxEffort caps the output_config.effort prism passes to
+	// the Anthropic gateway (internal/scrub): a higher one is lowered to
+	// it. Empty is no cap. It is the lever for a tenant that runs short
+	// of its output-token quota, since Claude Code sends xhigh. Read at
+	// daemon startup.
+	AnthropicMaxEffort string `json:"anthropic_max_effort,omitempty"`
 	// OpenAIStripFields / OpenAIStripToolTypes are the OpenAI
 	// equivalents, applied to /v1/responses and /v1/chat/completions
 	// (tool types only matter on /v1/responses; the chat/completions
@@ -151,6 +157,19 @@ type Config struct {
 	// nothing, the segment kept out of statusline's settings. Empty is
 	// the first.
 	StatuslineBeam string `json:"statusline_beam,omitempty"`
+	// AutoRestart lets a daemon under `prism install` restart itself into
+	// a replaced prism binary (cmd/prism/binary_watch.go). A pointer so
+	// that absent means on; false is for choosing the moment yourself.
+	// Read at each check, so it needs no restart either way.
+	AutoRestart *bool `json:"auto_restart,omitempty"`
+	// PiRouteOwnModels puts prism's dummy key on the copy of Pi's built-in
+	// anthropic and openai models that `prism setup pi` and `prism pi`
+	// write to models.json, each pointed at prism, so Pi always lists them.
+	// Off by default, because with a key Pi lists each provider's whole
+	// catalog, most of which the cluster doesn't serve. Without it Pi lists
+	// them only when its environment has a key; the "via prism" providers
+	// carry every model the cluster serves either way.
+	PiRouteOwnModels bool `json:"pi_route_own_models,omitempty"`
 }
 
 // SkillAutoEnabled reports whether the launchers keep the skill current.
@@ -222,6 +241,10 @@ func (c *Config) StatuslineBeamShown() string {
 		}
 	}
 	return StatuslineBeamOn
+}
+
+func (c *Config) AutoRestartEnabled() bool {
+	return c == nil || c.AutoRestart == nil || *c.AutoRestart
 }
 
 func (c *Config) ModelDiscoveryEnabled() bool {

@@ -112,16 +112,6 @@ type InferenceModel struct {
 	ProviderName string `json:"provider_name,omitempty"`
 }
 
-// AppConfig is what `tsh app config --format=json` returns.
-type AppConfig struct {
-	Name string `json:"name"`
-	URI  string `json:"uri"`
-	CA   string `json:"ca"`
-	Cert string `json:"cert"`
-	Key  string `json:"key"`
-	Curl string `json:"curl"`
-}
-
 // proxy is the cluster every tsh invocation prism makes is aimed at.
 // It is set once from prism's configured proxy (see applyConfigEnv),
 // and by the commands that resolve a proxy of their own.
@@ -287,19 +277,6 @@ func AppLogin(name string) error {
 // AppLogout drops cached app credentials. Best-effort.
 func AppLogout(name string) {
 	_, _ = run("app", "logout", name)
-}
-
-// AppConfigJSON returns the JSON config for a logged-in app.
-func AppConfigJSON(name string) (*AppConfig, error) {
-	out, err := run("app", "config", "--format=json", name)
-	if err != nil {
-		return nil, err
-	}
-	var c AppConfig
-	if err := json.Unmarshal(out, &c); err != nil {
-		return nil, fmt.Errorf("parse app config: %w", err)
-	}
-	return &c, nil
 }
 
 // Status describes the current tsh session.

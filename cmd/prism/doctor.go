@@ -669,10 +669,7 @@ func routerHealth(port int) error {
 }
 
 func dialProxy(addr string) error {
-	if !strings.Contains(addr, ":") {
-		addr += ":443"
-	}
-	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	c, err := net.DialTimeout("tcp", withDefaultPort(addr), 5*time.Second)
 	if err != nil {
 		return err
 	}

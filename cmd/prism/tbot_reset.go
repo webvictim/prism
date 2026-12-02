@@ -128,7 +128,7 @@ func cmdTbotReset(args []string) error {
 		return nil
 	}
 	if !*yes {
-		if err := confirmReset(os.Stdin, os.Stderr, interactive(os.Stdin)); err != nil {
+		if err := confirmReset(os.Stdin, os.Stderr, isTerminal(os.Stdin)); err != nil {
 			return err
 		}
 	}
@@ -179,7 +179,7 @@ func cmdTbotReset(args []string) error {
 		{"rm", "token/" + want.Token},
 		{"rm", "role/" + want.Role},
 	} {
-		label := strings.Join(rm[len(rm)-1:], "")
+		label := rm[len(rm)-1]
 		if _, err := runTctl(resolvedProxy, rm...); err != nil {
 			fmt.Fprintf(os.Stderr, "      %s: not removed (%v) — carrying on\n", label, err)
 			continue
@@ -436,10 +436,6 @@ above and will be left alone. Only %s is touched.
 	b.WriteString("\nAny other machine's resources are untouched — everything above is scoped to this hostname.\n")
 	return b.String()
 }
-
-// interactive reports whether stdin is a terminal, i.e. whether there
-// is anybody there to answer a prompt.
-func interactive(in *os.File) bool { return isTerminal(in) }
 
 // isTerminal reports whether f is a terminal rather than a pipe or file.
 func isTerminal(f *os.File) bool {

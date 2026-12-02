@@ -1642,14 +1642,47 @@ only when Pi's environment has a key for that provider (`prism env`
 exports `OPENAI_API_KEY`, and `ANTHROPIC_AUTH_TOKEN` when Claude Code gets
 the gateway token), and then it keeps those requests on prism instead of
 the vendor. Pi refreshes a built-in catalog on its own only when it has a
-key for the provider, so `prism pi` runs `pi update --models` with
-prism's keys itself, at most once per `piCatalogMaxAge` (a day) as
-recorded in prism's config directory, one `pi-catalog-refreshed-<hash>`
-file per Pi directory (not models-store.json's mtime, which Pi bumps for
-other providers), unless Pi runs offline. A refresh took 0.6 to 0.8 s; at
-5 s Pi is interrupted and killed a second later, since it writes
-models-store.json in place. A failed refresh only warns, and is recorded
-so the next try is a day later. `prism setup pi` doesn't refresh.
+key for the provider (an interactive Pi with a key refreshes a stale one
+during the session; without one it never does, verified with Pi 1.7.0),
+so `prism pi` runs `pi update --models` with prism's keys itself, at most
+once per `piCatalogMaxAge` (a day), unless Pi runs offline. `prism setup
+pi` doesn't refresh.
+
+- **In the background, never in front of the launch.** It starts, in a
+  session of its own (`setDetachedAttrs`) with its output in
+  `<marker>.log`, and Pi launches at once; nothing waits for it, and it
+  may outlive prism. That's safe because Pi reads and writes
+  models-store.json under a cross-process lock (`proper-lockfile`, 30 s
+  staleness), so the starting Pi waits out a write rather than reading
+  half of one. Nothing kills it, either: a kill mid-write would leave
+  that lock behind and hold up Pi's next start for 30 s. This launch
+  writes models.json from the catalog already there, the next from the
+  refreshed one. prism's own read (`loadPiStore`) doesn't take the lock,
+  so it rereads a file that doesn't parse for up to a second, and treats
+  an empty one (Pi creates it before its first write) as no catalog.
+- **The attempt is recorded, the outcome read from the catalog.** The
+  marker is prism's own, one `pi-catalog-refreshed-<hash>` JSON file per
+  Pi directory in prism's config directory (not models-store.json's
+  mtime, which Pi bumps for other providers). A successful `pi update
+  --models` moves each provider's `checkedAt`, even when nothing changed,
+  and a failed one leaves it (both verified), so a later launch, once
+  `piCatalogRefreshGrace` has passed, sees a `checkedAt` older than the
+  attempt and reports it once (`Reported`), naming the log. The next try
+  still waits for the day, since the catalog already there works. A
+  catalog without `checkedAt` can't say, and isn't reported.
+- **The default model.** Pi's settings can name one of its own anthropic
+  or openai models, which anyone using prism's earlier, keyed mirror would
+  have. Without a key Pi doesn't list it and falls back, silently, to the
+  first model of the first provider it does list, in models.json order,
+  which is alphabetical since prism writes the file from a map: a
+  user's `llama-swap` beats `prism-anthropic` (verified with Pi 1.7.0,
+  print and interactive). An explicit `--model anthropic/…` fails
+  clearly ("No API key found for anthropic"). So `piDefaultModelNote`
+  prints a line, terminal only, naming the "via prism" entry of the same
+  id when there is one, unless the launch names a model or provider, Pi's
+  auth.json has a credential for it, or the mirror is keyed. Keying the
+  default's provider instead was rejected: it would bring back the whole
+  catalog for exactly these users.
 Only chat models are mirrored (`piChatModel`: `type` is `chat` or
 unset), since an override replaces every model of its id and a copied
 classifier would hide the chat model of the same id.

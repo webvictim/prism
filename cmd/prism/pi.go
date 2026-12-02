@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -30,7 +30,7 @@ func cmdPi(args []string) error {
 		return setupPi(args[1:])
 	}
 	return runToolWithPrismSetup("pi", args, func(bin string, port int, env []string) error {
-		return configurePiForLaunch(bin, port, env, piOffline(args, env))
+		return configurePiForLaunch(bin, port, env, args)
 	})
 }
 
@@ -148,7 +148,9 @@ func setupPi(args []string) error {
 
 // configurePiForLaunch prepares the same environment and model configuration
 // that Pi will read, bootstrapping its catalog on a fresh installation.
-func configurePiForLaunch(bin string, port int, env []string, offline bool) error {
+// args are Pi's.
+func configurePiForLaunch(bin string, port int, env, args []string) error {
+	offline := piOffline(args, env)
 	piDir, err := piModelsDir()
 	if err != nil {
 		return err
@@ -163,25 +165,48 @@ func configurePiForLaunch(bin string, port int, env []string, offline bool) erro
 			via = &src
 		}
 	}
-	return preparePiForLaunch(piDir, port, cfg.PiRouteOwnModels, offline, piCatalogMarkerPath(piDir), via, func(routine bool) error {
-		return refreshPiModelCatalog(bin, piCatalogEnv(env), routine)
+	marker := piCatalogMarkerPath(piDir)
+	res, err := preparePiForLaunch(piDir, port, cfg.PiRouteOwnModels, offline, marker, via, func(routine bool) error {
+		return refreshPiModelCatalog(bin, piCatalogEnv(env), routine, marker+".log")
 	})
+	if err != nil {
+		return err
+	}
+	// For a person: a program running `prism pi -p` reads Pi's output.
+	if note := piDefaultModelNote(piDir, res, args); note != "" && isTerminal(os.Stderr) {
+		fmt.Fprintln(os.Stderr, note)
+	}
+	return nil
 }
 
 // preparePiForLaunch refreshes Pi's catalog when it has to and then writes
-// models.json. A missing catalog is fetched first, and a launch stops if
-// that fails. Pi refreshes a built-in provider's catalog on its own only
-// when it has a key for that provider, and without pi_route_own_models it
-// usually has none, so prism refreshes the catalog itself, at most once
-// per piCatalogMaxAge, as recorded in the file at marker (prism's own,
-// since Pi rewrites models-store.json for other providers too). Unless Pi
-// runs offline. That refresh only warns when it fails, since the catalog
-// already there still works, and a failure also waits for the next day.
-func preparePiForLaunch(piDir string, port int, routeOwn, offline bool, marker string, via *viaPrismSource, refresh func(routine bool) error) error {
+// models.json. A missing catalog is fetched first, in the foreground, and
+// a launch stops if that fails.
+//
+// Pi refreshes a built-in provider's catalog on its own only when it has a
+// key for that provider, and without pi_route_own_models it usually has
+// none, so prism refreshes the catalog itself, at most once per
+// piCatalogMaxAge, unless Pi runs offline. That refresh runs in the
+// background (refresh(true) only starts it), beside the Pi it launches:
+// Pi reads and writes models-store.json under a cross-process lock
+// (proper-lockfile), so the two can't see each other's half-written file.
+// This launch writes models.json from the catalog already there, and the
+// next one from the refreshed one. Nothing waits for it, so nothing kills
+// it either: a kill mid-write could leave Pi's lock behind, which would
+// hold up Pi's next start for its 30 s staleness limit.
+//
+// The attempt is recorded in marker (prism's own file, since Pi rewrites
+// models-store.json for other providers too). Whether it worked is read
+// at a later launch from the catalog itself: a successful `pi update
+// --models` moves each provider's checkedAt, even when nothing changed,
+// and a failed one leaves it. A failure is reported once, and the next
+// attempt still waits for the day to pass, since the catalog already
+// there keeps working.
+func preparePiForLaunch(piDir string, port int, routeOwn, offline bool, marker string, via *viaPrismSource, refresh func(routine bool) error) (piResult, error) {
 	storePath := filepath.Join(piDir, "models-store.json")
 	store, err := loadPiStore(storePath)
 	if err != nil && !errors.Is(err, errPiStoreMissing) {
-		return err
+		return piResult{}, err
 	}
 
 	missing := missingPiStoreProviders(store)
@@ -189,56 +214,98 @@ func preparePiForLaunch(piDir string, port int, routeOwn, offline bool, marker s
 	case errors.Is(err, errPiStoreMissing) || len(missing) > 0:
 		fmt.Fprintln(os.Stderr, "prism: Pi model catalog is missing or incomplete; running `pi update --models`…")
 		if err := refresh(false); err != nil {
-			return err
+			return piResult{}, err
 		}
-		recordPiCatalogRefresh(marker)
+		writePiCatalogAttempt(marker, piCatalogAttempt{At: time.Now()})
 		store, err = loadPiStore(storePath)
 		if err != nil {
-			return err
+			return piResult{}, err
 		}
 		missing = missingPiStoreProviders(store)
 		if len(missing) > 0 {
-			return fmt.Errorf("pi setup: `pi update --models` did not populate %s in %s", strings.Join(missing, " and "), storePath)
+			return piResult{}, fmt.Errorf("pi setup: `pi update --models` did not populate %s in %s", strings.Join(missing, " and "), storePath)
 		}
-	case !routeOwn && !offline && marker != "" && piCatalogRefreshDue(marker):
-		err := refresh(true)
-		recordPiCatalogRefresh(marker)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "prism: couldn't refresh Pi's model catalog, using the one in %s (next try in a day): %v\n", storePath, err)
+	case !routeOwn && !offline && marker != "":
+		now := time.Now()
+		last := readPiCatalogAttempt(marker)
+		if piCatalogAttemptFailed(last, store, now) {
+			fmt.Fprintf(os.Stderr, "prism: couldn't refresh Pi's model catalog at %s, so Pi keeps the one it has (next try in a day); see %s\n",
+				last.At.Local().Format("Jan 2 15:04"), marker+".log")
+			last.Reported = true
+			writePiCatalogAttempt(marker, last)
+		}
+		if last.At.IsZero() || now.Sub(last.At) > piCatalogMaxAge {
+			if err := refresh(true); err != nil {
+				fmt.Fprintf(os.Stderr, "prism: couldn't start a refresh of Pi's model catalog (next try in a day): %v\n", err)
+			}
+			writePiCatalogAttempt(marker, piCatalogAttempt{At: now})
 		}
 	}
 
-	_, err = writePiModelsConfig(piDir, port, routeOwn, "", "", via, false)
-	return err
+	return writePiModelsConfig(piDir, port, routeOwn, "", "", via, false)
 }
 
 // piCatalogMaxAge is how often at most a launch refreshes Pi's catalog for
-// it (see preparePiForLaunch). A refresh took 0.6 to 0.8 s on 2026-11-29,
-// and piCatalogRefreshTimeout bounds one that gets no answer. At the
-// timeout Pi is asked to stop, and killed piCatalogStopGrace later: Pi
-// writes models-store.json in place, so a kill mid-write could cut it.
+// it (see preparePiForLaunch). piCatalogRefreshGrace is how long a
+// background refresh gets before a later launch judges it: one took 0.6
+// to 0.8 s on 2026-11-29.
 const (
-	piCatalogMaxAge     = 24 * time.Hour
-	piCatalogStopGrace  = time.Second
-	piCatalogMarkerFile = "pi-catalog-refreshed"
+	piCatalogMaxAge       = 24 * time.Hour
+	piCatalogRefreshGrace = 2 * time.Minute
+	piCatalogMarkerFile   = "pi-catalog-refreshed"
 )
 
-var piCatalogRefreshTimeout = 5 * time.Second
-
-// piCatalogRefreshDue reports whether the last refresh recorded at marker
-// is more than piCatalogMaxAge ago, or there is none.
-func piCatalogRefreshDue(marker string) bool {
-	info, err := os.Stat(marker)
-	return err != nil || time.Since(info.ModTime()) > piCatalogMaxAge
+// piCatalogAttempt is prism's record of its last refresh of one Pi
+// directory's catalog.
+type piCatalogAttempt struct {
+	At time.Time `json:"at"`
+	// Reported is set once a failure of this attempt has been reported.
+	Reported bool `json:"reported,omitempty"`
 }
 
-func recordPiCatalogRefresh(marker string) {
+// readPiCatalogAttempt reads marker, a zero attempt when there is none or
+// it can't be read. A bare RFC 3339 time is the format before the record
+// became JSON.
+func readPiCatalogAttempt(marker string) piCatalogAttempt {
+	b, err := os.ReadFile(marker)
+	if err != nil {
+		return piCatalogAttempt{}
+	}
+	var a piCatalogAttempt
+	if json.Unmarshal(b, &a) == nil {
+		return a
+	}
+	if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b))); err == nil {
+		return piCatalogAttempt{At: t, Reported: true}
+	}
+	return piCatalogAttempt{}
+}
+
+func writePiCatalogAttempt(marker string, a piCatalogAttempt) {
 	if marker == "" {
 		return
 	}
-	if err := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+	b, _ := json.Marshal(a)
+	if err := os.WriteFile(marker, append(b, '\n'), 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "prism: couldn't record the Pi catalog refresh in %s: %v\n", marker, err)
 	}
+}
+
+// piCatalogAttemptFailed reports whether the attempt last, not yet
+// reported and given piCatalogRefreshGrace to finish, left a provider's
+// checkedAt in store older than itself. A catalog without checkedAt can't
+// say, and isn't taken for a failure.
+func piCatalogAttemptFailed(last piCatalogAttempt, store map[string]piStoreProvider, now time.Time) bool {
+	if last.At.IsZero() || last.Reported || now.Sub(last.At) < piCatalogRefreshGrace {
+		return false
+	}
+	for _, provider := range []string{piAnthropic, piOpenAI} {
+		checked := store[provider].CheckedAt
+		if checked != 0 && time.UnixMilli(checked).Before(last.At) {
+			return true
+		}
+	}
+	return false
 }
 
 // piCatalogMarkerPath is where the last refresh of the catalog in piDir is
@@ -266,34 +333,101 @@ func piCatalogEnv(env []string) []string {
 	return append(out, "ANTHROPIC_API_KEY=teleport", "OPENAI_API_KEY=teleport")
 }
 
-// refreshPiModelCatalog runs `pi update --models`. A routine refresh keeps
-// Pi's "Model catalogs refreshed" off the terminal (its errors still show)
-// and gives up after piCatalogRefreshTimeout.
-func refreshPiModelCatalog(bin string, env []string, routine bool) error {
-	ctx := context.Background()
-	if routine {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, piCatalogRefreshTimeout)
-		defer cancel()
-	}
-	cmd := exec.CommandContext(ctx, bin, "update", "--models")
+// refreshPiModelCatalog runs `pi update --models`. A routine refresh only
+// starts it, in a session of its own so that a Ctrl-C meant for Pi doesn't
+// interrupt a write, with its output in logPath rather than on a terminal
+// Pi's TUI owns. It is left to finish after Pi, and prism, have exited.
+func refreshPiModelCatalog(bin string, env []string, routine bool, logPath string) error {
+	cmd := exec.Command(bin, "update", "--models")
 	cmd.Env = env
-	cmd.Stdin, cmd.Stdout = childStdio()
-	if routine {
-		// nil is the null device, with no pipe for a child of Pi's to
-		// hold open past the timeout.
-		cmd.Stdin, cmd.Stdout = nil, nil
-		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-		cmd.WaitDelay = piCatalogStopGrace
-	}
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("`pi update --models` got no answer within %s", piCatalogRefreshTimeout)
+	if !routine {
+		cmd.Stdin, cmd.Stdout = childStdio()
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("run `pi update --models`: %w", err)
 		}
-		return fmt.Errorf("run `pi update --models`: %w", err)
+		return nil
 	}
+	out, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	cmd.Stdout, cmd.Stderr = out, out
+	setDetachedAttrs(cmd)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start `pi update --models`: %w", err)
+	}
+	// Reaped if it ends while prism still runs; otherwise it outlives it.
+	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// piDefaultModelNote explains a launch on which Pi won't start on its
+// default model. Pi's settings can name one of its own anthropic or openai
+// models, as anyone would have picked while prism keyed those, and Pi
+// doesn't list a provider without a key. It then falls back, silently, to
+// the first model of the first provider in models.json that it does list,
+// which is alphabetical there since prism writes it from a map, so it can
+// be a local model of the user's own (seen with Pi 1.7.0). Nothing to say
+// when the launch names a model, which Pi refuses clearly itself, when
+// Pi's auth.json has a credential for the provider, or when the mirror
+// carries prism's key (pi_route_own_models).
+func piDefaultModelNote(piDir string, res piResult, args []string) string {
+	for _, a := range args {
+		for _, flag := range []string{"--model", "--provider"} {
+			if a == flag || strings.HasPrefix(a, flag+"=") {
+				return ""
+			}
+		}
+	}
+	var settings struct {
+		Provider string `json:"defaultProvider"`
+		Model    string `json:"defaultModel"`
+	}
+	if b, err := os.ReadFile(filepath.Join(piDir, "settings.json")); err != nil || json.Unmarshal(b, &settings) != nil {
+		return ""
+	}
+	p := settings.Provider
+	if (p != piAnthropic && p != piOpenAI) || settings.Model == "" || res.Hijacked[p] == 0 || res.Keyed[p] {
+		return ""
+	}
+	var auth map[string]json.RawMessage
+	if b, err := os.ReadFile(filepath.Join(piDir, "auth.json")); err == nil && json.Unmarshal(b, &auth) == nil && auth[p] != nil {
+		return ""
+	}
+	twin := piViaPrismTwin(res.Path, settings.Model)
+	pick := "pick another with /model"
+	if twin != "" {
+		pick = fmt.Sprintf("pick %q with /model", twin)
+	}
+	return fmt.Sprintf("prism: Pi's default model, %s/%s, isn't listed without a key, so Pi will start on another; %s, which Pi keeps as its default, or run `prism config set pi_route_own_models true` to list Pi's own models again",
+		p, settings.Model, pick)
+}
+
+// piViaPrismTwin is the name of the "via prism" entry in the models.json
+// at path whose id is id, or "" when there is none.
+func piViaPrismTwin(path, id string) string {
+	cfg, err := loadPiConfig(path)
+	if err != nil {
+		return ""
+	}
+	providers, _ := cfg["providers"].(map[string]any)
+	for _, vp := range viaPrismProviders {
+		entry, _ := providers[vp.ID].(map[string]any)
+		models, _ := entry["models"].([]any)
+		for _, m := range models {
+			mm, _ := m.(map[string]any)
+			if mm["id"] != id {
+				continue
+			}
+			if name, _ := mm["name"].(string); name != "" {
+				return name
+			}
+			return vp.ID + "/" + id
+		}
+	}
+	return ""
 }
 
 func missingPiStoreProviders(store map[string]piStoreProvider) []string {
@@ -654,6 +788,9 @@ const (
 // stay as raw maps so every field survives the round trip.
 type piStoreProvider struct {
 	Models []map[string]any `json:"models"`
+	// CheckedAt is when Pi last fetched this catalog, in Unix
+	// milliseconds, whether or not it had changed.
+	CheckedAt int64 `json:"checkedAt,omitempty"`
 }
 
 var errPiStoreMissing = errors.New("no Pi model catalog")
@@ -697,20 +834,39 @@ func mergePiProviders(config map[string]any, replacements map[string]any) error 
 	return nil
 }
 
+// loadPiStore reads Pi's catalog. Pi writes it in place, under a lock
+// prism doesn't take, and a refresh may be running beside this read (see
+// preparePiForLaunch), so a file that doesn't parse is read again for up
+// to piStoreReadPatience before it counts as broken. An empty file holds
+// no catalog: Pi creates one before its first write.
 func loadPiStore(path string) (map[string]piStoreProvider, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("pi setup: %w at %s — start `prism pi` once to populate it (a plain `pi update --models` fetches nothing without a key)", errPiStoreMissing, path)
+	deadline := time.Now().Add(piStoreReadPatience)
+	for {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("pi setup: %w at %s — start `prism pi` once to populate it (a plain `pi update --models` fetches nothing without a key)", errPiStoreMissing, path)
+			}
+			return nil, err
 		}
-		return nil, err
+		var store map[string]piStoreProvider
+		err = json.Unmarshal(b, &store)
+		if err == nil {
+			return store, nil
+		}
+		if time.Now().After(deadline) {
+			if len(bytes.TrimSpace(b)) == 0 {
+				return nil, fmt.Errorf("pi setup: %w at %s (the file is empty) — start `prism pi` once to populate it", errPiStoreMissing, path)
+			}
+			return nil, fmt.Errorf("pi setup: parse %s: %w", path, err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	var store map[string]piStoreProvider
-	if err := json.Unmarshal(b, &store); err != nil {
-		return nil, fmt.Errorf("pi setup: parse %s: %w", path, err)
-	}
-	return store, nil
 }
+
+// piStoreReadPatience is how long loadPiStore waits out a catalog that is
+// being written.
+var piStoreReadPatience = time.Second
 
 // piBaseURL is the local router URL for a provider. Anthropic clients hit
 // the router root; OpenAI clients expect the /v1 suffix.

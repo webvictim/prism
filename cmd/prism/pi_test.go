@@ -102,7 +102,7 @@ func TestPreparePiForLaunchBootstrapsAndPreservesCustomProviders(t *testing.T) {
 	}
 
 	refreshes := 0
-	err := preparePiForLaunch(piDir, 7444, false, false, filepath.Join(t.TempDir(), "marker"), nil, func(routine bool) error {
+	_, err := preparePiForLaunch(piDir, 7444, false, false, filepath.Join(t.TempDir(), "marker"), nil, func(routine bool) error {
 		refreshes++
 		if routine {
 			t.Error("a missing catalog got a routine refresh")
@@ -161,9 +161,9 @@ func TestPreparePiForLaunchBootstrapsAndPreservesCustomProviders(t *testing.T) {
 }
 
 // Pi refreshes its built-in catalogs on its own only with a key, so a
-// launch refreshes them for it at most once a day, as recorded in prism's
-// marker file. A failure only warns, and is recorded too, so the next
-// launch doesn't try again straight away.
+// launch starts a refresh for it at most once a day, as recorded in
+// prism's marker file. One that couldn't start only warns, and is
+// recorded too, so the next launch doesn't try again straight away.
 func TestPreparePiForLaunchRefreshesOncePerDay(t *testing.T) {
 	for _, tt := range []struct {
 		name              string
@@ -182,37 +182,86 @@ func TestPreparePiForLaunchRefreshesOncePerDay(t *testing.T) {
 			writePiStoreFixture(t, piDir)
 			marker := filepath.Join(t.TempDir(), piCatalogMarkerFile)
 			if tt.lastTry != 0 {
-				if err := os.WriteFile(marker, nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				then := time.Now().Add(-tt.lastTry)
-				if err := os.Chtimes(marker, then, then); err != nil {
-					t.Fatal(err)
-				}
+				writePiCatalogAttempt(marker, piCatalogAttempt{At: time.Now().Add(-tt.lastTry)})
 			}
 			refreshes := 0
-			if err := preparePiForLaunch(piDir, 7331, tt.routeOwn, tt.offline, marker, nil, func(routine bool) error {
+			if _, err := preparePiForLaunch(piDir, 7331, tt.routeOwn, tt.offline, marker, nil, func(routine bool) error {
 				refreshes++
 				if !routine {
 					t.Error("an existing catalog got a bootstrap refresh")
 				}
-				return errors.New("no network")
+				return errors.New("no pi")
 			}); err != nil {
 				t.Fatalf("preparePiForLaunch: %v", err)
 			}
 			if refreshes != tt.want {
 				t.Errorf("catalog refreshes = %d, want %d", refreshes, tt.want)
 			}
-			if tt.want == 1 && piCatalogRefreshDue(marker) {
-				t.Error("the failed refresh wasn't recorded, so the next launch would try again")
+			if at := readPiCatalogAttempt(marker).At; tt.want == 1 && time.Since(at) > time.Minute {
+				t.Errorf("attempt recorded at %v, want now, so the next launch doesn't try again", at)
 			}
 		})
 	}
 }
 
+// A background refresh that didn't move the catalog's checkedAt is
+// reported once, at a launch after it had time to finish, and the next
+// attempt still waits for the day.
+func TestPreparePiForLaunchReportsAFailedRefreshOnce(t *testing.T) {
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	marker := filepath.Join(t.TempDir(), piCatalogMarkerFile)
+	refresh := func(bool) error { t.Error("refreshed again within the day"); return nil }
+
+	launch := func() string {
+		return captureStderr(t, func() {
+			if _, err := preparePiForLaunch(piDir, 7331, false, false, marker, nil, refresh); err != nil {
+				t.Fatalf("preparePiForLaunch: %v", err)
+			}
+		})
+	}
+
+	// The fixture's catalog was checked two days ago.
+	writePiCatalogAttempt(marker, piCatalogAttempt{At: time.Now().Add(-30 * time.Second)})
+	if out := launch(); out != "" {
+		t.Errorf("an attempt still within its grace was reported: %q", out)
+	}
+	writePiCatalogAttempt(marker, piCatalogAttempt{At: time.Now().Add(-time.Hour)})
+	if out := launch(); !strings.Contains(out, "couldn't refresh Pi's model catalog") || !strings.Contains(out, marker+".log") {
+		t.Errorf("first launch after a failed attempt said %q, want the failure and its log", out)
+	}
+	if out := launch(); out != "" {
+		t.Errorf("second launch said %q, want nothing: the failure was reported", out)
+	}
+
+	// A refresh that worked moved checkedAt past its attempt.
+	writePiCatalogAttempt(marker, piCatalogAttempt{At: time.Now().Add(-time.Hour)})
+	store := map[string]piStoreProvider{}
+	for _, p := range []string{piAnthropic, piOpenAI} {
+		store[p] = piStoreProvider{Models: []map[string]any{{"id": p + "-model"}}, CheckedAt: time.Now().UnixMilli()}
+	}
+	writeJSONFixture(t, filepath.Join(piDir, "models-store.json"), store)
+	if out := launch(); out != "" {
+		t.Errorf("a refresh that worked was reported: %q", out)
+	}
+}
+
+// The marker #10 first wrote held a bare time. It still counts as an
+// attempt, and one not to report.
+func TestReadPiCatalogAttemptReadsTheOldFormat(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), piCatalogMarkerFile)
+	if err := os.WriteFile(marker, []byte("2026-12-01T10:00:00Z\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := readPiCatalogAttempt(marker)
+	if !a.At.Equal(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)) || !a.Reported {
+		t.Errorf("attempt = %+v", a)
+	}
+}
+
 func TestPreparePiForLaunchRejectsIncompleteRefresh(t *testing.T) {
 	piDir := t.TempDir()
-	err := preparePiForLaunch(piDir, 7331, false, false, "", nil, func(bool) error {
+	_, err := preparePiForLaunch(piDir, 7331, false, false, "", nil, func(bool) error {
 		store := map[string]piStoreProvider{
 			piOpenAI: {Models: []map[string]any{{"id": "openai-model"}}},
 		}
@@ -240,7 +289,7 @@ func TestPreparePiForLaunchDropsTheKeyFromAnEarlierMirror(t *testing.T) {
 		},
 	})
 
-	if err := preparePiForLaunch(piDir, 7331, false, true, "", nil, func(bool) error {
+	if _, err := preparePiForLaunch(piDir, 7331, false, true, "", nil, func(bool) error {
 		return errors.New("unexpected refresh")
 	}); err != nil {
 		t.Fatalf("preparePiForLaunch: %v", err)
@@ -262,29 +311,151 @@ func TestPreparePiForLaunchDropsTheKeyFromAnEarlierMirror(t *testing.T) {
 	}
 }
 
-// A routine refresh that gets no answer gives up at the timeout.
-func TestRoutinePiRefreshGivesUp(t *testing.T) {
+// A routine refresh returns once Pi has started, leaves it running, and
+// puts its output in the log rather than on the terminal.
+func TestRoutinePiRefreshRunsInTheBackground(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell stub")
 	}
-	stub := filepath.Join(t.TempDir(), "pi")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\ntrap '' INT\nexec sleep 30\n"), 0o700); err != nil {
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "pi")
+	done := filepath.Join(dir, "done")
+	script := "#!/bin/sh\necho \"refreshing $*\"\nsleep 1\ntouch " + done + "\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	old := piCatalogRefreshTimeout
-	piCatalogRefreshTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { piCatalogRefreshTimeout = old })
+	logPath := filepath.Join(dir, "refresh.log")
 
 	start := time.Now()
-	err := refreshPiModelCatalog(stub, nil, true)
-	if err == nil || !strings.Contains(err.Error(), "no answer within") {
-		t.Errorf("err = %v, want a timeout", err)
+	if err := refreshPiModelCatalog(stub, nil, true, logPath); err != nil {
+		t.Fatal(err)
 	}
-	// The stub ignores the interrupt, so this also covers the kill after
-	// piCatalogStopGrace.
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("took %s, want about the timeout plus the stop grace", took)
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("took %s, want it not to wait for the refresh", took)
 	}
+	if _, err := os.Stat(done); err == nil {
+		t.Error("the refresh had already finished when it returned")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(done); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the refresh never finished")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if b, _ := os.ReadFile(logPath); !strings.Contains(string(b), "refreshing update --models") {
+		t.Errorf("log = %q, want the refresh's output", b)
+	}
+}
+
+// Pi may be writing its catalog while prism reads it.
+func TestLoadPiStoreWaitsOutAWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models-store.json")
+	if err := os.WriteFile(path, []byte(`{"anthropic": {"models": [{"id"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		_ = os.WriteFile(path, []byte(`{"anthropic": {"models": [{"id": "m"}], "checkedAt": 5}}`), 0o600)
+	}()
+	store, err := loadPiStore(path)
+	if err != nil {
+		t.Fatalf("loadPiStore: %v", err)
+	}
+	if got := store[piAnthropic]; len(got.Models) != 1 || got.CheckedAt != 5 {
+		t.Errorf("store = %+v", store)
+	}
+}
+
+func TestLoadPiStoreEmptyAndBroken(t *testing.T) {
+	old := piStoreReadPatience
+	piStoreReadPatience = 100 * time.Millisecond
+	t.Cleanup(func() { piStoreReadPatience = old })
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.json")
+	broken := filepath.Join(dir, "broken.json")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPiStore(empty); !errors.Is(err, errPiStoreMissing) {
+		t.Errorf("empty file: err = %v, want errPiStoreMissing", err)
+	}
+	if _, err := loadPiStore(broken); err == nil || errors.Is(err, errPiStoreMissing) {
+		t.Errorf("broken file: err = %v, want a parse error", err)
+	}
+}
+
+// When Pi's default is one of its own models and the mirror has no key,
+// Pi starts on another model without a word, so prism says so.
+func TestPiDefaultModelNote(t *testing.T) {
+	piDir := t.TempDir()
+	writeJSONFixture(t, filepath.Join(piDir, "models.json"), map[string]any{"providers": map[string]any{
+		"prism-anthropic": map[string]any{"models": []any{map[string]any{"id": "claude-x", "name": "claude-x via prism"}}},
+	}})
+	unkeyed := piResult{Path: filepath.Join(piDir, "models.json"), Hijacked: map[string]int{piAnthropic: 3, piOpenAI: 3}, Keyed: map[string]bool{}}
+	keyed := piResult{Path: unkeyed.Path, Hijacked: unkeyed.Hijacked, Keyed: map[string]bool{piAnthropic: true}}
+	settings := func(provider, model string) {
+		writeJSONFixture(t, filepath.Join(piDir, "settings.json"), map[string]any{"defaultProvider": provider, "defaultModel": model})
+	}
+
+	settings(piAnthropic, "claude-x")
+	if note := piDefaultModelNote(piDir, unkeyed, nil); !strings.Contains(note, "anthropic/claude-x") || !strings.Contains(note, `"claude-x via prism"`) || !strings.Contains(note, "pi_route_own_models") {
+		t.Errorf("note = %q, want the default, its via prism twin and the config key", note)
+	}
+	settings(piOpenAI, "gpt-y")
+	if note := piDefaultModelNote(piDir, unkeyed, nil); !strings.Contains(note, "openai/gpt-y") || !strings.Contains(note, "pick another with /model") {
+		t.Errorf("note without a twin = %q", note)
+	}
+
+	settings(piAnthropic, "claude-x")
+	for name, tt := range map[string]struct {
+		res  piResult
+		args []string
+	}{
+		"mirror keyed":     {keyed, nil},
+		"--model given":    {unkeyed, []string{"--model", "anthropic/claude-x"}},
+		"--model= given":   {unkeyed, []string{"--model=claude-x"}},
+		"--provider given": {unkeyed, []string{"--provider", "anthropic"}},
+	} {
+		if note := piDefaultModelNote(piDir, tt.res, tt.args); note != "" {
+			t.Errorf("%s: note = %q, want none", name, note)
+		}
+	}
+	writeJSONFixture(t, filepath.Join(piDir, "auth.json"), map[string]any{piAnthropic: map[string]any{"type": "api_key", "key": "k"}})
+	if note := piDefaultModelNote(piDir, unkeyed, nil); note != "" {
+		t.Errorf("with a credential in auth.json: note = %q, want none", note)
+	}
+	if err := os.Remove(filepath.Join(piDir, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	settings("llama-swap", "local")
+	if note := piDefaultModelNote(piDir, unkeyed, nil); note != "" {
+		t.Errorf("a default of the user's own: note = %q, want none", note)
+	}
+}
+
+// captureStderr returns what fn writes to os.Stderr.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = old }()
+	fn()
+	b, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func TestPiOffline(t *testing.T) {
@@ -372,19 +543,21 @@ func TestPiModelsDirExpandsTilde(t *testing.T) {
 
 func writePiStoreFixture(t *testing.T, piDir string) {
 	t.Helper()
+	// Pi last fetched it two days ago.
+	checked := time.Now().Add(-48 * time.Hour).UnixMilli()
 	store := map[string]piStoreProvider{
 		piAnthropic: {Models: []map[string]any{{
 			"id":       "anthropic-model",
 			"provider": piAnthropic,
 			"api":      "anthropic-messages",
 			"baseUrl":  "https://api.anthropic.com",
-		}}},
+		}}, CheckedAt: checked},
 		piOpenAI: {Models: []map[string]any{{
 			"id":       "openai-model",
 			"provider": piOpenAI,
 			"api":      "openai-responses",
 			"baseUrl":  "https://api.openai.com/v1",
-		}}},
+		}}, CheckedAt: checked},
 	}
 	writeJSONFixture(t, filepath.Join(piDir, "models-store.json"), store)
 }

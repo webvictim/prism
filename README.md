@@ -643,9 +643,14 @@ Pi gets these extras:
   which the cluster serves only the ones `prism models` lists. The rest
   fail with "requested model ... is not supported". Pi refreshes these
   catalogs on its own only when it has a key for them, so `prism pi`
-  refreshes them itself, at most once a day and for at most 5 seconds,
-  unless Pi runs offline (`--offline`, `PI_OFFLINE`). `prism setup pi`
-  doesn't refresh them.
+  refreshes them itself, at most once a day, in the background while Pi
+  runs, unless Pi runs offline (`--offline`, `PI_OFFLINE`). Its output
+  goes to `pi-catalog-refreshed-*.log` in prism's config directory, and a
+  later launch says if it failed. `prism setup pi` doesn't refresh them.
+  If Pi's default model is one of its own (`anthropic/…` or `openai/…`),
+  Pi has no key for it under `prism pi` and starts on another model
+  without saying so; `prism pi` points that out and names the "via prism"
+  model to pick instead.
 - **Mid-conversation effort is turned off** on every entry prism writes.
   With it on, Pi sends the thinking level as `configuration_update` items
   to OpenAI models ("The 'configuration_update' item type is not supported

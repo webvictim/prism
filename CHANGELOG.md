@@ -62,10 +62,17 @@ call out when more than that is needed.
   The next `prism setup pi` or `prism pi` rewrites the copy without the
   key. Because Pi refreshes these catalogs on its own only when it has a
   key for them, `prism pi` now runs `pi update --models` with prism's
-  keys at most once a day, for at most 5 seconds (0.6 to 0.8 s when it
-  works), unless Pi runs offline; a failed refresh only warns and waits a
-  day. With no catalog yet, `prism setup pi` now says to start `prism pi`
-  once, since a plain `pi update --models` fetches nothing without a key.
+  keys at most once a day, unless Pi runs offline. It runs in the
+  background beside Pi, so the launch doesn't wait for it, and its output
+  goes to a log in prism's config directory; a refresh that failed is
+  reported once, at a later launch, and the next try waits a day. If
+  Pi's default model is one of its own Anthropic or OpenAI models, as
+  it would be after using prism's earlier routing, Pi now starts on
+  another model without saying so, which can be a local model of your
+  own; `prism pi` says when that happens, and which "via prism" model
+  to pick instead. With no catalog yet, `prism setup pi` now says to
+  start `prism pi` once, since a plain `pi update --models` fetches
+  nothing without a key.
 - **The thinking level reaches Claude.** prism stripped `thinking` and
   `output_config` from every `/v1/messages` request, because the gateway
   once rejected them, so Claude always ran at its default: Pi's thinking

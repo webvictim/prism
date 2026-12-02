@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -256,6 +257,29 @@ func TestEstimateIsMarkedEverywhere(t *testing.T) {
 	q := buildQuotaJSON(cfg, now)
 	if q == nil || q.FetchedAt != nil || len(q.Apps) != 1 || !q.Apps[0].Approximate {
 		t.Errorf("json: %+v", q)
+	}
+}
+
+// status --json prints every key: a window with no known limit gives
+// null for its limit and where it came from, not a missing key.
+func TestQuotaJSONUnknownLimitIsNull(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const proxy = "fresh-beans.beams.sh:443"
+	now := time.Now().UTC()
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	dir, _ := config.Dir()
+	if err := quota.Save(dir, &quota.Cache{Proxy: proxy, FetchedAt: now,
+		Endpoints: []quota.Endpoint{{Name: "anthropic", Windows: []quota.Window{{Interval: "weekly", StartsAt: &start, EndsAt: &end, OutputTokens: 5}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(buildQuotaJSON(&config.Config{Proxy: proxy}, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"output_limit":null`, `"limit_source":null`, `"used_percent":null`} {
+		if !strings.Contains(string(b), key) {
+			t.Errorf("want %s in %s", key, b)
+		}
 	}
 }
 

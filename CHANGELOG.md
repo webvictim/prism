@@ -188,6 +188,10 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   twice: 1.6 seconds with 200,000 requests in the month. They now pass
   over older requests without decoding them and read the month once,
   which took 70 ms on the same data.
+- **`prism status --json` always prints `limit_source`.** For a quota
+  window with no known limit, the key was left out, though `status --json`
+  promises every key on every run. It is now `null`, like `output_limit`
+  and `used_percent` beside it.
 
 ## [v0.5.0] — 2026-11-23
 

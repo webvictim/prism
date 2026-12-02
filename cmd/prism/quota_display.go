@@ -362,7 +362,7 @@ type quotaJSONApp struct {
 	OutputTokens uint64     `json:"output_tokens"`
 	InputTokens  uint64     `json:"input_tokens"`
 	OutputLimit  *uint64    `json:"output_limit"`
-	LimitSource  string     `json:"limit_source,omitempty"`
+	LimitSource  *string    `json:"limit_source"`
 	UsedPercent  *float64   `json:"used_percent"`
 	ResetsAt     *time.Time `json:"resets_at"`
 	// Approximate: the counts are this machine's own, because the
@@ -389,8 +389,8 @@ func buildQuotaJSON(cfg *config.Config, now time.Time) *quotaJSON {
 			ResetsAt: r.Window.EndsAt, Approximate: r.Estimated,
 		}
 		if r.HasPct {
-			lim, pct := r.Limit.OutputTokens, r.Pct
-			a.OutputLimit, a.UsedPercent, a.LimitSource = &lim, &pct, r.Limit.Source
+			lim, pct, src := r.Limit.OutputTokens, r.Pct, r.Limit.Source
+			a.OutputLimit, a.UsedPercent, a.LimitSource = &lim, &pct, &src
 		}
 		q.Apps = append(q.Apps, a)
 	}

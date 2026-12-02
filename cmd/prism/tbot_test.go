@@ -1,10 +1,13 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/webvictim/prism/internal/config"
+	"github.com/webvictim/prism/internal/machineid"
+	"github.com/webvictim/prism/internal/tbot"
 )
 
 // The documented first bootstrap: nothing configured, the cluster from
@@ -20,5 +23,52 @@ func TestBootstrapRecordsTheCluster(t *testing.T) {
 	}
 	if cfg.Proxy != "a.example.com:443" {
 		t.Errorf("config proxy = %q after bootstrapping on a.example.com:443", cfg.Proxy)
+	}
+}
+
+// A working identity under names of its own, such as the ones reset's
+// clone message suggests. A plain bootstrap, run to refresh role.yaml,
+// must keep it; asking for other names is what starts a new identity.
+func TestBootstrapKeepsAWorkingIdentityWithCustomNames(t *testing.T) {
+	root, _ := fakeTeleport(t, "")
+	dir := filepath.Join(root, "tbot")
+	bkpState := filepath.Join(tbot.StorageDirPath(dir), "bkp_state")
+	id, _ := machineid.Current()
+	custom := tbot.SidecarConfig{ProxyServer: "a.example.com:443", TokenName: "prism-bot-token-custom",
+		RoleName: "prism-bot-role-custom", BotName: "prism-bot-custom", RegistrationSecret: "s3cret", MachineID: id}
+	seed := func() {
+		t.Helper()
+		if err := os.MkdirAll(tbot.StorageDirPath(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bkpState, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sc := custom
+		if err := tbot.SaveSidecar(dir, &sc); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seed()
+	if err := cmdTbotBootstrap([]string{"--dir", dir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(bkpState); err != nil {
+		t.Errorf("storage wiped: %v", err)
+	}
+	if sc, _ := tbot.LoadSidecar(dir); sc == nil || sc.RegistrationSecret != custom.RegistrationSecret || sc.TokenName != custom.TokenName {
+		t.Errorf("sidecar now %+v, want the custom identity kept", sc)
+	}
+
+	seed()
+	if err := cmdTbotBootstrap([]string{"--dir", dir, "--token-name", "prism-bot-token-new"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(bkpState); err == nil {
+		t.Error("storage kept for a new token, which tbot can't join with")
+	}
+	if sc, _ := tbot.LoadSidecar(dir); sc == nil || sc.RegistrationSecret != "" || sc.TokenName != "prism-bot-token-new" {
+		t.Errorf("sidecar now %+v, want the new token and no secret", sc)
 	}
 }

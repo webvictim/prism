@@ -183,6 +183,13 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   to. `prism tbot reset --proxy <other>` rebuilt the identity on the
   other cluster but left the config on the old one. Both now save the
   cluster to the config, and reset's plan says so.
+- **A plain `prism tbot bootstrap` keeps an identity with names of its
+  own.** With names other than the hostname's, such as the ones `prism
+  tbot reset` suggests for a copied machine, bootstrap took them for a
+  changed hostname: it deleted the joined identity, dropped the join
+  secret, switched to the hostname's names, and told you to remove the
+  bot that was working. It now updates such an identity in place, and
+  starts a new one only when you pass a different `--token-name`.
 
 ## [v0.5.0] — 2026-11-23
 

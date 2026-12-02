@@ -123,13 +123,16 @@ func cmdTbotBootstrap(args []string) error {
 	//
 	//   - cloned: another computer is still using these resources, so
 	//     removing them would break *that* machine;
-	//   - renamed: the same computer under a new name, so the old
+	//   - renamed: the same computer under new names, so the old
 	//     resources are this user's to remove;
 	//   - neither: an ordinary in-place update.
 	currentMachine, _ := machineid.Current()
 	cloned := isUpdate && currentMachine != "" &&
 		existingSidecar.MachineID != "" && existingSidecar.MachineID != currentMachine
-	renamed := isUpdate && !cloned && existingSidecar.TokenName != "" &&
+	// Only names the user passed count: the sidecar doesn't record which
+	// hostname its names came from, so a default that differs may just
+	// mean the names were chosen by hand.
+	renamed := isUpdate && !cloned && chosen["token-name"] && existingSidecar.TokenName != "" &&
 		existingSidecar.TokenName != *tokenName
 
 	if cloned {
@@ -155,7 +158,7 @@ using them, and removing them would break prism there.
 			existingSidecar.RoleName, *roleName,
 			existingSidecar.BotName, *botName)
 	} else if renamed {
-		fmt.Fprintf(os.Stderr, `prism tbot bootstrap: this machine's hostname has changed, so it needs new cluster resources:
+		fmt.Fprintf(os.Stderr, `prism tbot bootstrap: new names for this machine, so it needs new cluster resources:
   token: %s → %s
   role:  %s → %s
   bot:   %s → %s

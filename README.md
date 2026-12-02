@@ -629,7 +629,8 @@ Pi gets these extras:
 - **Each `via prism` entry copies Pi's metadata** (cost, context window,
   capabilities) for its id when Pi's catalog has it. On a fresh Pi
   install `prism pi` first runs `pi update --models` to populate the
-  catalog, and stops if that fails. `PI_CODING_AGENT_DIR` is respected.
+  catalog, and stops if that fails. `PI_CODING_AGENT_DIR` and Pi's
+  `--agent-dir` are respected.
 - **Pi's own `anthropic` and `openai` models route through prism too.**
   `prism setup pi` and `prism pi` copy Pi's catalog for both into
   `models.json` with each entry's `baseUrl` pointed at the router. The

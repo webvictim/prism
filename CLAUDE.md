@@ -1661,12 +1661,20 @@ with "requested model ... is not supported". Keyless, the mirror shows up
 only when Pi's environment has a key for that provider (`prism env`
 exports `OPENAI_API_KEY`, and `ANTHROPIC_AUTH_TOKEN` when Claude Code gets
 the gateway token), and then it keeps those requests on prism instead of
-the vendor. Pi refreshes a built-in catalog on its own only when it has a
-key for the provider (an interactive Pi with a key refreshes a stale one
-during the session; without one it never does, verified with Pi 1.7.0),
-so `prism pi` runs `pi update --models` with prism's keys itself, at most
-once per `piCatalogMaxAge` (a day), unless Pi runs offline. `prism setup
-pi` doesn't refresh.
+the vendor. A provider `prism pi`'s command line names (`--provider`, or
+the `provider/` prefix of `--model` or a `--models` entry, read as Pi
+reads them: up to `--`, lowercased) gets the dummy key in that launch's
+environment (`piArgKeys`), since Pi refuses such a model without one
+("No API key found for openai"). Never in models.json: Pi re-reads it
+each time `/model` opens, so the next launch's rewrite would take the
+key from a session still running. `prism exec pi` gets none: it doesn't
+point Pi's own models at prism, so the key could go to the vendor. Pi
+refreshes a built-in catalog on its own only when it has a key for the
+provider (an interactive Pi with a key refreshes a stale one during the
+session; without one it never does, verified with Pi 1.7.0), so `prism
+pi` runs `pi update --models` with prism's keys itself, at most once per
+`piCatalogMaxAge` (a day), unless Pi runs offline. `prism setup pi`
+doesn't refresh.
 
 - **In the background, never in front of the launch.** It starts, in a
   session of its own (`setDetachedAttrs`) with its output in
@@ -1733,7 +1741,13 @@ narrowed or `--overwrite` config with `prism exec pi`.
   refresh runs with dummy keys (`piCatalogEnv`); a refresh without them
   keeps the catalogs already there. Pi itself gets none from `toolEnv`.
   prism's entries carry `"apiKey": "teleport"`, since Pi hides a
-  provider's models without one. `PI_CODING_AGENT_DIR` is honoured, expanded with `expandHome`.
+  provider's models without one. `PI_CODING_AGENT_DIR` is honoured, and
+  so is Pi's own `--agent-dir X` (read as `cli/agent-dir-arg.js` reads
+  it: two arguments, last one wins, none after `--`), which prism applies
+  the way Pi does, by setting `PI_CODING_AGENT_DIR` to X's absolute path
+  before building Pi's environment. Both go through `piExpandHome`, which
+  expands a bare `~` as Pi's `normalizePath` does; `expandHome` doesn't,
+  and stays that way for `tbot.dir`.
 - **Setup is `prism setup <tool>`, never `prism <tool> <word>`.**
   Everything after `prism <tool>` belongs to the tool: `prism pi config`
   hid Pi's own `pi config` TUI from v0.1.12 until `prism setup`

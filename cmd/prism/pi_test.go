@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,21 @@ func TestLoadPiConfigRejectsMalformedProviders(t *testing.T) {
 	}
 	if _, err := loadPiConfig(path); err == nil {
 		t.Fatal("loadPiConfig accepted non-object providers")
+	}
+}
+
+// Pi reads a models.json saved with a byte-order mark, so prism must too.
+func TestLoadPiConfigReadsABOM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.json")
+	if err := os.WriteFile(path, []byte("\xef\xbb\xbf{\"providers\":{\"llama-swap\":{}}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := loadPiConfig(path)
+	if err != nil {
+		t.Fatalf("loadPiConfig: %v", err)
+	}
+	if _, ok := config["providers"].(map[string]any)["llama-swap"]; !ok {
+		t.Fatalf("providers = %v, want llama-swap kept", config["providers"])
 	}
 }
 
@@ -412,6 +428,13 @@ func TestPiDefaultModelNote(t *testing.T) {
 	if note := piDefaultModelNote(piDir, unkeyed, nil); !strings.Contains(note, "openai/gpt-y") || !strings.Contains(note, "pick another with /model") {
 		t.Errorf("note without a twin = %q", note)
 	}
+	// Pi reads a settings.json that starts with a byte-order mark.
+	if err := os.WriteFile(filepath.Join(piDir, "settings.json"), []byte("\xef\xbb\xbf{\"defaultProvider\":\"openai\",\"defaultModel\":\"gpt-y\"}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if note := piDefaultModelNote(piDir, unkeyed, nil); !strings.Contains(note, "openai/gpt-y") {
+		t.Errorf("settings.json with a BOM: note = %q, want the default", note)
+	}
 
 	settings(piAnthropic, "claude-x")
 	for name, tt := range map[string]struct {
@@ -422,6 +445,7 @@ func TestPiDefaultModelNote(t *testing.T) {
 		"--model given":    {unkeyed, []string{"--model", "anthropic/claude-x"}},
 		"--model= given":   {unkeyed, []string{"--model=claude-x"}},
 		"--provider given": {unkeyed, []string{"--provider", "anthropic"}},
+		"--models given":   {unkeyed, []string{"--models", "anthropic/claude-x"}},
 	} {
 		if note := piDefaultModelNote(piDir, tt.res, tt.args); note != "" {
 			t.Errorf("%s: note = %q, want none", name, note)
@@ -430,6 +454,13 @@ func TestPiDefaultModelNote(t *testing.T) {
 	writeJSONFixture(t, filepath.Join(piDir, "auth.json"), map[string]any{piAnthropic: map[string]any{"type": "api_key", "key": "k"}})
 	if note := piDefaultModelNote(piDir, unkeyed, nil); note != "" {
 		t.Errorf("with a credential in auth.json: note = %q, want none", note)
+	}
+	// Pi reads an auth.json that starts with a byte-order mark too.
+	if err := os.WriteFile(filepath.Join(piDir, "auth.json"), []byte("\xef\xbb\xbf{\"anthropic\":{\"type\":\"api_key\",\"key\":\"k\"}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if note := piDefaultModelNote(piDir, unkeyed, nil); note != "" {
+		t.Errorf("with a credential in an auth.json with a BOM: note = %q, want none", note)
 	}
 	if err := os.Remove(filepath.Join(piDir, "auth.json")); err != nil {
 		t.Fatal(err)
@@ -539,6 +570,11 @@ func TestPiModelsDirExpandsTilde(t *testing.T) {
 	if want := filepath.Join(home, "pi-agent"); got != want {
 		t.Fatalf("piModelsDir = %q, want %q", got, want)
 	}
+	// Pi expands a bare ~ in PI_CODING_AGENT_DIR too.
+	t.Setenv("PI_CODING_AGENT_DIR", "~")
+	if got, err := piModelsDir(); err != nil || got != home {
+		t.Fatalf("piModelsDir with ~ = %q, %v; want %q", got, err, home)
+	}
 }
 
 func writePiStoreFixture(t *testing.T, piDir string) {
@@ -570,5 +606,54 @@ func writeJSONFixture(t *testing.T, path string, value any) {
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Pi 1.7.0 refuses one of its own models whose provider has no key, so a
+// provider its command line names gets one, read the way Pi reads them.
+func TestPiArgKeys(t *testing.T) {
+	const (
+		anthropicKey = "ANTHROPIC_API_KEY=teleport"
+		openaiKey    = "OPENAI_API_KEY=teleport"
+	)
+	for _, tt := range []struct {
+		args []string
+		env  []string
+	}{
+		{[]string{"-p", "hi"}, nil},
+		{[]string{"-p", "--model", "openai/gpt-6-luna", "hi"}, []string{openaiKey}},
+		{[]string{"--model", "openai/gpt-6-luna:high"}, []string{openaiKey}},
+		{[]string{"--provider", "Anthropic", "--model", "claude-sonnet-5"}, []string{anthropicKey}},
+		{[]string{"--provider", "prism-openai"}, nil},
+		{[]string{"--models", "anthropic/claude-sonnet-5, OPENAI/gpt-6-luna"}, []string{anthropicKey, openaiKey}},
+		{[]string{"--model", "claude-sonnet-5", "--models", "prism-openai/gpt-6-luna"}, nil},
+		// Pi reads no flags after "--", and refuses a flag with no value.
+		{[]string{"-p", "--", "--model", "openai/gpt-6-luna"}, nil},
+		{[]string{"-p", "--model"}, nil},
+	} {
+		if got := piArgKeys(tt.args); !slices.Equal(got, tt.env) {
+			t.Errorf("piArgKeys(%q) = %v, want %v", tt.args, got, tt.env)
+		}
+	}
+}
+
+func TestPiAgentDirArg(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"-p", "hi"}, ""},
+		{[]string{"--agent-dir", "/x", "-p", "hi"}, "/x"},
+		{[]string{"--agent-dir", "/x", "--agent-dir", "/y"}, "/y"},
+		// Pi has no --agent-dir=X form, and reads no flags after "--".
+		{[]string{"--agent-dir=/x"}, ""},
+		{[]string{"-p", "--", "--agent-dir", "/x"}, ""},
+		// With no value Pi refuses to start.
+		{[]string{"--agent-dir"}, ""},
+	} {
+		if got := piAgentDirArg(tt.args); got != tt.want {
+			t.Errorf("piAgentDirArg(%q) = %q, want %q", tt.args, got, tt.want)
+		}
 	}
 }

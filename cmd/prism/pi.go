@@ -375,7 +375,7 @@ func refreshPiModelCatalog(bin string, env []string, routine bool, logPath strin
 // carries prism's key (pi_route_own_models).
 func piDefaultModelNote(piDir string, res piResult, args []string) string {
 	for _, a := range args {
-		for _, flag := range []string{"--model", "--provider"} {
+		for _, flag := range []string{"--model", "--models", "--provider"} {
 			if a == flag || strings.HasPrefix(a, flag+"=") {
 				return ""
 			}
@@ -385,7 +385,8 @@ func piDefaultModelNote(piDir string, res piResult, args []string) string {
 		Provider string `json:"defaultProvider"`
 		Model    string `json:"defaultModel"`
 	}
-	if b, err := os.ReadFile(filepath.Join(piDir, "settings.json")); err != nil || json.Unmarshal(b, &settings) != nil {
+	// Pi strips a byte-order mark before parsing; Go's decoder refuses one.
+	if b, err := os.ReadFile(filepath.Join(piDir, "settings.json")); err != nil || json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &settings) != nil {
 		return ""
 	}
 	p := settings.Provider
@@ -393,7 +394,7 @@ func piDefaultModelNote(piDir string, res piResult, args []string) string {
 		return ""
 	}
 	var auth map[string]json.RawMessage
-	if b, err := os.ReadFile(filepath.Join(piDir, "auth.json")); err == nil && json.Unmarshal(b, &auth) == nil && auth[p] != nil {
+	if b, err := os.ReadFile(filepath.Join(piDir, "auth.json")); err == nil && json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &auth) == nil && auth[p] != nil {
 		return ""
 	}
 	twin := piViaPrismTwin(res.Path, settings.Model)
@@ -795,6 +796,10 @@ type piStoreProvider struct {
 
 var errPiStoreMissing = errors.New("no Pi model catalog")
 
+// utf8BOM is the byte-order mark some editors put at the start of a file.
+// Pi strips it from the JSON files it reads; Go's decoder refuses it.
+var utf8BOM = []byte("\xef\xbb\xbf")
+
 func loadPiConfig(path string) (map[string]any, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -807,7 +812,7 @@ func loadPiConfig(path string) (map[string]any, error) {
 	}
 
 	var config map[string]any
-	if err := json.Unmarshal(b, &config); err != nil {
+	if err := json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &config); err != nil {
 		return nil, fmt.Errorf("pi setup: parse %s: %w", path, err)
 	}
 	if config == nil {
@@ -935,9 +940,84 @@ func sortedKeys(m map[string]int) []string {
 	return keys
 }
 
+// piArgKeys is prism's dummy key, for this launch only, for each of Pi's
+// own providers its command line names: --provider, or the provider/
+// prefix of --model or a --models entry, up to a `--`, where Pi stops
+// reading flags. Pi refuses those without a key ("No API key found for
+// openai"), and the copy of Pi's own models in models.json has none. The
+// key goes in this launch's environment, not models.json, because Pi
+// re-reads models.json when /model opens: a key written there for this
+// launch would be taken from it by the next launch's rewrite.
+//
+// shortcut: a bare id (--model gpt-5.6-luna) gets no key, though Pi looks
+// for it among its own keyless providers when no "via prism" entry has
+// that exact id, and then refuses it; parse those too if they turn up.
+func piArgKeys(args []string) []string {
+	named := map[string]bool{}
+	for i := 0; i+1 < len(args) && args[i] != "--"; i++ {
+		switch args[i] {
+		case "--provider":
+			named[piOwnProvider(args[i+1]+"/")] = true
+		case "--model":
+			named[piOwnProvider(args[i+1])] = true
+		case "--models":
+			for _, pattern := range strings.Split(args[i+1], ",") {
+				named[piOwnProvider(pattern)] = true
+			}
+		}
+	}
+	var env []string
+	if named[piAnthropic] {
+		env = append(env, "ANTHROPIC_API_KEY=teleport")
+	}
+	if named[piOpenAI] {
+		env = append(env, "OPENAI_API_KEY=teleport")
+	}
+	return env
+}
+
+// piOwnProvider is the provider of a provider/id pattern when it is one of
+// Pi's own two, and "" otherwise. Pi lowercases provider names.
+func piOwnProvider(pattern string) string {
+	p, _, ok := strings.Cut(pattern, "/")
+	if p = strings.ToLower(strings.TrimSpace(p)); ok && (p == piAnthropic || p == piOpenAI) {
+		return p
+	}
+	return ""
+}
+
+// piAgentDirArg is the directory Pi's command line moves its agent dir to,
+// read the way Pi reads --agent-dir (cli/agent-dir-arg.js): the argument
+// after it, the last one winning, and none after "--", where Pi stops
+// reading flags. "" when there is none.
+func piAgentDirArg(args []string) string {
+	dir := ""
+	for i := 0; i+1 < len(args) && args[i] != "--"; i++ {
+		if args[i] == "--agent-dir" {
+			i++
+			dir = args[i]
+		}
+	}
+	return dir
+}
+
+// piExpandHome expands a leading ~ the way Pi's normalizePath does: a bare
+// ~ too, and ~\ on Windows, which expandHome (shared with tbot.dir) leaves
+// alone.
+func piExpandHome(dir string) (string, error) {
+	if dir == "~" || (filepath.Separator == '\\' && strings.HasPrefix(dir, `~\`)) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, dir[1:]), nil
+	}
+	return expandHome(dir)
+}
+
 func piModelsDir() (string, error) {
 	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
-		return expandHome(dir)
+		return piExpandHome(dir)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

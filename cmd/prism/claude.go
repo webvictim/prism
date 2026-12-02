@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 
 	"github.com/webvictim/prism/internal/config"
@@ -94,6 +95,21 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 		}
 	}
 
+	if tool == "pi" {
+		// Pi applies --agent-dir by setting PI_CODING_AGENT_DIR, so prism
+		// does too, for the files it reads and writes there and for the
+		// environment it hands Pi and Pi's catalog refresh.
+		if dir := piAgentDirArg(args); dir != "" {
+			dir, err := piExpandHome(dir)
+			if err == nil {
+				dir, err = filepath.Abs(dir)
+			}
+			if err != nil {
+				return err
+			}
+			os.Setenv("PI_CODING_AGENT_DIR", dir)
+		}
+	}
 	env := toolEnv(tool, s.LocalPort, forwardProxy, caPath, auth, os.Environ())
 	if tool == "claude" {
 		// The tenant's quota in statusline, for this session only; see
@@ -103,6 +119,14 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 			notes = os.Stderr
 		}
 		env = withStatuslineSource(cfg, env, notes)
+	}
+	if tool == "pi" && setup != nil {
+		// A key for each of Pi's own providers its command line names,
+		// for this launch only; see piArgKeys. Only `prism pi` (the one
+		// caller with a setup) points those models at prism: under
+		// `prism exec pi` they may still name the vendor, and the dummy
+		// key would go there.
+		env = append(env, piArgKeys(args)...)
 	}
 	// Codex no longer reads OPENAI_BASE_URL, so it has to be pointed at
 	// prism on the command line; see codex.go.

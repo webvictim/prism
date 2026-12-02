@@ -191,6 +191,71 @@ func TestPiLaunchRoutesOwnModelsWhenAsked(t *testing.T) {
 	}
 }
 
+// Naming one of Pi's own models on the command line gets that provider a
+// key for the launch; without one Pi refuses it.
+func TestPiLaunchKeysTheProviderItsCommandLineNames(t *testing.T) {
+	sb := newToolSandbox(t, "pi")
+	runs := sb.launch(t, cmdPi, []string{"-p", "--model", "openai/gpt-6-luna", "hi"})
+	if len(runs) != 2 || runs[1].args[0] != "-p" {
+		t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
+	}
+	if got, _ := envValue(runs[1].env, "OPENAI_API_KEY"); got != "teleport" {
+		t.Errorf("launch: OPENAI_API_KEY = %q, want teleport", got)
+	}
+	if got, found := envValue(runs[1].env, "ANTHROPIC_API_KEY"); found {
+		t.Errorf("launch: ANTHROPIC_API_KEY = %q, want it unset", got)
+	}
+	// `prism exec pi` doesn't point Pi's own models at prism, so a key
+	// there would go to the vendor.
+	runs = sb.launch(t, cmdExec, []string{"pi", "-p", "--model", "openai/gpt-6-luna", "hi"})
+	if got, found := envValue(runs[len(runs)-1].env, "OPENAI_API_KEY"); found {
+		t.Errorf("prism exec pi: OPENAI_API_KEY = %q, want it unset", got)
+	}
+}
+
+// prism writes models.json where Pi's --agent-dir puts Pi, relative paths
+// resolved the way Pi resolves them, and hands Pi and its catalog refresh
+// the same directory.
+func TestPiLaunchFollowsAgentDirArg(t *testing.T) {
+	sb := newToolSandbox(t, "pi")
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("agent", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.Abs("agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := sb.launch(t, cmdPi, []string{"--agent-dir", "agent", "-p", "hi"})
+	if len(runs) != 2 {
+		t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
+	}
+	for _, r := range runs {
+		if got, _ := envValue(r.env, "PI_CODING_AGENT_DIR"); got != want {
+			t.Errorf("%q: PI_CODING_AGENT_DIR = %q, want %q", r.args, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(want, "models.json")); err != nil {
+		t.Errorf("models.json not written under --agent-dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sb.piDir, "models.json")); !os.IsNotExist(err) {
+		t.Errorf("models.json written under PI_CODING_AGENT_DIR too (%v)", err)
+	}
+	// `prism exec pi` takes the same path through runToolWithPrismSetup.
+	// The launch above set PI_CODING_AGENT_DIR in this process; undo that.
+	t.Setenv("PI_CODING_AGENT_DIR", sb.piDir)
+	runs = sb.launch(t, cmdExec, []string{"pi", "--agent-dir", "agent", "-p", "hi"})
+	if got, _ := envValue(runs[len(runs)-1].env, "PI_CODING_AGENT_DIR"); got != want {
+		t.Errorf("prism exec pi: PI_CODING_AGENT_DIR = %q, want %q", got, want)
+	}
+	// A bare ~ is the home directory, as Pi's normalizePath has it.
+	t.Setenv("PI_CODING_AGENT_DIR", sb.piDir)
+	runs = sb.launch(t, cmdExec, []string{"pi", "--agent-dir", "~", "-p", "hi"})
+	if got, _ := envValue(runs[len(runs)-1].env, "PI_CODING_AGENT_DIR"); got != os.Getenv("HOME") {
+		t.Errorf("--agent-dir ~: PI_CODING_AGENT_DIR = %q, want %q", got, os.Getenv("HOME"))
+	}
+}
+
 func TestToolBinOverrideInvalidStopsLaunch(t *testing.T) {
 	for _, tt := range []struct {
 		tool     string

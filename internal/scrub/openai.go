@@ -58,8 +58,8 @@ func OpenAIRequest(w http.ResponseWriter, r *http.Request, logger *log.Logger, d
 		return true
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
+	obj, err := decodeObject(body)
+	if err != nil {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		return false
 	}

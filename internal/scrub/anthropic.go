@@ -147,8 +147,8 @@ func AnthropicRequest(w http.ResponseWriter, r *http.Request, logger *log.Logger
 // anthropicBody rewrites a /v1/messages JSON body for Bedrock
 // compatibility. Unparseable bodies are returned unchanged.
 func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
+	obj, err := decodeObject(body)
+	if err != nil {
 		return body
 	}
 	changed := false
@@ -356,6 +356,21 @@ func shouldShortCircuit(body []byte) bool {
 	}
 	_, hasFormat := oc["format"]
 	return hasFormat
+}
+
+// decodeObject is json.Unmarshal with UseNumber, so integers above 2^53
+// (IDs in a tool call's input) aren't rounded when the body is re-encoded.
+func decodeObject(body []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("data after the JSON value")
+	}
+	return obj, nil
 }
 
 func numberAsFloat(v any) (float64, bool) {

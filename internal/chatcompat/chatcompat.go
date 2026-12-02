@@ -216,8 +216,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // client's original bytes, so a request refused on one route can be
 // rebuilt for the other rather than un-translated.
 func (h *Handler) prepare(raw []byte, model string, translate bool) (map[string]any, string, error) {
+	// UseNumber, or an integer above 2^53 (a seed, say) is rounded on re-encoding.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var req map[string]any
-	if err := json.Unmarshal(raw, &req); err != nil {
+	if err := dec.Decode(&req); err != nil {
 		return nil, "", fmt.Errorf("parse request body: %w", err)
 	}
 	path := "/v1/chat/completions"

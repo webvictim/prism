@@ -260,6 +260,23 @@ func TestShimOffRelaysVerbatim(t *testing.T) {
 	}
 }
 
+// The relay re-encodes the body, which must not round an integer above 2^53.
+func TestRelayKeepsLargeIntegers(t *testing.T) {
+	var gotBody string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"chat.completion"}`))
+	}))
+	defer upstream.Close()
+
+	post(t, testHandler(t, upstream, false), `{"model":"m","seed":1790000000000000123,"messages":[{"role":"user","content":"hi"}]}`)
+	if !strings.Contains(gotBody, `"seed":1790000000000000123`) {
+		t.Errorf("seed changed: %s", gotBody)
+	}
+}
+
 // openai_strip_fields applies to whatever this handler sends upstream,
 // in both translate and relay modes.
 func TestConfiguredFieldsAreStripped(t *testing.T) {

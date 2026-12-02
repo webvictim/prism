@@ -166,6 +166,13 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
+- **Long numbers in a conversation reach the model as sent.** prism
+  rewrites most Claude requests on their way to the gateway, and it
+  rounded every number with more than about 16 digits as it did. An ID
+  such as `1790000000000000123` in an earlier tool call reached the model
+  as `1790000000000000000`, so the next call could name the wrong thing.
+  The same happened to OpenAI requests that prism rewrites. prism now
+  keeps the digits as they were.
 
 ## [v0.5.0] — 2026-11-23
 

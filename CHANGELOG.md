@@ -8,6 +8,43 @@ call out when more than that is needed.
 
 ## [Unreleased]
 
+### Added
+
+- **Kimi and GLM think in Pi.** Pi's catalog doesn't describe them, so
+  prism wrote their entries without thinking and Pi never asked them to
+  think. The first time `prism setup pi` or `prism pi` adds such a
+  chat/completions-only model, prism now asks the gateway which thinking
+  levels work, one short request per level, and offers only those: `high`
+  for both on 2026-11-29. Pi's default level (`medium`) then runs them at
+  `high`, which is slower and uses more tokens than before; pick `off` to
+  turn it off. That run takes about 10 seconds longer for the two of them.
+  A normal run doesn't change entries already in `models.json`.
+  `prism setup pi --overwrite` asks about the ones with no recorded
+  answer, such as Kimi and GLM entries an earlier prism wrote, but it also
+  replaces every provider that isn't prism's. To keep those, delete the
+  two entries from `prism-openai-chat` and run `prism setup pi` again.
+- **The service picks up an upgrade by itself.** A daemon installed with
+  `prism install` kept running the old binary until `prism down &&
+  prism up` or a reboot, so a fix you had installed didn't apply. It now
+  checks every 30 seconds whether the prism binary its service starts has
+  been replaced by one with different contents. Once the new file has
+  stayed the same for two checks and runs `prism version`, the daemon
+  has systemd restart it, or exits for launchd to start it again, about
+  a minute after the upgrade. It waits until no request is going through
+  prism, so a reply that is still streaming isn't cut off. `prism config
+  set auto_restart false` turns it off, for choosing the moment yourself;
+  the daemon then logs that the binary changed. A daemon that `prism up`
+  started without a service only logs that the binary changed. **The
+  upgrade to this version itself still needs `prism down && prism up`**:
+  the daemon running now doesn't have the check yet.
+- **`anthropic_max_effort` caps the effort Claude runs at.** With the
+  thinking level now reaching Claude (below), Claude Code's `xhigh` costs
+  more output tokens, which is what a tenant's daily quota limits. `prism
+  config set anthropic_max_effort medium` lowers any higher effort to
+  `medium` for every client; `low`, `high`, `xhigh` and `max` work too.
+  Unset by default, so nothing is capped. Restart the daemon after
+  setting it.
+
 ### Changed
 
 - **Pi lists only the models the cluster serves.** `prism setup pi` and
@@ -29,6 +66,31 @@ call out when more than that is needed.
   works), unless Pi runs offline; a failed refresh only warns and waits a
   day. With no catalog yet, `prism setup pi` now says to start `prism pi`
   once, since a plain `pi update --models` fetches nothing without a key.
+- **The thinking level reaches Claude.** prism stripped `thinking` and
+  `output_config` from every `/v1/messages` request, because the gateway
+  once rejected them, so Claude always ran at its default: Pi's thinking
+  levels and Claude Code's effort setting did nothing, and Pi showed no
+  thinking for Claude models. The gateway now accepts both for models
+  that take adaptive thinking, and prism passes them on minus the parts
+  it still rejects (display `updates`, `output_config.task_budget`) and
+  any `thinking` other than adaptive. Things that change:
+  - Claude Code's effort (it sends `xhigh`) now applies, so its replies
+    through prism can take longer and use more of the tenant's quota;
+    `anthropic_max_effort` (above) caps it. A
+    mid-conversation effort change in Claude Code still doesn't: the
+    gateway rejects `output_config` inside a message.
+  - A non-streaming request whose `max_tokens` prism caps at 8192 loses
+    an effort above `medium`, since thinking shares that cap with the
+    answer.
+  - Claude models that take a thinking budget (type `enabled`) instead of
+    adaptive thinking still run at their default; prism drops that form.
+  - `thinking: {"type": "disabled"}` is still dropped, so the model's
+    default applies as before: claude-opus-5-5 answers it with a 400.
+
+  To bring the old stripping back if the gateway starts rejecting these,
+  add `thinking,output_config` to `anthropic_strip_fields` (`prism config
+  set` replaces the list, so include any entries already there) and
+  restart the daemon.
 
 ### Fixed
 
@@ -42,10 +104,11 @@ call out when more than that is needed.
 - **A rate-limited setup no longer files a model under the wrong API.**
   The first time prism sees an OpenAI model it asks the gateway which API
   serves it, and it took a rate limit (429) or a server error as a yes
-  for Responses. Setup asks about every new model at once, so it can be
-  rate limited, and a chat/completions-only model such as GLM then landed
-  in `prism-openai`, where every request to it fails. prism now leaves
-  such a model out with a warning and asks again on the next run. This
+  for Responses. Setup asked about every new model at once, so it was
+  easily rate limited, and a chat/completions-only model such as GLM then
+  landed in `prism-openai`, where every request to it fails. prism now
+  asks two at a time and retries a rate limit once; a model still without
+  an answer is left out with a warning and asked about on the next run. This
   applies to `prism setup opencode` and `prism opencode` too. A model
   already filed wrongly stays where it is: delete its entry from
   `prism-openai` in Pi's `models.json` or OpenCode's config and run the
@@ -1072,6 +1135,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[Unreleased]: https://github.com/webvictim/prism/compare/v0.5.0...main
 [v0.5.0]: https://github.com/webvictim/prism/compare/v0.4.1...v0.5.0
 [v0.4.1]: https://github.com/webvictim/prism/compare/v0.4.0...v0.4.1
 [v0.4.0]: https://github.com/webvictim/prism/compare/v0.3.0...v0.4.0

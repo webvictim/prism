@@ -75,6 +75,12 @@ type Config struct {
 	// escape hatch for a new body field the gateway rejects. Read at
 	// daemon startup.
 	AnthropicStripFields []string `json:"anthropic_strip_fields,omitempty"`
+	// AnthropicMaxEffort caps the output_config.effort prism passes to
+	// the Anthropic gateway (internal/scrub): a higher one is lowered to
+	// it. Empty is no cap. It is the lever for a tenant that runs short
+	// of its output-token quota, since Claude Code sends xhigh. Read at
+	// daemon startup.
+	AnthropicMaxEffort string `json:"anthropic_max_effort,omitempty"`
 	// OpenAIStripFields / OpenAIStripToolTypes are the OpenAI
 	// equivalents, applied to /v1/responses and /v1/chat/completions
 	// (tool types only matter on /v1/responses; the chat/completions
@@ -105,6 +111,11 @@ type Config struct {
 	// on; `prism setup statusline --remove` sets false so a removal
 	// sticks, and `prism setup statusline` clears it.
 	StatuslineAuto *bool `json:"statusline_auto,omitempty"`
+	// AutoRestart lets a daemon under `prism install` restart itself into
+	// a replaced prism binary (cmd/prism/binary_watch.go). A pointer so
+	// that absent means on; false is for choosing the moment yourself.
+	// Read at each check, so it needs no restart either way.
+	AutoRestart *bool `json:"auto_restart,omitempty"`
 	// PiRouteOwnModels puts prism's dummy key on the copy of Pi's built-in
 	// anthropic and openai models that `prism setup pi` and `prism pi`
 	// write to models.json, each pointed at prism, so Pi always lists them.
@@ -124,6 +135,10 @@ func (c *Config) ChatCompletionsShimEnabled() bool {
 
 func (c *Config) StatuslineAutoEnabled() bool {
 	return c == nil || c.StatuslineAuto == nil || *c.StatuslineAuto
+}
+
+func (c *Config) AutoRestartEnabled() bool {
+	return c == nil || c.AutoRestart == nil || *c.AutoRestart
 }
 
 func (c *Config) ModelDiscoveryEnabled() bool {

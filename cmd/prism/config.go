@@ -9,11 +9,12 @@ import (
 
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/quota"
+	"github.com/webvictim/prism/internal/scrub"
 )
 
 // configKeys is the set of keys `prism config set|unset` understands,
 // used to build the usage strings.
-var configKeys = []string{"proxy", "identity", "tbot.dir", "claude_forward_proxy_mode", "claude_auth", "model_discovery", "openai_chat_completions_shim", "anthropic_strip_fields", "anthropic_strip_tool_types", "openai_strip_fields", "openai_strip_tool_types", "anthropic_test_model", "openai_test_model", "quota_limits", "statusline_auto", "pi_route_own_models"}
+var configKeys = []string{"proxy", "identity", "tbot.dir", "claude_forward_proxy_mode", "claude_auth", "model_discovery", "openai_chat_completions_shim", "anthropic_strip_fields", "anthropic_strip_tool_types", "openai_strip_fields", "openai_strip_tool_types", "anthropic_max_effort", "anthropic_test_model", "openai_test_model", "quota_limits", "statusline_auto", "auto_restart", "pi_route_own_models"}
 
 // stripListField returns the config field behind a comma-separated
 // strip-list key, or nil if key isn't one. These lists are additive to
@@ -47,7 +48,8 @@ func testModelField(c *config.Config, key string) *string {
 // `model_discovery`, `openai_chat_completions_shim`,
 // the strip lists `{anthropic,openai}_strip_fields` (comma-separated
 // top-level body fields) and `{anthropic,openai}_strip_tool_types`
-// (comma-separated tool type prefixes), the probe models
+// (comma-separated tool type prefixes), the effort cap
+// `anthropic_max_effort`, the probe models
 // `{anthropic,openai}_test_model`, and `pi_route_own_models`.
 func cmdConfig(args []string) error {
 	if len(args) == 0 {
@@ -178,6 +180,27 @@ func configSet(key, value string) error {
 		default:
 			return fmt.Errorf("invalid value %q for statusline_auto (use true/false)", value)
 		}
+	case "auto_restart":
+		switch value {
+		case "true", "1", "on":
+			on := true
+			c.AutoRestart = &on
+		case "false", "0", "off":
+			off := false
+			c.AutoRestart = &off
+		default:
+			return fmt.Errorf("invalid value %q for auto_restart (use true/false)", value)
+		}
+	case "anthropic_max_effort":
+		if !slices.Contains(scrub.EffortLevels, value) {
+			return fmt.Errorf("invalid value %q for anthropic_max_effort (use one of %s; unset for no cap)", value, strings.Join(scrub.EffortLevels, ", "))
+		}
+		c.AnthropicMaxEffort = value
+		if err := config.Save(c); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "prism: %s=%s (restart the daemon to apply)\n", key, value)
+		return nil
 	case "pi_route_own_models":
 		switch value {
 		case "true", "1", "on":
@@ -232,6 +255,12 @@ func configUnset(key string) error {
 	case "statusline_auto":
 		// nil restores the default (on).
 		c.StatuslineAuto = nil
+	case "auto_restart":
+		// nil restores the default (on).
+		c.AutoRestart = nil
+	case "anthropic_max_effort":
+		// Empty is no cap.
+		c.AnthropicMaxEffort = ""
 	case "pi_route_own_models":
 		c.PiRouteOwnModels = false
 	case "anthropic_test_model", "openai_test_model":

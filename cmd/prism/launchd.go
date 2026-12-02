@@ -202,3 +202,33 @@ func cmdUninstall(args []string) error {
 }
 
 func serviceManagedLabel() string { return "launchd-managed" }
+
+// supervisedByServiceManager reports whether launchd started this process
+// from prism's LaunchAgent, which it marks with XPC_SERVICE_NAME; see
+// binary_watch.go.
+func supervisedByServiceManager() bool { return os.Getenv("XPC_SERVICE_NAME") == plistLabel }
+
+// restartForUpgrade exits non-zero, which KeepAlive.SuccessfulExit=false
+// answers by starting the new binary once launchd's throttle (about 10 s)
+// allows. `launchctl kickstart -k` would be sooner, but it ended a test
+// job with SIGKILL, skipping prism's shutdown. While the job waits to
+// restart, `launchctl print` still finds it, so `prism down` stops it as
+// usual.
+func restartForUpgrade(exit func(error)) error {
+	exit(errBinaryReplaced)
+	return nil
+}
+
+// serviceDefinitionProgram is the binary the installed plist starts, or ""
+// when there is no plist to read.
+func serviceDefinitionProgram() string {
+	p, err := plistPath()
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return plistProgram(string(data))
+}

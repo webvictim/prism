@@ -419,6 +419,7 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 func piViaPrismProviders(existing map[string]any, store map[string]piStoreProvider, base string, via viaPrismSource, overwrite bool, added map[string][]string) map[string]map[string]any {
 	kept := map[string][]map[string]any{}
 	known := map[string]string{}
+	previous := map[string]map[string]any{}
 	for _, p := range viaPrismProviders {
 		prov, _ := existing[p.ID].(map[string]any)
 		models, _ := prov["models"].([]any)
@@ -429,6 +430,7 @@ func piViaPrismProviders(existing map[string]any, store map[string]piStoreProvid
 				continue
 			}
 			known[id] = p.Route
+			previous[id] = entry
 			// The user's edits stay; only what the gateway refuses goes.
 			piForGateway(entry)
 			kept[p.ID] = append(kept[p.ID], entry)
@@ -446,10 +448,14 @@ func piViaPrismProviders(existing map[string]any, store map[string]piStoreProvid
 			if _, had := known[m]; had && !overwrite {
 				continue
 			}
+			entry, ok := piChatThinking(piViaPrismModel(store, p.Route, m), previous[m], via, p.Route, m)
+			if !ok {
+				continue
+			}
 			if _, had := known[m]; !had {
 				added[p.ID] = append(added[p.ID], m)
 			}
-			models = append(models, piViaPrismModel(store, p.Route, m))
+			models = append(models, entry)
 		}
 		if len(models) == 0 {
 			continue
@@ -499,6 +505,74 @@ func piViaPrismModel(store map[string]piStoreProvider, route, id string) map[str
 	return entry
 }
 
+// piChatThinking fills in the thinking levels of a chat/completions-only
+// model that Pi's registry doesn't describe. Levels the model's previous
+// entry already has (--overwrite rebuilds every entry) are kept, so each
+// model is asked once; otherwise the gateway is asked (via.Thinking). When
+// it can't be asked, the previous entry stays as it was, or a new model is
+// left out (false) to be asked again next time.
+func piChatThinking(entry, previous map[string]any, via viaPrismSource, route, id string) (map[string]any, bool) {
+	if route != routeChat || via.Thinking == nil {
+		return entry, true
+	}
+	if _, described := entry["reasoning"]; described {
+		return entry, true
+	}
+	if _, asked := previous["reasoning"]; asked {
+		entry["reasoning"] = previous["reasoning"]
+		if levels, ok := previous["thinkingLevelMap"]; ok {
+			entry["thinkingLevelMap"] = levels
+		}
+		return entry, true
+	}
+	if !quiet() {
+		fmt.Fprintf(via.Warn, "prism: asking the gateway which thinking levels %s has…\n", id)
+	}
+	thinks, err := via.Thinking(id)
+	if err != nil {
+		if previous != nil {
+			fmt.Fprintf(via.Warn, "prism: kept %s as it was: couldn't ask the gateway which thinking levels it has: %v\n", id, err)
+			return previous, true
+		}
+		fmt.Fprintf(via.Warn, "prism: left out %s: couldn't ask the gateway which thinking levels it has: %v\n", id, err)
+		return nil, false
+	}
+	levels := piThinkingMap(thinks)
+	if levels == nil {
+		// Recorded, so --overwrite doesn't ask again.
+		entry["reasoning"] = false
+		fmt.Fprintf(via.Warn, "prism: %s doesn't think at any level the gateway accepts\n", id)
+		return entry, true
+	}
+	entry["reasoning"] = true
+	entry["thinkingLevelMap"] = levels
+	return entry, true
+}
+
+// piThinkingMap is the thinkingLevelMap for the levels that make a model
+// think, or nil when none does. Pi offers off through high unless a level
+// maps to null, and xhigh and max only when they map to a string.
+func piThinkingMap(thinks map[string]bool) map[string]any {
+	thinksAtAll := false
+	for _, level := range piThinkingLevels {
+		thinksAtAll = thinksAtAll || thinks[level]
+	}
+	if !thinksAtAll {
+		return nil
+	}
+	m := map[string]any{}
+	for _, level := range piThinkingLevels {
+		switch {
+		case thinks[level]:
+			m[level] = level
+		case level == "xhigh" || level == "max":
+		default:
+			m[level] = nil
+		}
+	}
+	return m
+}
+
 // piChatModel reports whether a registry entry is a chat model. Since Pi
 // 1.7.0 the catalog also lists classifier and image models, some under the
 // same id as a chat model (openai's gpt-6-luna is both). models.json keys
@@ -515,10 +589,12 @@ func piChatModel(m map[string]any) bool {
 // not of any one model.
 //
 // supportsMidConvoEffort makes Pi carry the thinking level in
-// `configuration_update` input items, which the Bedrock-backed gateway
-// rejects outright ("The 'configuration_update' item type is not
-// supported with this model"). Without it Pi sends reasoning.effort,
-// which the gateway takes, so the chosen thinking level still applies.
+// `configuration_update` input items to OpenAI models, which the
+// Bedrock-backed gateway rejects outright ("The 'configuration_update'
+// item type is not supported with this model"), and in a role "system"
+// message's output_config to Claude models, which it rejects too. Without
+// it Pi sends reasoning.effort or output_config.effort, which the gateway
+// takes, so the chosen thinking level still applies.
 func piForGateway(entry map[string]any) {
 	compat, ok := entry["compat"].(map[string]any)
 	if !ok {

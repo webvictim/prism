@@ -29,6 +29,8 @@ func observeRequests(next http.Handler, logger *log.Logger, uw *usage.Writer, pr
 			next.ServeHTTP(w, r)
 			return
 		}
+		capture.InFlight.Add(1)
+		defer capture.InFlight.Add(-1)
 
 		start := time.Now()
 		reqSize := r.Header.Get("Content-Length")

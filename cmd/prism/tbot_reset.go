@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -105,6 +106,21 @@ func cmdTbotReset(args []string) error {
 
 	currentMachine, machineErr := machineid.Current()
 
+	// The names come from the first part of the hostname, so two machines
+	// can share them. The bot's label says which machine it was made for.
+	owner, err := botMachine(resolvedProxy, want.Bot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "prism tbot reset: could not read the cluster's bots (%v), so it can't check which machine bot/%s was made for.\n", err, want.Bot)
+	} else if mine := tbot.MachineHash(currentMachine); owner != "" && mine != "" && owner != mine {
+		return fmt.Errorf("cannot reset tbot yet:\n"+
+			"  - bot/%s was made for another machine with the same names, so a reset would delete the bot\n"+
+			"    that machine is using. Machines get the same names when their hostnames start the same (%s).\n"+
+			"    Give this machine names of its own:\n\n"+
+			"      prism tbot reset --bot-name prism-bot-<something> --role-name prism-bot-role-<something> --token-name prism-bot-token-<something>\n\n"+
+			"    If no other machine uses that bot any more, remove it first (`tctl bots rm %s`) and run this again.",
+			want.Bot, want.Host(), want.Bot)
+	}
+
 	fmt.Fprintln(os.Stderr, "prism tbot reset: tctl, tbot and your Teleport login all check out.")
 	fmt.Fprint(os.Stderr, resetPlan(resolvedDir, resolvedProxy, proxyFrom, want, existing, clearLocks))
 	if *dryRun {
@@ -184,7 +200,7 @@ func cmdTbotReset(args []string) error {
 
 	// 4. Recreate the cluster resources from prism's own templates.
 	step.begin("creating role, bot and token in the cluster")
-	paths, err := writeResourceYAML(resolvedDir, want)
+	paths, err := writeResourceYAML(resolvedDir, want, currentMachine)
 	if err != nil {
 		return step.fail(err)
 	}
@@ -336,6 +352,30 @@ func resetPreflight(proxy string, want tbot.Names, existing *tbot.SidecarConfig)
 				"    --bot-name/--role-name/--token-name.", want.Host()))
 	}
 	return problems
+}
+
+// botMachine reads the tbot.MachineLabel of bot/name in the cluster: ""
+// when there is no such bot, or it was made before prism labelled bots.
+func botMachine(proxy, name string) (string, error) {
+	out, err := captureTctl(proxy, "get", "bots", "--format=json")
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return "", err
+	}
+	var bots []struct {
+		Metadata struct {
+			Name   string            `json:"name"`
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(out, &bots); err != nil {
+		return "", fmt.Errorf("parse tctl's bot list: %w", err)
+	}
+	for _, b := range bots {
+		if b.Metadata.Name == name {
+			return b.Metadata.Labels[tbot.MachineLabel], nil
+		}
+	}
+	return "", nil
 }
 
 // resetPlan is the "here is what I am about to do" block. It is spelled

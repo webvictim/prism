@@ -201,7 +201,7 @@ name:
 		}
 	}
 
-	paths, err := writeResourceYAML(resolvedDir, tbot.Names{Token: *tokenName, Role: *roleName, Bot: *botName})
+	paths, err := writeResourceYAML(resolvedDir, tbot.Names{Token: *tokenName, Role: *roleName, Bot: *botName}, currentMachine)
 	if err != nil {
 		return err
 	}
@@ -461,10 +461,10 @@ func cmdTbotStatus(args []string) error {
 type resourcePaths struct{ Role, Bot, Token string }
 
 // writeResourceYAML renders prism's role/bot/token templates for names
-// into dir. Shared by bootstrap and reset: both have to produce exactly
-// the same resources, or a reset would quietly change what a machine
-// is allowed to reach.
-func writeResourceYAML(dir string, names tbot.Names) (resourcePaths, error) {
+// into dir, labelling the bot with machine, this machine's id. Shared by
+// bootstrap and reset: both have to produce exactly the same resources,
+// or a reset would quietly change what a machine is allowed to reach.
+func writeResourceYAML(dir string, names tbot.Names, machine string) (resourcePaths, error) {
 	paths := resourcePaths{
 		Role:  filepath.Join(dir, "role.yaml"),
 		Bot:   filepath.Join(dir, "bot.yaml"),
@@ -472,7 +472,7 @@ func writeResourceYAML(dir string, names tbot.Names) (resourcePaths, error) {
 	}
 	for path, body := range map[string][]byte{
 		paths.Role:  tbot.RenderRoleYAML(tbot.RoleYAMLOpts{RoleName: names.Role}),
-		paths.Bot:   tbot.RenderBotYAML(tbot.BotYAMLOpts{BotName: names.Bot, RoleName: names.Role}),
+		paths.Bot:   tbot.RenderBotYAML(tbot.BotYAMLOpts{BotName: names.Bot, RoleName: names.Role, Machine: tbot.MachineHash(machine)}),
 		paths.Token: tbot.RenderTokenYAML(tbot.TokenYAMLOpts{TokenName: names.Token, BotName: names.Bot}),
 	} {
 		if err := os.WriteFile(path, body, 0o600); err != nil {

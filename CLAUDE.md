@@ -1227,9 +1227,19 @@ request through it. Design rules:
   affect the machine it runs on. A directory copied from another
   machine gets *this* machine its own bot and leaves the original's
   alone — the plan says so explicitly.
-- **It refuses the one case that would hurt someone else**: a copied
-  identity on a machine answering to the same hostname, where the names
-  would collide. Rename the machine or pass explicit names.
+- **It refuses the two cases that would hurt someone else**, where the
+  names collide: a copied identity on a machine answering to the same
+  hostname, and another machine whose hostname starts the same
+  (`devbox.team-a` and `devbox.team-b`, or two VMs called `ubuntu`;
+  `NamesForHost` keeps only the first label on purpose). For the second,
+  the bot prism creates carries a `prism/machine` label, a short sha256
+  of the machine id (`tbot.MachineHash`; the raw id is never published),
+  and preflight reads `tctl get bots` and refuses when the label names
+  another machine. A bot without the label predates it and passes. So
+  does a failed read, with a warning, so that a tctl that answers
+  differently can't block every reset. Pass explicit names, or remove
+  the other bot if nothing uses it. The label and the read have not been
+  run against a live cluster yet.
 - **Preflight before anything changes.** Missing `tctl`/`tbot`, no
   login *for the target cluster*, an expired one: all reported
   together, up front, naming `tsh login --proxy=<that cluster>`. A reset

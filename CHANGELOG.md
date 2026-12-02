@@ -195,6 +195,16 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   without naming one, so tctl used whichever cluster your shell last
   logged in to, and prism saved that cluster's secret. prism now refuses
   to run tctl without a cluster to name.
+- **`prism tbot reset` no longer deletes another machine's bot that has
+  the same name.** prism names a machine's bot after the first part of
+  its hostname, so `devbox.team-a` and `devbox.team-b`, or two VMs called
+  `ubuntu`, both got `prism-bot-devbox` (or `prism-bot-ubuntu`). A reset
+  on one deleted the bot, role and token the other was using, while
+  saying no other machine was touched. Bots that bootstrap or reset
+  create now carry a label made from a hash of the machine's id, and a
+  reset refuses to go ahead when the bot belongs to another machine,
+  telling you to pass names of your own. A bot made before this has no
+  label, so a reset can't tell whose it is and goes ahead as before.
 
 ## [v0.5.0] — 2026-11-23
 

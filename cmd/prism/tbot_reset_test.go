@@ -263,6 +263,7 @@ func TestResetRunsItsStepsInOrder(t *testing.T) {
 	wantCalls := []string{
 		tsh + "status --format=json",
 		tctl + "get locks --format=json",
+		tctl + "get bots --format=json",
 		tsh + "app logout anthropic",
 		tsh + "app logout openai",
 		tctl + "rm lock/gen",
@@ -277,6 +278,12 @@ func TestResetRunsItsStepsInOrder(t *testing.T) {
 	b, _ := os.ReadFile(log)
 	if got := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Equal(got, wantCalls) {
 		t.Errorf("calls:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantCalls, "\n"))
+	}
+	// The rebuilt bot names this machine, so the next reset can tell.
+	if id, _ := machineid.Current(); id != "" {
+		if b, _ := os.ReadFile(filepath.Join(dir, "bot.yaml")); !strings.Contains(string(b), tbot.MachineHash(id)) {
+			t.Errorf("bot.yaml carries no machine label:\n%s", b)
+		}
 	}
 }
 
@@ -296,5 +303,41 @@ func TestResetSavesTheClusterItRebuiltOn(t *testing.T) {
 	}
 	if cfg.Proxy != "b.example.com:443" {
 		t.Errorf("config proxy = %q after a reset on b.example.com:443", cfg.Proxy)
+	}
+}
+
+// Two machines with the same short hostname get the same names, so a
+// reset on one would delete the bot the other is using. The bot's
+// machine label tells them apart; a bot without one predates the label
+// and passes, as does a bot that isn't there.
+func TestResetRefusesAnotherMachinesBot(t *testing.T) {
+	current, err := machineid.Current()
+	if err != nil {
+		t.Skipf("no machine id on this platform: %v", err)
+	}
+	want := tbot.NamesForHost("devbox")
+	labelled := func(id string) string {
+		return `,"labels":{"` + tbot.MachineLabel + `":"` + tbot.MachineHash(id) + `"}`
+	}
+	for name, tc := range map[string]struct {
+		bots    string
+		refused bool
+	}{
+		"another machine's": {`[{"kind":"bot","metadata":{"name":"` + want.Bot + `"` + labelled(current+"-other") + `}}]`, true},
+		"this machine's":    {`[{"kind":"bot","metadata":{"name":"` + want.Bot + `"` + labelled(current) + `}}]`, false},
+		"unlabelled":        {`[{"kind":"bot","metadata":{"name":"` + want.Bot + `"}}]`, false},
+		"missing":           {`[{"kind":"bot","metadata":{"name":"prism-bot-other"` + labelled(current+"-other") + `}}]`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, _ := fakeTeleport(t, `  *"get bots"*) printf '%s' '`+tc.bots+`' ;;`)
+			err := cmdTbotReset([]string{"--dry-run", "--dir", filepath.Join(root, "tbot"), "--proxy", "c.example.com:443",
+				"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token})
+			switch {
+			case !tc.refused && err != nil:
+				t.Errorf("reset refused: %v", err)
+			case tc.refused && (err == nil || !strings.Contains(err.Error(), "another machine") || !strings.Contains(err.Error(), "--bot-name")):
+				t.Errorf("reset = %v, want a refusal naming explicit names as the way out", err)
+			}
+		})
 	}
 }

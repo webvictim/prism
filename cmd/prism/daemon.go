@@ -38,7 +38,8 @@ func cmdDaemon(_ []string) error {
 	}
 
 	logFlags := log.LstdFlags
-	if os.Getenv("JOURNAL_STREAM") != "" {
+	// A shell under any user unit (tmux, a terminal) passes JOURNAL_STREAM on.
+	if os.Getenv("JOURNAL_STREAM") != "" && supervisedByServiceManager() {
 		logFlags = 0
 		logger := log.New(os.Stderr, "", logFlags)
 		return runDaemon(s, logger)

@@ -10,9 +10,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/webvictim/prism/internal/logfile"
 	"github.com/webvictim/prism/internal/state"
 	"github.com/webvictim/prism/internal/tbot"
 )
@@ -102,5 +104,29 @@ func TestDaemonWithoutStateExitsCleanly(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if err := cmdDaemon(nil); err != nil {
 		t.Errorf("cmdDaemon with no state file = %v, want nil", err)
+	}
+}
+
+// A daemon started by hand from a shell under a user unit (tmux, a
+// terminal) inherits JOURNAL_STREAM. It used to log to stderr, which
+// `prism up` points at crash.log, so `prism logs` and doctor found
+// nothing.
+func TestDaemonOutsideItsServiceLogsToItsLogFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("JOURNAL_STREAM", "8:12345")
+	// A session the daemon gives up on straight after its first log line.
+	if err := state.Save(&state.State{LocalPort: 1, AnthropicPort: 2, OpenAIPort: 3, IdentitySource: state.IdentitySourceTbot}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdDaemon(nil); err == nil {
+		t.Fatal("cmdDaemon ran a tbot session with no tbot directory")
+	}
+	logDir, err := state.DaemonLogDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(logfile.CurrentPath(logDir)); err != nil || !strings.Contains(string(b), "daemon starting") {
+		t.Errorf("daemon log %s has no startup line (err %v): %q", logfile.CurrentPath(logDir), err, b)
 	}
 }

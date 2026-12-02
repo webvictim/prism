@@ -195,6 +195,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   state file couldn't be read. That daemon now exits without an error,
   so it isn't restarted, and `prism up`, `prism claude` and the other
   launchers start prism as usual.
+- **The daemon log is written again when prism runs inside tmux or a
+  terminal started by systemd.** Without `prism install`, a daemon
+  started from such a shell took it for the systemd service and wrote
+  its log, without timestamps, to `crash.log`. `prism logs` and `prism
+  doctor` then found no log. It now writes the usual dated daemon log
+  unless it really is prism's service.
 
 ## [v0.5.0] — 2026-11-23
 

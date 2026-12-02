@@ -174,6 +174,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   `statusLine` command such as `~/.cargo/bin/statusline` wasn't
   recognised, so the token quota never appeared in the status line. prism
   now expands the `~` the way Claude Code's shell does.
+- **`model_discovery false` also stops `prism setup pi` and `prism setup
+  opencode` using the cached model list.** When they couldn't ask the
+  cluster, they fell back to the daemon's old copy, which with discovery
+  off nothing keeps current. Now they don't use it, and launches already
+  didn't.
 
 ## [v0.5.0] — 2026-11-23
 

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/jsonc"
 )
 
@@ -669,5 +670,18 @@ func TestPiSkipsNonChatCatalogEntries(t *testing.T) {
 	via := piViaPrismModel(store, routeResponses, "luna")
 	if via["contextWindow"] != 272000 || via["type"] == "classifier" {
 		t.Errorf("via prism luna = %v, want the chat entry's metadata", via)
+	}
+}
+
+// With model_discovery=false the cached list is off for setup too, not
+// only for launches.
+func TestConfigModelAppsIgnoresTheCacheWithDiscoveryOff(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", filepath.Join(dir, "empty")) // no tsh, so the live look fails
+	cacheApps(t, "gpt-a")
+	off := false
+	if apps, err := configModelApps(&config.Config{ModelDiscovery: &off}); err == nil {
+		t.Fatalf("configModelApps = %v from the cache, want an error", apps)
 	}
 }

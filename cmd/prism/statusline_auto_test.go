@@ -36,6 +36,24 @@ func TestClaudeUsesStatusline(t *testing.T) {
 	}
 }
 
+// Claude Code runs the command in a shell, which expands a leading ~.
+func TestClaudeUsesStatuslineExpandsHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(home, ".cargo", "bin", "statusline")
+	look := func(p string) (string, error) {
+		if p == bin {
+			return p, nil
+		}
+		return "", errors.New("not found")
+	}
+	if !claudeUsesStatusline([]byte(`{"statusLine":{"command":"~/.cargo/bin/statusline"}}`), look) {
+		t.Error("~/.cargo/bin/statusline not recognised")
+	}
+}
+
 func readSettings(t *testing.T, path string) map[string]any {
 	t.Helper()
 	b, err := os.ReadFile(path)

@@ -170,6 +170,10 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   put them after the `--`, where Codex reads everything as the prompt, so
   they ended up in the prompt and Codex ran without prism's provider. They
   now go before the `--`.
+- **`prism claude` finds statusline at a path starting with `~/`.** A
+  `statusLine` command such as `~/.cargo/bin/statusline` wasn't
+  recognised, so the token quota never appeared in the status line. prism
+  now expands the `~` the way Claude Code's shell does.
 
 ## [v0.5.0] — 2026-11-23
 

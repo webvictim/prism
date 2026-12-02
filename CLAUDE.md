@@ -1530,7 +1530,9 @@ codex exec -c 'model_providers.prism={…,supports_websockets=false}' \
   0.164+ merges, and a subcommand-level override is honoured either way.
   With nothing but flags there is no subcommand to land after and the
   root list is the only one. `codexOverrideIndex` skips a `-c` value so
-  a user's own override isn't mistaken for the subcommand.
+  a user's own override isn't mistaken for the subcommand, and puts the
+  overrides before a `--`, since Codex reads everything after it as the
+  prompt.
 - **prism's overrides come first**, because Codex applies `-c` in order
   and the last value for a key wins — that's the escape hatch, e.g.
   `prism codex exec -c model_provider=openai`.

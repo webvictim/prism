@@ -166,6 +166,10 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
+- **`prism codex -- "<prompt>"` keeps prism's Codex settings.** prism
+  put them after the `--`, where Codex reads everything as the prompt, so
+  they ended up in the prompt and Codex ran without prism's provider. They
+  now go before the `--`.
 
 ## [v0.5.0] — 2026-11-23
 

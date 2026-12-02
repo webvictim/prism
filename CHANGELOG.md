@@ -184,6 +184,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   home-manager), `prism pi`, `prism opencode` and `prism setup` replaced
   the link with a plain file, cutting the tool off from the copy in the
   repo. prism now writes to the file the link points at.
+- **Two `prism claude` sessions started together both get the quota in
+  statusline.** The first launch adds prism's segments to statusline's
+  settings, and two at once wrote through the same temporary file: one
+  failed with "rename … no such file or directory" and started without
+  the quota. Each write now uses a temporary file of its own.
 
 ## [v0.5.0] — 2026-11-23
 

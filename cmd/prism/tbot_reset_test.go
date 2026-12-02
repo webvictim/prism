@@ -2,13 +2,18 @@ package main
 
 import (
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/webvictim/prism/internal/machineid"
+	"github.com/webvictim/prism/internal/state"
 	"github.com/webvictim/prism/internal/tbot"
+	"github.com/webvictim/prism/internal/tshwrap"
 )
 
 // The safety property of `prism tbot reset`: the resources it deletes
@@ -182,5 +187,94 @@ func TestResetPreflightRefusesSameHostnameClone(t *testing.T) {
 	problems = resetPreflight("cluster.example.com:443", want, &own)
 	if joined := strings.Join(problems, "\n"); strings.Contains(joined, "another machine") {
 		t.Errorf("preflight blocked a reset on the machine that owns the identity:\n%s", joined)
+	}
+}
+
+// fakeTeleport isolates HOME and prism's config, and puts tsh, tctl and
+// tbot on PATH, each appending "<name> <args>" to the returned log. tsh
+// reports a live login; tctl runs tctlCases, shell case branches matched
+// against its arguments.
+func fakeTeleport(t *testing.T, tctlCases string) (root, log string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell fixtures")
+	}
+	root = t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log = filepath.Join(root, "calls.log")
+	for name, body := range map[string]string{
+		"tsh":  `printf '%s' '{"active":{"cluster":"c","valid_until":"2999-01-01T00:00:00Z"}}'`,
+		"tbot": "",
+		"tctl": "case \"$*\" in\n" + tctlCases + "\nesac",
+	} {
+		script := "#!/bin/sh\necho \"" + name + " $*\" >> " + log + "\n" + body + "\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "cfg"))
+	t.Cleanup(func() { tshwrap.SetProxy("") })
+	return root, log
+}
+
+// tctlAnswersReset is what fakeTeleport's tctl answers for a reset of
+// names: a generation-mismatch lock on its token, and a join secret.
+func tctlAnswersReset(names tbot.Names) string {
+	genLock := `[{"kind":"lock","metadata":{"name":"gen"},"spec":{"target":{"join_token":"` + names.Token +
+		`"},"message":"Bot joins via the token \"` + names.Token + `\" have been locked due to a certificate generation mismatch by x/y"}}]`
+	return `  *"get locks"*) printf '%s' '` + genLock + `' ;;
+  *"get token/"*) printf '%s' '[{"status":{"bound_keypair":{"registration_secret":"s"}}}]' ;;`
+}
+
+// runResetToStep7 runs `prism tbot reset --yes` with args, and holds the
+// router port busy so it stops at step 7, before it would start a daemon.
+func runResetToStep7(t *testing.T, args ...string) {
+	t.Helper()
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	if err := state.Save(&state.State{LocalPort: busy.Addr().(*net.TCPAddr).Port}); err != nil {
+		t.Fatal(err)
+	}
+	err = cmdTbotReset(append([]string{"--yes"}, args...))
+	if err == nil || !strings.Contains(err.Error(), "step 7/8") {
+		t.Fatalf("reset = %v, want it stopped at step 7 by the busy port", err)
+	}
+}
+
+// The whole reset against fake tsh, tctl and tbot: every call, in order,
+// each naming the cluster.
+func TestResetRunsItsStepsInOrder(t *testing.T) {
+	want := tbot.NamesForHost("laptop")
+	root, log := fakeTeleport(t, tctlAnswersReset(want))
+	dir := filepath.Join(root, "tbot")
+	runResetToStep7(t, "--dir", dir, "--proxy", "cluster.example.com:443",
+		"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token)
+
+	tsh, tctl := "tsh --proxy=cluster.example.com:443 ", "tctl --auth-server=cluster.example.com:443 "
+	wantCalls := []string{
+		tsh + "status --format=json",
+		tctl + "get locks --format=json",
+		tsh + "app logout anthropic",
+		tsh + "app logout openai",
+		tctl + "rm lock/gen",
+		tctl + "bots rm " + want.Bot,
+		tctl + "rm token/" + want.Token,
+		tctl + "rm role/" + want.Role,
+		tctl + "create -f " + filepath.Join(dir, "role.yaml"),
+		tctl + "create -f " + filepath.Join(dir, "bot.yaml"),
+		tctl + "create -f " + filepath.Join(dir, "token.yaml"),
+		tctl + "get token/" + want.Token + " --format=json",
+	}
+	b, _ := os.ReadFile(log)
+	if got := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Equal(got, wantCalls) {
+		t.Errorf("calls:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantCalls, "\n"))
 	}
 }

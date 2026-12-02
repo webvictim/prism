@@ -166,6 +166,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
+- **Setting `quota_limits` no longer hides the input limit.** The setting
+  replaces the output limit, but prism also dropped the assumed input
+  limit, which is usually the one OpenAI runs into. A daily window at 14M
+  input and 0.5M output showed 40% with no setting and 10% after `prism
+  config set quota_limits openai=5M`, the same output limit, and `prism
+  doctor` stopped warning near the limit. The input limit now stays.
 
 ## [v0.5.0] — 2026-11-23
 

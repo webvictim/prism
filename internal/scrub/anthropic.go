@@ -50,9 +50,9 @@ var anthropicStripFields = []string{
 //     Anthropic's own API does, so passing it would turn a request that
 //     works today, on the model's default, into one that fails;
 //   - output_config.effort. task_budget is rejected ("Extra inputs are
-//     not permitted"). format is answered before this by
-//     shouldShortCircuit; if that goes, format has to be added here, or
-//     it would be stripped without a word.
+//     not permitted"). format is answered with a 400 by anthropicBody
+//     before this runs; if that goes, format has to be added here, or it
+//     would be stripped without a word.
 var (
 	thinkingDisplayValues = map[string]bool{"summarized": true, "omitted": true}
 	outputConfigKeys      = map[string]bool{"effort": true}
@@ -127,7 +127,8 @@ func AnthropicRequest(w http.ResponseWriter, r *http.Request, logger *log.Logger
 		return true
 	}
 
-	if shouldShortCircuit(body) {
+	body, format := anthropicBody(body, logger, debug)
+	if format {
 		if debug {
 			logger.Printf("scrub: short-circuit 400 (output_config.format) %s", r.URL.Path)
 		}
@@ -136,8 +137,6 @@ func AnthropicRequest(w http.ResponseWriter, r *http.Request, logger *log.Logger
 		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"prism: output_config.format is not supported by the cluster gateway"}}`+"\n")
 		return true
 	}
-
-	body = anthropicBody(body, logger, debug)
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	r.Header.Set("Content-Length", fmt.Sprint(len(body)))
@@ -146,10 +145,20 @@ func AnthropicRequest(w http.ResponseWriter, r *http.Request, logger *log.Logger
 
 // anthropicBody rewrites a /v1/messages JSON body for Bedrock
 // compatibility. Unparseable bodies are returned unchanged.
-func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
+//
+// It reports format when the request asks for structured output
+// (output_config.format), which the gateway cannot honour. Silently
+// stripping it would corrupt the caller's expectations, so these requests
+// are rejected outright; Claude Code retries without it.
+func anthropicBody(body []byte, logger *log.Logger, debug bool) (out []byte, format bool) {
 	obj, err := decodeObject(body)
 	if err != nil {
-		return body
+		return body, false
+	}
+	if oc, _ := obj["output_config"].(map[string]any); oc != nil {
+		if _, ok := oc["format"]; ok {
+			return body, true
+		}
 	}
 	changed := false
 	if stripFields(obj, anthropicStripFields, extra.AnthropicFields) {
@@ -216,16 +225,16 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) []byte {
 		}
 	}
 	if !changed {
-		return body
+		return body, false
 	}
 	if debug {
 		logger.Printf("scrub: /v1/messages model=%v stream=%v keys=%v", obj["model"], obj["stream"], mapKeys(obj))
 	}
 	rewritten, err := json.Marshal(obj)
 	if err != nil {
-		return body
+		return body, false
 	}
-	return rewritten
+	return rewritten, false
 }
 
 // scrubThinking keeps an adaptive thinking object, with only the display
@@ -339,23 +348,6 @@ func scrubCacheControl(m map[string]any) bool {
 		}
 	}
 	return changed
-}
-
-// shouldShortCircuit reports whether the request asks for structured
-// output (output_config.format), which the gateway cannot honour.
-// Silently stripping it would corrupt the caller's expectations, so
-// these requests are rejected outright; Claude Code retries without it.
-func shouldShortCircuit(body []byte) bool {
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
-		return false
-	}
-	oc, _ := obj["output_config"].(map[string]any)
-	if oc == nil {
-		return false
-	}
-	_, hasFormat := oc["format"]
-	return hasFormat
 }
 
 // decodeObject is json.Unmarshal with UseNumber, so integers above 2^53

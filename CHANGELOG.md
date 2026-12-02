@@ -6,6 +6,27 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.0.0-beta.7] — 2026-12-02
+
+**A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.0. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from an earlier beta, the next idle
+`prism claude` restarts the daemon for you. To go back, run Homebrew's
+`prism down && prism up`.
+
+### Changed
+
+- **Everything in [v0.6.0](https://github.com/webvictim/prism/releases/tag/v0.6.0).** Claude runs at the effort
+  the client asks for (`anthropic_max_effort` caps it), Kimi and GLM think
+  in Pi, Pi lists only the models the cluster serves, and a service
+  installed with `prism install` restarts into an upgrade by itself.
+  Pi's own Claude models keep sending their session id, so each Pi
+  session still gets a beam of its own.
+- **The service's restart into an upgrade waits for beams too.** It waits
+  until nothing is going through prism, and that now includes a request
+  held while its beam starts and a reply streaming back through a beam.
+
 ## [v0.6.0] — 2026-12-02
 
 Upgrade with `brew upgrade prism`, then `prism down && prism up` once.
@@ -1352,6 +1373,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.0.0-beta.7]: https://github.com/webvictim/prism/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [v0.6.0]: https://github.com/webvictim/prism/compare/v0.5.0...v0.6.0
 [v1.0.0-beta.6]: https://github.com/webvictim/prism/compare/v1.0.0-beta.5...v1.0.0-beta.6
 [v1.0.0-beta.5]: https://github.com/webvictim/prism/compare/v1.0.0-beta.4...v1.0.0-beta.5

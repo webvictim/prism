@@ -178,6 +178,10 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   UTC, it skipped the previous month's file, so a quota reading that had
   gone stale was topped up with almost nothing: 5 tokens shown where this
   machine had sent a million. prism now picks the files by UTC month.
+- **`prism usage` counts from your midnight.** "Today" started at midnight
+  UTC, which in California is 4 pm the day before, and `--week` covered
+  seven days plus part of an eighth. Both now start at midnight in your
+  time zone: today, and today plus the six days before it.
 
 ## [v0.5.0] — 2026-11-23
 

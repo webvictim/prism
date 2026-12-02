@@ -55,10 +55,10 @@ func cmdUsage(args []string) error {
 	case *all:
 		label = "all time"
 	case *week:
-		since = time.Now().AddDate(0, 0, -7).Truncate(24 * time.Hour)
+		since = usageSince(time.Now(), 6)
 		label = "last 7 days"
 	default:
-		since = time.Now().Truncate(24 * time.Hour)
+		since = usageSince(time.Now(), 0)
 	}
 
 	records, err := usagepkg.Load(path, since)
@@ -140,4 +140,11 @@ func repeat(s string, n int) string {
 		out = append(out, s...)
 	}
 	return string(out)
+}
+
+// usageSince is local midnight daysBack days before now: where "today"
+// (0) and "last 7 days" (6) start.
+func usageSince(now time.Time, daysBack int) time.Time {
+	y, m, d := now.Date()
+	return time.Date(y, m, d-daysBack, 0, 0, 0, 0, now.Location())
 }

@@ -267,9 +267,29 @@ requests, identically for the router and the MITM forward proxy:
   the lowering and the non-streaming drop log a `scrub:` line in debug
   mode, as the `max_tokens` cap does.
 - **Strips top-level fields**: `metadata`, `context_management`,
-  `diagnostics`, `fallbacks`. Pi sends
+  `diagnostics`, `fallbacks`, `data_flow`. Pi sends
   `fallbacks` for models with refusal fallbacks, but the Bedrock-backed
-  gateway does not support Anthropic's server-side fallback beta. Add new
+  gateway does not support Anthropic's server-side fallback beta. Claude
+  Code adds `data_flow` only when it thinks it's talking to
+  api.anthropic.com (forward-proxy mode); the gateway rejects it with
+  "Extra inputs are not permitted", and Claude Code's retry drops exactly
+  that field and stops sending it for the session ("[data-flow] this
+  session stops sending data_flow"), so stripping it sends what the retry
+  would (checked 2026-12-02, Claude Code 2.1.333/2.1.334). **Never strip
+  `thread`**, which the same request carries: it is Message Threads,
+  where the server keeps the conversation and later turns send only the
+  new messages. The gateway's 400 is what switches Claude Code to
+  stateless for the session ("resending this turn stateless; this thread
+  stays stateless on this model for the session"). Stripped, the first
+  request would succeed, Claude Code would believe the thread exists, and
+  the next turn would reach the model without the conversation. The same
+  first request also carries `tool_addition` content
+  blocks (tool definitions added mid-conversation), which the gateway
+  also rejects; those are left alone, because Claude Code's retry
+  doesn't just drop them: it rewrites the message text, moving the tools
+  from "just became available" into its deferred-tools list, so
+  stripping them would leave the model told about tools it was never
+  given. Add new
   fields to `anthropicStripFields` when a client feature breaks; as a
   stopgap before a release, `prism config set anthropic_strip_fields
   a,b` adds to the list at daemon startup.

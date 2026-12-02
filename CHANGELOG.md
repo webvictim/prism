@@ -70,9 +70,12 @@ call out when more than that is needed.
   it would be after using prism's earlier routing, Pi now starts on
   another model without saying so, which can be a local model of your
   own; `prism pi` says when that happens, and which "via prism" model
-  to pick instead. With no catalog yet, `prism setup pi` now says to
-  start `prism pi` once, since a plain `pi update --models` fetches
-  nothing without a key.
+  to pick instead. Naming one of Pi's own models on the command line
+  (`--model openai/…`, `--provider`, or a `--models` entry) gives that
+  launch prism's key for the provider, in its environment only, so it
+  still works. With no catalog yet, `prism setup pi` now says to start
+  `prism pi` once, since a plain `pi update --models` fetches nothing
+  without a key.
 - **The thinking level reaches Claude.** prism stripped `thinking` and
   `output_config` from every `/v1/messages` request, because the gateway
   once rejected them, so Claude always ran at its default: Pi's thinking
@@ -102,24 +105,26 @@ call out when more than that is needed.
 ### Fixed
 
 - **`prism pi --agent-dir X` sets Pi up in X.** prism wrote `models.json`
-  to `PI_CODING_AGENT_DIR` or `~/.pi/agent` and read Pi's settings there,
-  while Pi used X, so Pi started without prism's models and the catalog
-  refresh went to the other directory. A quoted bare `~`, as the flag or
+  to `PI_CODING_AGENT_DIR` or `~/.pi/agent` while Pi used X, so Pi
+  started without prism's models and the catalog refresh went to the
+  other directory. A quoted bare `~`, as the flag or
   in `PI_CODING_AGENT_DIR`, now means the home directory, as it does for
   Pi, instead of a directory named `~` in the current one.
-- **Pi files that start with a byte-order mark are read.** Pi skips the
-  mark; prism didn't. In `settings.json` and `auth.json` it missed the
-  default model and didn't say when that model was hidden, and a
-  `models.json` with one stopped `prism pi` and `prism setup pi` with a
-  parse error.
-- **`prism pi --model openai/gpt-6-luna` works again.** Naming one of
-  Pi's own models on the command line, by `--model provider/id`,
-  `--provider` or `--models`, failed with "No API key found for openai"
-  once the copy of Pi's own models lost its key. That launch now gets
-  prism's dummy key for the provider it names, in its environment only,
-  so other launches still list only the cluster's models. A bare id that
-  a "via prism" model has, such as `--model claude-sonnet-5`, already
-  worked.
+- **A Pi `models.json` that starts with a byte-order mark is read.** Pi
+  skips the mark; prism didn't, so `prism pi` and `prism setup pi`
+  stopped with a parse error.
+- **Forward-proxy mode starts a Claude Code session a round trip
+  sooner.** With `claude_forward_proxy_mode` on, Claude Code believes it
+  is talking to api.anthropic.com and adds a top-level `data_flow` to its
+  first request, which the gateway rejects ("Extra inputs are not
+  permitted"). Claude Code retried without it, so every session's first
+  reply waited on an extra 400. prism now strips it. The `thread` field
+  the same request carries keeps its 400, since that is what turns off
+  Claude Code's server-side threads, which the gateway doesn't keep. The
+  `tool_addition` content block it carries still gets its 400 too,
+  because Claude Code's retry rewrites the conversation rather than
+  dropping the block, so stripping it wouldn't send what the retry
+  sends. Router mode is unchanged.
 - **`openai/gpt-6-luna` is the chat model again in Pi.** Pi 1.7.0's
   catalog lists `gpt-6-luna` twice, as a chat model and as a classifier,
   and `prism setup pi` / `prism pi` copied both into `models.json`,

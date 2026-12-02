@@ -84,13 +84,20 @@ func TestAnthropicPreservesAPIHeaders(t *testing.T) {
 }
 
 func TestAnthropicStripsUnsupportedFields(t *testing.T) {
-	body := `{"model":"claude-3","messages":[],"metadata":{"user":"x"},"context_management":{},"diagnostics":{},"fallbacks":[{"model":"claude-fallback"}],"max_tokens":100}`
+	body := `{"model":"claude-3","messages":[],"metadata":{"user":"x"},"context_management":{},"diagnostics":{},"fallbacks":[{"model":"claude-fallback"}],"data_flow":{"edges":[]},"thread":{"type":"create"},"max_tokens":100}`
 	gotBody, _ := anthropicPOST(t, body)
 
-	for _, field := range anthropicStripFields {
+	// Listed, not ranged over anthropicStripFields, so dropping one from
+	// that list fails here.
+	for _, field := range []string{"metadata", "context_management", "diagnostics", "fallbacks", "data_flow"} {
 		if _, ok := gotBody[field]; ok {
 			t.Errorf("field %q was not stripped", field)
 		}
+	}
+	// The gateway's 400 for thread is what switches Claude Code's
+	// server-side threads off; stripping it would lose the conversation.
+	if _, ok := gotBody["thread"]; !ok {
+		t.Error("thread was stripped; it must reach the gateway")
 	}
 	if gotBody["model"] != "claude-3" {
 		t.Error("model field was unexpectedly modified")

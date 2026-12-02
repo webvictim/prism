@@ -29,6 +29,13 @@ var anthropicStripFields = []string{
 	"context_management",
 	"diagnostics",
 	"fallbacks",
+	// Claude Code sends this only when it thinks it's talking to
+	// api.anthropic.com (forward-proxy mode). The gateway refuses it and
+	// Claude Code only stops sending it for the session, so stripping it
+	// saves that round trip. Never add `thread` here: the gateway's 400 is
+	// what tells Claude Code to stop using server-side threads (see
+	// CLAUDE.md), and stripping it would silently lose the conversation.
+	"data_flow",
 }
 
 // thinking and output_config carry the thinking level, so they pass

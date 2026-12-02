@@ -104,6 +104,11 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 		}
 		env = withStatuslineSource(cfg, env, notes)
 	}
+	if tool == "pi" {
+		// A key for each of Pi's own providers its command line names,
+		// for this launch only; see piArgKeys.
+		env = append(env, piArgKeys(args)...)
+	}
 	// Codex no longer reads OPENAI_BASE_URL, so it has to be pointed at
 	// prism on the command line; see codex.go.
 	var codexCatalogPath string

@@ -935,6 +935,52 @@ func sortedKeys(m map[string]int) []string {
 	return keys
 }
 
+// piArgKeys is prism's dummy key, for this launch only, for each of Pi's
+// own providers its command line names: --provider, or the provider/
+// prefix of --model or a --models entry, up to a `--`, where Pi stops
+// reading flags. Pi refuses those without a key ("No API key found for
+// openai"), and the copy of Pi's own models in models.json has none. The
+// key goes in this launch's environment, not models.json, because Pi
+// re-reads models.json when /model opens: a key written there for this
+// launch would be taken from it by the next launch's rewrite.
+//
+// shortcut: a bare id (--model gpt-5.6-luna) gets no key, though Pi looks
+// for it among its own keyless providers when no "via prism" entry has
+// that exact id, and then refuses it; parse those too if they turn up.
+func piArgKeys(args []string) []string {
+	named := map[string]bool{}
+	for i := 0; i+1 < len(args) && args[i] != "--"; i++ {
+		switch args[i] {
+		case "--provider":
+			named[piOwnProvider(args[i+1]+"/")] = true
+		case "--model":
+			named[piOwnProvider(args[i+1])] = true
+		case "--models":
+			for _, pattern := range strings.Split(args[i+1], ",") {
+				named[piOwnProvider(pattern)] = true
+			}
+		}
+	}
+	var env []string
+	if named[piAnthropic] {
+		env = append(env, "ANTHROPIC_API_KEY=teleport")
+	}
+	if named[piOpenAI] {
+		env = append(env, "OPENAI_API_KEY=teleport")
+	}
+	return env
+}
+
+// piOwnProvider is the provider of a provider/id pattern when it is one of
+// Pi's own two, and "" otherwise. Pi lowercases provider names.
+func piOwnProvider(pattern string) string {
+	p, _, ok := strings.Cut(pattern, "/")
+	if p = strings.ToLower(strings.TrimSpace(p)); ok && (p == piAnthropic || p == piOpenAI) {
+		return p
+	}
+	return ""
+}
+
 func piModelsDir() (string, error) {
 	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
 		return expandHome(dir)

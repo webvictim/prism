@@ -1641,7 +1641,13 @@ with "requested model ... is not supported". Keyless, the mirror shows up
 only when Pi's environment has a key for that provider (`prism env`
 exports `OPENAI_API_KEY`, and `ANTHROPIC_AUTH_TOKEN` when Claude Code gets
 the gateway token), and then it keeps those requests on prism instead of
-the vendor. Pi refreshes a built-in catalog on its own only when it has a
+the vendor. A provider `prism pi`'s command line names (`--provider`, or
+the `provider/` prefix of `--model` or a `--models` entry, read as Pi
+reads them: up to `--`, lowercased) gets the dummy key in that launch's
+environment (`piArgKeys`), since Pi refuses such a model without one
+("No API key found for openai"). Never in models.json: Pi re-reads it
+each time `/model` opens, so the next launch's rewrite would take the
+key from a session still running. Pi refreshes a built-in catalog on its own only when it has a
 key for the provider (an interactive Pi with a key refreshes a stale one
 during the session; without one it never does, verified with Pi 1.7.0),
 so `prism pi` runs `pi update --models` with prism's keys itself, at most

@@ -191,6 +191,22 @@ func TestPiLaunchRoutesOwnModelsWhenAsked(t *testing.T) {
 	}
 }
 
+// Naming one of Pi's own models on the command line gets that provider a
+// key for the launch; without one Pi refuses it.
+func TestPiLaunchKeysTheProviderItsCommandLineNames(t *testing.T) {
+	sb := newToolSandbox(t, "pi")
+	runs := sb.launch(t, cmdPi, []string{"-p", "--model", "openai/gpt-6-luna", "hi"})
+	if len(runs) != 2 || runs[1].args[0] != "-p" {
+		t.Fatalf("runs = %+v, want `update --models` and then the launch", runs)
+	}
+	if got, _ := envValue(runs[1].env, "OPENAI_API_KEY"); got != "teleport" {
+		t.Errorf("launch: OPENAI_API_KEY = %q, want teleport", got)
+	}
+	if got, found := envValue(runs[1].env, "ANTHROPIC_API_KEY"); found {
+		t.Errorf("launch: ANTHROPIC_API_KEY = %q, want it unset", got)
+	}
+}
+
 func TestToolBinOverrideInvalidStopsLaunch(t *testing.T) {
 	for _, tt := range []struct {
 		tool     string

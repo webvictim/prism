@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -570,5 +571,33 @@ func writeJSONFixture(t *testing.T, path string, value any) {
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Pi 1.7.0 refuses one of its own models whose provider has no key, so a
+// provider its command line names gets one, read the way Pi reads them.
+func TestPiArgKeys(t *testing.T) {
+	const (
+		anthropicKey = "ANTHROPIC_API_KEY=teleport"
+		openaiKey    = "OPENAI_API_KEY=teleport"
+	)
+	for _, tt := range []struct {
+		args []string
+		env  []string
+	}{
+		{[]string{"-p", "hi"}, nil},
+		{[]string{"-p", "--model", "openai/gpt-6-luna", "hi"}, []string{openaiKey}},
+		{[]string{"--model", "openai/gpt-6-luna:high"}, []string{openaiKey}},
+		{[]string{"--provider", "Anthropic", "--model", "claude-sonnet-5"}, []string{anthropicKey}},
+		{[]string{"--provider", "prism-openai"}, nil},
+		{[]string{"--models", "anthropic/claude-sonnet-5, OPENAI/gpt-6-luna"}, []string{anthropicKey, openaiKey}},
+		{[]string{"--model", "claude-sonnet-5", "--models", "prism-openai/gpt-6-luna"}, nil},
+		// Pi reads no flags after "--", and refuses a flag with no value.
+		{[]string{"-p", "--", "--model", "openai/gpt-6-luna"}, nil},
+		{[]string{"-p", "--model"}, nil},
+	} {
+		if got := piArgKeys(tt.args); !slices.Equal(got, tt.env) {
+			t.Errorf("piArgKeys(%q) = %v, want %v", tt.args, got, tt.env)
+		}
 	}
 }

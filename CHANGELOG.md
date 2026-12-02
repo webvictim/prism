@@ -101,6 +101,14 @@ call out when more than that is needed.
 
 ### Fixed
 
+- **`prism pi --model openai/gpt-6-luna` works again.** Naming one of
+  Pi's own models on the command line, by `--model provider/id`,
+  `--provider` or `--models`, failed with "No API key found for openai"
+  once the copy of Pi's own models lost its key. That launch now gets
+  prism's dummy key for the provider it names, in its environment only,
+  so other launches still list only the cluster's models. A bare id that
+  a "via prism" model has, such as `--model claude-sonnet-5`, already
+  worked.
 - **`openai/gpt-6-luna` is the chat model again in Pi.** Pi 1.7.0's
   catalog lists `gpt-6-luna` twice, as a chat model and as a classifier,
   and `prism setup pi` / `prism pi` copied both into `models.json`,

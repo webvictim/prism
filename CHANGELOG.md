@@ -179,6 +179,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   cluster, they fell back to the daemon's old copy, which with discovery
   off nothing keeps current. Now they don't use it, and launches already
   didn't.
+- **A config file that is a symlink stays one.** When Pi's `models.json`
+  or OpenCode's config was a link into a dotfiles repo (stow, chezmoi,
+  home-manager), `prism pi`, `prism opencode` and `prism setup` replaced
+  the link with a plain file, cutting the tool off from the copy in the
+  repo. prism now writes to the file the link points at.
 
 ## [v0.5.0] — 2026-11-23
 

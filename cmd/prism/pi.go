@@ -748,8 +748,12 @@ func piForGateway(entry map[string]any) {
 
 // writeFileAtomic replaces a tool's config file atomically, keeping its
 // permissions, so an interrupted launch can't leave the tool's whole
-// configuration truncated.
+// configuration truncated. A symlinked file is written through the link.
 func writeFileAtomic(path string, data []byte) error {
+	// Renaming onto the link would replace it, detaching a dotfiles-managed config.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()

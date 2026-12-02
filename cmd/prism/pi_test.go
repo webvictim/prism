@@ -327,6 +327,39 @@ func TestPreparePiForLaunchDropsTheKeyFromAnEarlierMirror(t *testing.T) {
 	}
 }
 
+// A config linked from a dotfiles repo (stow, chezmoi, home-manager) is
+// written through the link.
+func TestWriteFileAtomicKeepsASymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "opencode.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if err := writeFileAtomic(link, []byte(`{"a":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced by a file (%v)", err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != `{"a":1}` {
+		t.Fatalf("target = %q, %v; want the new contents", b, err)
+	}
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("target mode = %v, want 0600 kept", fi.Mode().Perm())
+	}
+}
+
 // A routine refresh returns once Pi has started, leaves it running, and
 // puts its output in the log rather than on the terminal.
 func TestRoutinePiRefreshRunsInTheBackground(t *testing.T) {

@@ -201,6 +201,13 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   its log, without timestamps, to `crash.log`. `prism logs` and `prism
   doctor` then found no log. It now writes the usual dated daemon log
   unless it really is prism's service.
+- **prism picks up a new `tsh login` even if one check failed first.**
+  With the tsh identity, prism checks the login every few seconds once
+  it has expired, and restarts its tunnels when you log in again. If
+  one of those checks failed in between, prism missed the change and
+  kept the tunnels on the expired login until `prism down && prism up`.
+  It now compares each check with the last one that worked, so the
+  tunnels restart.
 
 ## [v0.5.0] — 2026-11-23
 

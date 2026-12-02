@@ -155,6 +155,37 @@ func TestWatcherStatusErrorIsNotATransition(t *testing.T) {
 	}
 }
 
+// Expired, then one failed `tsh status`, then a fresh login: the tunnel
+// must still be restarted onto the new login, and a second expired poll
+// after a failed one is not a second expiry.
+func TestWatcherTransitionsAcrossAFailedPoll(t *testing.T) {
+	expired := &tshwrap.Status{}
+	healthy := &tshwrap.Status{ValidUntil: time.Now().Add(time.Hour)}
+	var polls []*tshwrap.Status
+	var expiredCalls, recovered int
+	w := New(Config{
+		Logger: log.New(io.Discard, "", 0),
+		StatusFn: func() (*tshwrap.Status, error) {
+			s := polls[0]
+			polls = polls[1:]
+			if s == nil {
+				return nil, fmt.Errorf("simulated tsh failure")
+			}
+			return s, nil
+		},
+		OnExpired:   func() { expiredCalls++ },
+		OnRecovered: func() { recovered++ },
+	})
+	polls = []*tshwrap.Status{expired, nil, expired, nil, healthy}
+	for range len(polls) {
+		w.poll()
+	}
+	if expiredCalls != 1 || recovered != 1 {
+		t.Fatalf("expired -> error -> expired -> error -> healthy fired OnExpired %d times and OnRecovered %d times, want 1 and 1",
+			expiredCalls, recovered)
+	}
+}
+
 // waitFor polls cond every 5ms until it returns true or timeout elapses.
 func waitFor(cond func() bool, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)

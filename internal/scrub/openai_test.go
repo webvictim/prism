@@ -24,7 +24,7 @@ func openaiPOST(t *testing.T, body string) map[string]any {
 	return gotBody
 }
 
-func TestOpenAIStripsAuthorizationHeader(t *testing.T) {
+func TestOpenAIStripsAuthHeaders(t *testing.T) {
 	var gotHeaders http.Header
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotHeaders = r.Header
@@ -33,10 +33,14 @@ func TestOpenAIStripsAuthorizationHeader(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer sk-secret")
+	req.Header.Set("X-Api-Key", "sk-secret")
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 
 	if gotHeaders.Get("Authorization") != "" {
 		t.Error("Authorization header was not stripped")
+	}
+	if gotHeaders.Get("X-Api-Key") != "" {
+		t.Error("X-Api-Key header was not stripped")
 	}
 }
 

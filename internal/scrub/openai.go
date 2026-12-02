@@ -21,7 +21,7 @@ func OpenAIMiddleware(next http.Handler, logger *log.Logger, debug bool) http.Ha
 }
 
 // OpenAIRequest normalises an OpenAI-bound request in place. It strips
-// the client's Authorization header, and for JSON POSTs to
+// the client's auth headers, and for JSON POSTs to
 // /v1/chat/completions renames max_tokens → max_completion_tokens
 // (newer models reject the legacy name). JSON POSTs to either
 // /v1/chat/completions or /v1/responses also get the config-supplied
@@ -36,8 +36,7 @@ func OpenAIRequest(w http.ResponseWriter, r *http.Request, logger *log.Logger, d
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
 	}
-	// The tunnel provides auth via mTLS.
-	r.Header.Del("Authorization")
+	StripAuthHeaders(r.Header)
 
 	isChat := strings.HasPrefix(r.URL.Path, "/v1/chat/completions")
 	isResponses := r.URL.Path == "/v1/responses"

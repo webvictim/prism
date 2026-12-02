@@ -193,14 +193,18 @@ func toolEnv(tool string, port int, forwardProxy bool, caPath string, auth claud
 		env = append(env, fmt.Sprintf("ANTHROPIC_BASE_URL=http://127.0.0.1:%d", port))
 	}
 
-	env = append(env,
-		fmt.Sprintf("OPENAI_BASE_URL=http://127.0.0.1:%d/v1", port),
-		"OPENAI_API_KEY=teleport",
-	)
+	env = append(env, fmt.Sprintf("OPENAI_BASE_URL=http://127.0.0.1:%d/v1", port))
 
-	// OpenCode and Pi register a provider only when credentials are
-	// available. A dummy Anthropic key makes the provider visible on a
-	// fresh install; Pi also needs it when bootstrapping models-store.json.
+	// Pi gets neither dummy key. A key makes Pi list that provider's whole
+	// built-in catalog, most of which the cluster doesn't serve, and Pi
+	// doesn't need one: prism's providers in models.json carry their own.
+	// Its catalog refresh gets the keys separately (piCatalogEnv).
+	if tool != "pi" {
+		env = append(env, "OPENAI_API_KEY=teleport")
+	}
+
+	// OpenCode registers a provider only when credentials are available.
+	// A dummy Anthropic key makes the provider visible on a fresh install.
 	// The value is never used: the router strips X-Api-Key before
 	// forwarding, the same reason OPENAI_API_KEY above can be a dummy.
 	// Claude Code is deliberately excluded, since a key in the environment
@@ -209,7 +213,7 @@ func toolEnv(tool string, port int, forwardProxy bool, caPath string, auth claud
 	// onboarding step, whose pre-selected answer is "No (recommended)"
 	// and lands the user in the browser login flow. Claude Code gets
 	// ANTHROPIC_AUTH_TOKEN below instead, which has no such gate.
-	if tool == "opencode" || tool == "pi" {
+	if tool == "opencode" {
 		env = append(env, "ANTHROPIC_API_KEY=teleport")
 	}
 

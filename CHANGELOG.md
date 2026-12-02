@@ -47,6 +47,25 @@ call out when more than that is needed.
 
 ### Changed
 
+- **Pi lists only the models the cluster serves.** `prism setup pi` and
+  `prism pi` copy Pi's own `anthropic` and `openai` catalogs into
+  `models.json`, pointed at prism, and gave the copy prism's dummy key;
+  `prism pi` also put dummy keys in Pi's environment. With a key, Pi
+  lists every model in that provider's catalog, 59 across both with Pi
+  1.7.0, and the cluster serves a handful of them; the rest fail with
+  "requested model ... is not supported". The copy now has no key, and
+  neither `prism pi` nor `prism exec pi` gives Pi one, so Pi lists the
+  "via prism" models and any providers of your own. In a shell that gives
+  Pi a key for a provider, such as OpenAI after `eval "$(prism env)"`,
+  that provider's own models show up again and still go through prism.
+  To always list them, run `prism config set pi_route_own_models true`.
+  The next `prism setup pi` or `prism pi` rewrites the copy without the
+  key. Because Pi refreshes these catalogs on its own only when it has a
+  key for them, `prism pi` now runs `pi update --models` with prism's
+  keys at most once a day, for at most 5 seconds (0.6 to 0.8 s when it
+  works), unless Pi runs offline; a failed refresh only warns and waits a
+  day. With no catalog yet, `prism setup pi` now says to start `prism pi`
+  once, since a plain `pi update --models` fetches nothing without a key.
 - **The thinking level reaches Claude.** prism stripped `thinking` and
   `output_config` from every `/v1/messages` request, because the gateway
   once rejected them, so Claude always ran at its default: Pi's thinking

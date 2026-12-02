@@ -116,6 +116,14 @@ type Config struct {
 	// that absent means on; false is for choosing the moment yourself.
 	// Read at each check, so it needs no restart either way.
 	AutoRestart *bool `json:"auto_restart,omitempty"`
+	// PiRouteOwnModels puts prism's dummy key on the copy of Pi's built-in
+	// anthropic and openai models that `prism setup pi` and `prism pi`
+	// write to models.json, each pointed at prism, so Pi always lists them.
+	// Off by default, because with a key Pi lists each provider's whole
+	// catalog, most of which the cluster doesn't serve. Without it Pi lists
+	// them only when its environment has a key; the "via prism" providers
+	// carry every model the cluster serves either way.
+	PiRouteOwnModels bool `json:"pi_route_own_models,omitempty"`
 }
 
 // ChatCompletionsShimEnabled reports whether the router should translate

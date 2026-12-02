@@ -242,7 +242,12 @@ func preparePiForLaunch(piDir string, port int, routeOwn, offline bool, marker s
 		}
 	}
 
-	return writePiModelsConfig(piDir, port, routeOwn, "", "", via, false)
+	res, err := writePiModelsConfig(piDir, port, routeOwn, "", "", via, false)
+	if errors.Is(err, errChangedMeanwhile) {
+		fmt.Fprintf(os.Stderr, "prism: not refreshing Pi's models: %v\n", err)
+		return res, nil
+	}
+	return res, err
 }
 
 // piCatalogMaxAge is how often at most a launch refreshes Pi's catalog for
@@ -543,6 +548,9 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 	if string(data) == string(orig) {
 		return res, nil
 	}
+	if err := unchangedSince(res.Path, orig); err != nil {
+		return res, err
+	}
 	if err := os.MkdirAll(piDir, 0o755); err != nil {
 		return res, err
 	}
@@ -811,6 +819,23 @@ func backupFile(path string, orig []byte) (string, error) {
 		return "", fmt.Errorf("back up %s: %w", path, err)
 	}
 	return backup, nil
+}
+
+// errChangedMeanwhile means a config file changed after prism read it.
+// Asking the gateway about new models can take minutes, and writing then
+// would throw the change away.
+var errChangedMeanwhile = errors.New("changed while prism was asking the gateway about new models, so prism left it alone; the next run adds them")
+
+// unchangedSince returns errChangedMeanwhile unless path still holds orig.
+func unchangedSince(path string, orig []byte) error {
+	now, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if !bytes.Equal(now, orig) {
+		return fmt.Errorf("%s %w", path, errChangedMeanwhile)
+	}
+	return nil
 }
 
 // Pi's provider keys. Only these two are tunnelled; any other provider in

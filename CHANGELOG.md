@@ -201,6 +201,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   anything else you had put there was gone after one launch, with no
   backup. prism now changes only `models` there, and removes a key only
   when it is prism's own `teleport`.
+- **An edit saved while prism checks new models is kept.** The first time
+  prism sees a new model it asks the gateway about it, which for a
+  chat/completions-only model takes several requests. Anything saved to
+  Pi's `models.json` or OpenCode's config in that time, by you or by another `prism pi` or `prism setup`, was overwritten.
+  prism now reads the file again before writing, and if it changed, leaves
+  it alone with a one-line note. The next run adds the new models.
 
 ## [v0.5.0] — 2026-11-23
 

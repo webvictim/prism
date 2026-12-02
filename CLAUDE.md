@@ -1648,6 +1648,11 @@ keeps the old entry when asking fails.
 - **Launches refresh too**, additively, from the daemon's model cache only
   (`launchModelApps`) and failing open. The config commands look live,
   like `prism models`, falling back to the cache.
+- **A file that changed meanwhile is left alone.** Asking the gateway
+  about a new chat model takes several requests, so the file is read
+  again just before the write (`unchangedSince`). If it differs from what
+  prism started from, nothing is written: a launch says so in one line
+  and starts, a setup command fails, and the next run adds the models.
 - **OpenCode's config is JSONC and is edited in place** with
   `internal/jsonc`, so comments and trailing commas survive. Global config
   only: `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), writing

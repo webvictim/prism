@@ -354,6 +354,37 @@ func TestWritePiModelsConfigKeepsTheUsersProviderSettings(t *testing.T) {
 	}
 }
 
+// An edit saved while a launch asks the gateway about a new model is kept,
+// and the launch goes ahead.
+func TestPreparePiForLaunchKeepsAnEditMadeDuringTheProbe(t *testing.T) {
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	path := filepath.Join(piDir, "models.json")
+	writeJSONFixture(t, path, map[string]any{"providers": map[string]any{}})
+	edit := `{"providers":{"llama-swap":{"baseUrl":"http://127.0.0.1:9292/v1"}}}`
+	src, _ := fakeVia(nil, []string{"kimi"}, "kimi")
+	probe := src.Probe
+	src.Probe = func(m string) (string, error) {
+		if err := os.WriteFile(path, []byte(edit), 0o600); err != nil {
+			t.Error(err)
+		}
+		return probe(m)
+	}
+	var err error
+	warned := captureStderr(t, func() {
+		_, err = preparePiForLaunch(piDir, 7331, false, true, "", src, func(bool) error { return errors.New("unexpected refresh") })
+	})
+	if err != nil {
+		t.Fatalf("preparePiForLaunch: %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != edit {
+		t.Errorf("models.json = %s, want the edit kept", b)
+	}
+	if !strings.Contains(warned, "models.json changed") {
+		t.Errorf("stderr = %q, want a line saying the file was left alone", warned)
+	}
+}
+
 // A config linked from a dotfiles repo (stow, chezmoi, home-manager) is
 // written through the link.
 func TestWriteFileAtomicKeepsASymlink(t *testing.T) {

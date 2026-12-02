@@ -268,6 +268,9 @@ func writeOpencodeConfig(path string, port int, src viaPrismSource, overwrite bo
 	if string(out) == string(orig) {
 		return res, nil
 	}
+	if err := unchangedSince(path, orig); err != nil {
+		return res, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return res, err
 	}

@@ -413,6 +413,13 @@ func TestPiDefaultModelNote(t *testing.T) {
 	if note := piDefaultModelNote(piDir, unkeyed, nil); !strings.Contains(note, "openai/gpt-y") || !strings.Contains(note, "pick another with /model") {
 		t.Errorf("note without a twin = %q", note)
 	}
+	// Pi reads a settings.json that starts with a byte-order mark.
+	if err := os.WriteFile(filepath.Join(piDir, "settings.json"), []byte("\xef\xbb\xbf{\"defaultProvider\":\"openai\",\"defaultModel\":\"gpt-y\"}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if note := piDefaultModelNote(piDir, unkeyed, nil); !strings.Contains(note, "openai/gpt-y") {
+		t.Errorf("settings.json with a BOM: note = %q, want the default", note)
+	}
 
 	settings(piAnthropic, "claude-x")
 	for name, tt := range map[string]struct {
@@ -598,6 +605,27 @@ func TestPiArgKeys(t *testing.T) {
 	} {
 		if got := piArgKeys(tt.args); !slices.Equal(got, tt.env) {
 			t.Errorf("piArgKeys(%q) = %v, want %v", tt.args, got, tt.env)
+		}
+	}
+}
+
+func TestPiAgentDirArg(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"-p", "hi"}, ""},
+		{[]string{"--agent-dir", "/x", "-p", "hi"}, "/x"},
+		{[]string{"--agent-dir", "/x", "--agent-dir", "/y"}, "/y"},
+		// Pi has no --agent-dir=X form, and reads no flags after "--".
+		{[]string{"--agent-dir=/x"}, ""},
+		{[]string{"-p", "--", "--agent-dir", "/x"}, ""},
+		// With no value Pi refuses to start.
+		{[]string{"--agent-dir"}, ""},
+	} {
+		if got := piAgentDirArg(tt.args); got != tt.want {
+			t.Errorf("piAgentDirArg(%q) = %q, want %q", tt.args, got, tt.want)
 		}
 	}
 }

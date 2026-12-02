@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 
 	"github.com/webvictim/prism/internal/config"
@@ -94,6 +95,21 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 		}
 	}
 
+	if tool == "pi" {
+		// Pi applies --agent-dir by setting PI_CODING_AGENT_DIR, so prism
+		// does too, for the files it reads and writes there and for the
+		// environment it hands Pi and Pi's catalog refresh.
+		if dir := piAgentDirArg(args); dir != "" {
+			dir, err := piExpandHome(dir)
+			if err == nil {
+				dir, err = filepath.Abs(dir)
+			}
+			if err != nil {
+				return err
+			}
+			os.Setenv("PI_CODING_AGENT_DIR", dir)
+		}
+	}
 	env := toolEnv(tool, s.LocalPort, forwardProxy, caPath, auth, os.Environ())
 	if tool == "claude" {
 		// The tenant's quota in statusline, for this session only; see

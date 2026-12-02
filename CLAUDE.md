@@ -1719,7 +1719,13 @@ narrowed or `--overwrite` config with `prism exec pi`.
   refresh runs with dummy keys (`piCatalogEnv`); a refresh without them
   keeps the catalogs already there. Pi itself gets none from `toolEnv`.
   prism's entries carry `"apiKey": "teleport"`, since Pi hides a
-  provider's models without one. `PI_CODING_AGENT_DIR` is honoured, expanded with `expandHome`.
+  provider's models without one. `PI_CODING_AGENT_DIR` is honoured, and so is Pi's own `--agent-dir X`
+  (read as `cli/agent-dir-arg.js` reads it: two arguments, last one wins,
+  none after `--`), which prism applies the way Pi does, by setting
+  `PI_CODING_AGENT_DIR` to X's absolute path before building Pi's
+  environment. Both go through `piExpandHome`, which expands a bare `~`
+  as Pi's `normalizePath` does; `expandHome` doesn't, and stays that way
+  for `tbot.dir`.
 - **Setup is `prism setup <tool>`, never `prism <tool> <word>`.**
   Everything after `prism <tool>` belongs to the tool: `prism pi config`
   hid Pi's own `pi config` TUI from v0.1.12 until `prism setup`

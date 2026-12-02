@@ -385,7 +385,8 @@ func piDefaultModelNote(piDir string, res piResult, args []string) string {
 		Provider string `json:"defaultProvider"`
 		Model    string `json:"defaultModel"`
 	}
-	if b, err := os.ReadFile(filepath.Join(piDir, "settings.json")); err != nil || json.Unmarshal(b, &settings) != nil {
+	// Pi strips a byte-order mark before parsing; Go's decoder refuses one.
+	if b, err := os.ReadFile(filepath.Join(piDir, "settings.json")); err != nil || json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &settings) != nil {
 		return ""
 	}
 	p := settings.Provider
@@ -981,9 +982,38 @@ func piOwnProvider(pattern string) string {
 	return ""
 }
 
+// piAgentDirArg is the directory Pi's command line moves its agent dir to,
+// read the way Pi reads --agent-dir (cli/agent-dir-arg.js): the argument
+// after it, the last one winning, and none after "--", where Pi stops
+// reading flags. "" when there is none.
+func piAgentDirArg(args []string) string {
+	dir := ""
+	for i := 0; i+1 < len(args) && args[i] != "--"; i++ {
+		if args[i] == "--agent-dir" {
+			i++
+			dir = args[i]
+		}
+	}
+	return dir
+}
+
+// piExpandHome expands a leading ~ the way Pi's normalizePath does: a bare
+// ~ too, and ~\ on Windows, which expandHome (shared with tbot.dir) leaves
+// alone.
+func piExpandHome(dir string) (string, error) {
+	if dir == "~" || (filepath.Separator == '\\' && strings.HasPrefix(dir, `~\`)) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, dir[1:]), nil
+	}
+	return expandHome(dir)
+}
+
 func piModelsDir() (string, error) {
 	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
-		return expandHome(dir)
+		return piExpandHome(dir)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -179,6 +179,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   still be running after `prism down` returned. `prism tbot reset`
   deletes tbot's files right after that step. The daemon now exits only
   after its tbot, or its two `tsh` processes, have stopped.
+- **`prism down` no longer stops a process that isn't prism.** After a
+  reboot without `prism down`, the daemon's process id saved in prism's
+  state could belong to another program. `prism up` and `prism claude`
+  then said prism was already running, and `prism down` sent that
+  program the signal to quit. prism now checks that the process is a
+  prism daemon first.
 
 ## [v0.5.0] — 2026-11-23
 

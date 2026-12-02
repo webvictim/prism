@@ -55,7 +55,7 @@ func cmdUp(args []string) error {
 		fmt.Fprintln(os.Stderr, "prism: already running (service-managed); reprinting env")
 		return printEnv(envOut())
 	}
-	if existing != nil && existing.DaemonPID != 0 && processAlive(existing.DaemonPID) {
+	if existing != nil && existing.DaemonPID != 0 && daemonAlive(existing.DaemonPID) {
 		fmt.Fprintln(os.Stderr, "prism: already running; reprinting env (use `prism down` first to restart)")
 		return printEnv(envOut())
 	}
@@ -293,11 +293,11 @@ func waitForPort(p int, timeout time.Duration) bool {
 // migrateLegacyState kills any running legacy daemon and deletes the
 // old state file so a fresh `prism up` can proceed.
 func migrateLegacyState(existing *state.State) {
-	if existing != nil && existing.DaemonPID != 0 && processAlive(existing.DaemonPID) {
+	if existing != nil && existing.DaemonPID != 0 && daemonAlive(existing.DaemonPID) {
 		if p, err := os.FindProcess(existing.DaemonPID); err == nil {
 			_ = signalShutdown(p)
 			time.Sleep(2 * time.Second)
-			if processAlive(existing.DaemonPID) {
+			if daemonAlive(existing.DaemonPID) {
 				_ = signalKill(p)
 			}
 		}

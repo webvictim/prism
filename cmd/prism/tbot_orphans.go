@@ -107,11 +107,17 @@ func processParent(pid int) (int, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	out, err = exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(ppid)).Output()
+	cmdline, err := processCommand(ppid)
+	return ppid, cmdline, err
+}
+
+// processCommand returns pid's command line.
+func processCommand(pid int) (string, error) {
+	out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
-		return ppid, "", err
+		return "", err
 	}
-	return ppid, strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(string(out)), nil
 }
 
 // stopProcess asks pid to exit and waits up to grace for it to go, then

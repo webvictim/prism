@@ -5,7 +5,11 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 // Windows process-creation flags (from the Win32 API). Defined here to
@@ -48,6 +52,26 @@ func processAlive(pid int) bool {
 		return false
 	}
 	return code == stillActive
+}
+
+// daemonAlive reports whether pid is a running prism. The pid in
+// state.json survives a reboot, and Windows hands pids out again quickly.
+// The image name is all a handle gives, so any prism binary counts.
+func daemonAlive(pid int) bool {
+	if !processAlive(pid) {
+		return false
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n]))), "prism")
 }
 
 // signalShutdown asks the process to terminate cleanly. Windows has no

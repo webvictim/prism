@@ -43,7 +43,7 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 	running := false
 	if isServiceManaged() && serviceIsActive() {
 		running = true
-	} else if s != nil && s.DaemonPID != 0 && processAlive(s.DaemonPID) {
+	} else if s != nil && s.DaemonPID != 0 && daemonAlive(s.DaemonPID) {
 		running = true
 	} else if s != nil && s.LocalPort != 0 && portResponds(s.LocalPort) {
 		running = true

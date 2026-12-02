@@ -1335,7 +1335,8 @@ worse as soon as a team shares one centralised cluster.
 `resolveProxy` therefore resolves in this order, and reports which one
 it used so a command can say so:
 
-1. `--proxy` (a one-off override),
+1. `--proxy`, which bootstrap and reset save to the config, as
+   `prism up --proxy` does,
 2. **`config.Proxy`** — the authority,
 3. the existing sidecar's proxy,
 4. `tsh status`, only when nothing is configured at all (a first
@@ -1350,7 +1351,9 @@ every beam and recording link) with a cluster none of the traffic went
 to.
 
 So **moving clusters means `prism config set proxy <addr>` first**, then
-bootstrap or reset. A machine configured for one cluster never follows
+bootstrap or reset, or passing either of them `--proxy`. Both save the
+cluster they used, so the config always names the cluster the identity
+lives on. A machine configured for one cluster never follows
 a stray `tsh login` elsewhere, and `prism tbot reset`'s plan prints a
 "this moves it from A to B" note when the target differs from the
 sidecar's, because that is a migration rather than a repair.

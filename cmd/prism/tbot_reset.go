@@ -227,13 +227,9 @@ func cmdTbotReset(args []string) error {
 	}
 	cfg.Identity = state.IdentitySourceTbot
 	cfg.TbotDir = resolvedDir
-	if cfg.Proxy == "" {
-		// Without this `prism up` warns that no proxy is configured,
-		// and a later switch to tsh mode has nothing to log in to. The
-		// address is already in hand, so leaving it unset is just a
-		// loose end for the user to trip over.
-		cfg.Proxy = resolvedProxy
-	}
+	// The cluster the identity now lives on. It differs from the config
+	// only when --proxy named another one, and then the config follows.
+	cfg.Proxy = resolvedProxy
 	if err := config.Save(cfg); err != nil {
 		return step.fail(err)
 	}
@@ -364,10 +360,10 @@ explicitly — your current login context is not consulted:
 On this machine, in %s:
   delete  storage/ (the joined identity), tsh-identity/, .prism-tbot.json,
           tbot.yaml, role.yaml, bot.yaml, token.yaml
-  write   a fresh set, and set identity=tbot
+  write   a fresh set, and set identity=tbot and proxy=%s
 
 Then it restarts prism and sends one request through it to check.
-`, proxy, from, lockLines.String(), want.Bot, want.Role, want.Token, dir)
+`, proxy, from, lockLines.String(), want.Bot, want.Role, want.Token, dir, proxy)
 
 	if len(locks) > 0 {
 		fmt.Fprintf(&b, `

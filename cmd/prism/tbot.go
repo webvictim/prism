@@ -219,13 +219,14 @@ name:
 		return fmt.Errorf("save sidecar: %w", err)
 	}
 
-	// Persist tbot.dir in config so `prism up` uses it automatically.
+	// Persist tbot.dir and the cluster in config so `prism up` uses them.
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	if cfg.TbotDir != resolvedDir {
+	if cfg.TbotDir != resolvedDir || cfg.Proxy != resolvedProxy {
 		cfg.TbotDir = resolvedDir
+		cfg.Proxy = resolvedProxy
 		if err := config.Save(cfg); err != nil {
 			return fmt.Errorf("save config: %w", err)
 		}

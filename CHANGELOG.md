@@ -176,6 +176,13 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   still ran `tsh app login` against the old one, so the daemon started
   on the new cluster without its app logins. The login now goes to the
   cluster `--proxy` names.
+- **`prism tbot bootstrap` and `prism tbot reset` save the cluster they
+  use.** Following bootstrap's printed steps left prism's config with no
+  proxy, so every `prism up` warned about it, the quota display stayed
+  off, and tsh calls went to whichever cluster your shell last logged in
+  to. `prism tbot reset --proxy <other>` rebuilt the identity on the
+  other cluster but left the config on the old one. Both now save the
+  cluster to the config, and reset's plan says so.
 
 ## [v0.5.0] — 2026-11-23
 

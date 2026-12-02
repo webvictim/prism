@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/machineid"
 	"github.com/webvictim/prism/internal/state"
 	"github.com/webvictim/prism/internal/tbot"
@@ -276,5 +277,24 @@ func TestResetRunsItsStepsInOrder(t *testing.T) {
 	b, _ := os.ReadFile(log)
 	if got := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Equal(got, wantCalls) {
 		t.Errorf("calls:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantCalls, "\n"))
+	}
+}
+
+// `prism tbot reset --proxy B` on a machine set for A rebuilds the
+// identity on B, so prism's config has to move to B with it.
+func TestResetSavesTheClusterItRebuiltOn(t *testing.T) {
+	want := tbot.NamesForHost("laptop")
+	root, _ := fakeTeleport(t, tctlAnswersReset(want))
+	if err := config.Save(&config.Config{Proxy: "a.example.com:443"}); err != nil {
+		t.Fatal(err)
+	}
+	runResetToStep7(t, "--dir", filepath.Join(root, "tbot"), "--proxy", "b.example.com:443",
+		"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxy != "b.example.com:443" {
+		t.Errorf("config proxy = %q after a reset on b.example.com:443", cfg.Proxy)
 	}
 }

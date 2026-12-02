@@ -219,9 +219,6 @@ func (h *Handler) scrubAndProxy(w http.ResponseWriter, r *http.Request) {
 	// request it held open would keep the daemon from ever restarting.
 	capture.InFlight.Add(1)
 	defer capture.InFlight.Add(-1)
-	if scrub.AnthropicRequest(w, r, h.Logger, h.Debug) {
-		return
-	}
 
 	start := time.Now()
 	reqSize := r.Header.Get("Content-Length")
@@ -244,7 +241,9 @@ func (h *Handler) scrubAndProxy(w http.ResponseWriter, r *http.Request) {
 		rw = cw
 	}
 
-	h.getTunnelProxy().ServeHTTP(rw, r)
+	if !scrub.AnthropicRequest(rw, r, h.Logger, h.Debug) {
+		h.getTunnelProxy().ServeHTTP(rw, r)
+	}
 
 	// One line per request, same shape as the router's — the formatting
 	// is shared so the two paths cannot drift.

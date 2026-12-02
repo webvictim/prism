@@ -173,6 +173,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   as `1790000000000000000`, so the next call could name the wrong thing.
   The same happened to OpenAI requests that prism rewrites. prism now
   keeps the digits as they were.
+- **`prism logs` shows the requests prism refuses in forward-proxy
+  mode.** With `claude_forward_proxy_mode` on, a Claude request that
+  prism answered itself, such as the 400 for structured output, left no
+  line in the log. It now gets the same line as any other request, as it
+  already did without forward-proxy mode.
 
 ## [v0.5.0] — 2026-11-23
 

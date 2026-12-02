@@ -219,6 +219,20 @@ func TestForwardProxyLogsOneCombinedLine(t *testing.T) {
 	}
 }
 
+// A request the scrubbing answers itself still gets its log line, as it
+// does on the router.
+func TestForwardProxyLogsItsOwnRejection(t *testing.T) {
+	lw := &logWriter{}
+	send, _ := mitmUsageHarness(t, lw, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("request reached the tunnel")
+	})
+	send(`{"model":"m","messages":[],"output_config":{"format":{"type":"json_schema"}}}`)
+
+	if got := lw.String(); !strings.Contains(got, "POST /v1/messages 400") {
+		t.Errorf("no request line for the 400; log was:\n%s", got)
+	}
+}
+
 // A request the forward proxy sends to the tunnel counts as in flight
 // while it is served, so an upgrade restart waits for it too.
 func TestForwardProxyCountsInFlight(t *testing.T) {

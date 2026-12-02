@@ -190,6 +190,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   secret, switched to the hostname's names, and told you to remove the
   bot that was working. It now updates such an identity in place, and
   starts a new one only when you pass a different `--token-name`.
+- **`prism tbot configure` won't read a join secret from the wrong
+  cluster.** On a tbot directory with no cluster recorded, it ran tctl
+  without naming one, so tctl used whichever cluster your shell last
+  logged in to, and prism saved that cluster's secret. prism now refuses
+  to run tctl without a cluster to name.
 
 ## [v0.5.0] — 2026-11-23
 

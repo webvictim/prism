@@ -751,9 +751,9 @@ display only:
   `TestReadQuotaNeverRunsTctlWithoutALogin` guards it.
 - **Always the configured cluster.** tctl gets `--auth-server=<config.Proxy>`
   and nothing else: no sidecar or tsh-profile fallback, and nothing at all
-  with no proxy. `captureTctlQuiet` refuses an empty proxy, because
-  `tctlArgs` would drop the flag. `quota.json` records its proxy, and
-  `quota.Load` ignores a file written for another one.
+  with no proxy, since `tctlArgs` refuses an empty one. `quota.json`
+  records its proxy, and `quota.Load` ignores a file written for another
+  one.
 - **The limits aren't readable**: they're the app's `inference.quota`, a
   v19 field the 18.x tsh/tctl that clusters pin drop (`quota: null`). So
   `internal/quota/limits.go` holds compiled-in defaults matching the live
@@ -1321,7 +1321,10 @@ into. prism's configured proxy is the authority instead, so:
 - tctl calls go through `cmd/prism/tctl.go`, which prepends
   `--auth-server=<host:port>` (`withDefaultPort` fills in `:443`, since
   a bare hostname is a normal thing to find in prism's config and not
-  something tctl accepts). `runTctl` tees stderr for MFA prompts;
+  something tctl accepts). With no proxy `tctlArgs` refuses, so no tctl
+  call can fall back to the shell's last login: `prism tbot configure`
+  on a tbot directory with no cluster recorded used to read that
+  cluster's join secret. `runTctl` tees stderr for MFA prompts;
   `captureTctl` keeps stdout clean for the JSON prism parses.
 
 **Why it matters more than it looks.** Without it, `prism tbot reset`

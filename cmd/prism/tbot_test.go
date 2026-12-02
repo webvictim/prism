@@ -72,3 +72,19 @@ func TestBootstrapKeepsAWorkingIdentityWithCustomNames(t *testing.T) {
 		t.Errorf("sidecar now %+v, want the new token and no secret", sc)
 	}
 }
+
+// With no cluster recorded, configure must not ask tctl, which would
+// read the join secret from whichever cluster the shell last logged in to.
+func TestConfigureRefusesTctlWithoutACluster(t *testing.T) {
+	root, log := fakeTeleport(t, `  *) printf '%s' '[{"status":{"bound_keypair":{"registration_secret":"wrong-cluster"}}}]' ;;`)
+	dir := filepath.Join(root, "tbot")
+	if err := tbot.SaveSidecar(dir, &tbot.SidecarConfig{TokenName: "prism-bot-token-orion"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdTbotConfigure([]string{"--dir", dir}); err == nil {
+		t.Error("configure succeeded with no cluster to name")
+	}
+	if b, _ := os.ReadFile(log); len(b) > 0 {
+		t.Errorf("ran %s", b)
+	}
+}

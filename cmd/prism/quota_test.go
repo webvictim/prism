@@ -81,8 +81,8 @@ func TestReadQuotaNamesTheConfiguredCluster(t *testing.T) {
 	if f.gotProxy != cfg.Proxy {
 		t.Errorf("tctl aimed at %q, want the configured proxy", f.gotProxy)
 	}
-	if got := tctlArgs(f.gotProxy, f.gotArgs...); got[0] != "--auth-server=fresh-beans.beams.sh:443" {
-		t.Errorf("tctl args %v", got)
+	if got, err := tctlArgs(f.gotProxy, f.gotArgs...); err != nil || got[0] != "--auth-server=fresh-beans.beams.sh:443" {
+		t.Errorf("tctl args %v, %v", got, err)
 	}
 }
 

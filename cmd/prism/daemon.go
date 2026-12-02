@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 
 	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/config"
@@ -111,7 +113,17 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 			AnthropicToolTypes: cfg.AnthropicStripToolTypes,
 			OpenAIFields:       cfg.OpenAIStripFields,
 			OpenAIToolTypes:    cfg.OpenAIStripToolTypes,
+			AnthropicMaxEffort: cfg.AnthropicMaxEffort,
 		})
+		switch v := cfg.AnthropicMaxEffort; {
+		case v == "":
+		case slices.Contains(scrub.EffortLevels, v):
+			logger.Printf("daemon: anthropic_max_effort=%s", v)
+		default:
+			// Only `prism config set` checks the value; a hand edit would
+			// otherwise read as a cap in force.
+			logger.Printf("daemon: ignoring anthropic_max_effort=%q (use one of %s)", v, strings.Join(scrub.EffortLevels, ", "))
+		}
 		for _, l := range []struct {
 			key  string
 			vals []string

@@ -233,8 +233,41 @@ The cluster's Anthropic gateway is Bedrock-backed. The shared scrub
 package (`internal/scrub/anthropic.go`) mutates `/v1/messages`
 requests, identically for the router and the MITM forward proxy:
 
+- **Trims `thinking` and `output_config`** to what the gateway accepts,
+  so the thinking level a client picks reaches the model: `thinking` of
+  type `adaptive` with `display` `summarized` or `omitted`, and
+  `output_config.effort`. Checked 2026-11-29 against claude-opus-5-5 and
+  claude-sonnet-5: the gateway rejects display `updates` and
+  `output_config.task_budget`, and both models refuse type `enabled`, as
+  Anthropic's API does for adaptive-only models. prism drops a thinking
+  object of any other type whole, so the model's default applies: on a
+  cluster serving older models their thinking budget still doesn't reach
+  them. **`disabled` is dropped too, on purpose**: claude-sonnet-5 takes
+  it but claude-opus-5-5 answers it with a 400, so passing it would break
+  a client that switches thinking off for a side request, where dropping
+  it leaves the model's default, as prism always has. A capped
+  non-streaming request also loses an effort above `medium`, since
+  thinking shares the 8192-token cap with the answer. Both fields used to be stripped
+  outright, so neither Pi's thinking level nor Claude Code's effort
+  reached the model. Claude Code also puts an `output_config` inside a
+  message (a mid-conversation effort change), which the gateway rejects;
+  prism leaves messages alone, and in the requests captured on 2026-11-29
+  Claude Code's retry dropped it. For the same reason `piForGateway` turns
+  off `supportsMidConvoEffort` on every entry prism writes, Claude ones
+  included: with it, Pi sends the level inside `role: "system"` messages.
+- **Caps the effort at `anthropic_max_effort`** when it's set (empty by
+  default): an `output_config.effort` above it, in the API's order `low`
+  < `medium` < `high` < `xhigh` < `max` (`scrub.EffortLevels`), is
+  lowered to it. A value outside that list passes untouched. Output
+  tokens bind the tenant's daily quota (see
+  [Tenant token quotas](#tenant-token-quotas)) and Claude Code sends
+  `xhigh`, so this is the lever for a tenant that runs short. It lives in
+  `scrub.Extra` and is read at daemon startup, like the strip lists, and
+  runs before the non-streaming cap, so `low` survives that cap. Both
+  the lowering and the non-streaming drop log a `scrub:` line in debug
+  mode, as the `max_tokens` cap does.
 - **Strips top-level fields**: `metadata`, `context_management`,
-  `thinking`, `diagnostics`, `output_config`, `fallbacks`. Pi sends
+  `diagnostics`, `fallbacks`. Pi sends
   `fallbacks` for models with refusal fallbacks, but the Bedrock-backed
   gateway does not support Anthropic's server-side fallback beta. Add new
   fields to `anthropicStripFields` when a client feature breaks; as a
@@ -1614,11 +1647,14 @@ one id; launch a narrowed or `--overwrite` config with `prism exec pi`.
   `baseUrl`/`api`/`provider`, which the provider supplies.
 - **`piForGateway` turns off `compat.supportsMidConvoEffort`** on every
   entry prism writes, kept ones included. With it, Pi carries the thinking
-  level in `configuration_update` input items, which the gateway rejects
-  ("The 'configuration_update' item type is not supported with this
-  model"); without it Pi sends `reasoning.effort`, which it accepts. A
-  gateway capability, not a model quirk — verified for GPT-6 Luna and 6.1
-  Sol, including `:high`.
+  level in `configuration_update` input items to OpenAI models, which the
+  gateway rejects ("The 'configuration_update' item type is not supported
+  with this model"), and to Claude models it sends effort `low` at the top
+  and the real level in a `role: "system"` message's `output_config`,
+  which the gateway rejects too. Without it Pi sends `reasoning.effort` or
+  `output_config.effort`, which it accepts. A gateway capability, not a
+  model quirk — verified for GPT-6 Luna and 6.1 Sol, including `:high`,
+  and from a captured request for claude-opus-5-5 (2026-11-29).
 - On a fresh install, or when either provider is absent from the catalog,
   `prism pi` runs `pi update --models` first. `toolEnv` supplies dummy
   Anthropic and OpenAI keys so both catalogs are available; entries also

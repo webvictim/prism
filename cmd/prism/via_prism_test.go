@@ -579,10 +579,15 @@ func TestWritePiModelsConfigAddsViaPrismProviders(t *testing.T) {
 // off without touching the registry's own copy.
 func TestPiForGatewayDropsMidConvoEffort(t *testing.T) {
 	compat := map[string]any{"supportsMidConvoEffort": true, "supportsStrictMode": true}
-	store := map[string]piStoreProvider{piOpenAI: {Models: []map[string]any{{"id": "gpt", "compat": compat}}}}
+	store := map[string]piStoreProvider{
+		piOpenAI:    {Models: []map[string]any{{"id": "gpt", "compat": compat}}},
+		piAnthropic: {Models: []map[string]any{{"id": "claude", "compat": compat}}},
+	}
 	for name, entry := range map[string]map[string]any{
-		"via prism": piViaPrismModel(store, routeResponses, "gpt"),
-		"override":  piOverrides(store[piOpenAI], "", "http://127.0.0.1:7331/v1")[0],
+		"via prism":        piViaPrismModel(store, routeResponses, "gpt"),
+		"override":         piOverrides(store[piOpenAI], "", "http://127.0.0.1:7331/v1")[0],
+		"claude via prism": piViaPrismModel(store, routeMessages, "claude"),
+		"claude override":  piOverrides(store[piAnthropic], "", "http://127.0.0.1:7331")[0],
 	} {
 		got := entry["compat"].(map[string]any)
 		if got["supportsMidConvoEffort"] != false || got["supportsStrictMode"] != true {

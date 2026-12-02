@@ -459,10 +459,12 @@ func piChatModel(m map[string]any) bool {
 // not of any one model.
 //
 // supportsMidConvoEffort makes Pi carry the thinking level in
-// `configuration_update` input items, which the Bedrock-backed gateway
-// rejects outright ("The 'configuration_update' item type is not
-// supported with this model"). Without it Pi sends reasoning.effort,
-// which the gateway takes, so the chosen thinking level still applies.
+// `configuration_update` input items to OpenAI models, which the
+// Bedrock-backed gateway rejects outright ("The 'configuration_update'
+// item type is not supported with this model"), and in a role "system"
+// message's output_config to Claude models, which it rejects too. Without
+// it Pi sends reasoning.effort or output_config.effort, which the gateway
+// takes, so the chosen thinking level still applies.
 func piForGateway(entry map[string]any) {
 	compat, ok := entry["compat"].(map[string]any)
 	if !ok {

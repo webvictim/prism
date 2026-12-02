@@ -75,6 +75,12 @@ type Config struct {
 	// escape hatch for a new body field the gateway rejects. Read at
 	// daemon startup.
 	AnthropicStripFields []string `json:"anthropic_strip_fields,omitempty"`
+	// AnthropicMaxEffort caps the output_config.effort prism passes to
+	// the Anthropic gateway (internal/scrub): a higher one is lowered to
+	// it. Empty is no cap. It is the lever for a tenant that runs short
+	// of its output-token quota, since Claude Code sends xhigh. Read at
+	// daemon startup.
+	AnthropicMaxEffort string `json:"anthropic_max_effort,omitempty"`
 	// OpenAIStripFields / OpenAIStripToolTypes are the OpenAI
 	// equivalents, applied to /v1/responses and /v1/chat/completions
 	// (tool types only matter on /v1/responses; the chat/completions

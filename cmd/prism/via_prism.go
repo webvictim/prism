@@ -55,15 +55,6 @@ var viaPrismProviders = []viaPrismProvider{
 	{"prism-openai-chat", "OpenAI chat/completions via prism", routeChat},
 }
 
-func viaPrismProviderFor(route string) viaPrismProvider {
-	for _, p := range viaPrismProviders {
-		if p.Route == route {
-			return p
-		}
-	}
-	panic("unknown route " + route)
-}
-
 // viaPrismRouteOf maps a provider id back to its route, for reading which
 // route an existing entry was given.
 func viaPrismRouteOf(providerID string) (string, bool) {

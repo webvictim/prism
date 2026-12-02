@@ -489,8 +489,10 @@ in Claude Code (below).
   (`--auth-server=<proxy>`), never at whichever cluster your shell last
   logged into, and numbers saved for one proxy are never shown for
   another.
-- **Running short on Claude output tokens?** Claude Code asks for effort
-  `xhigh`, which makes the model think more and spend more output.
+- **Running short on Claude output tokens?** prism passes on the effort
+  a client asks for. Claude Code asks for `medium` on Opus and `high` on
+  Sonnet unless you've chosen another level, and a higher one (`xhigh`,
+  `max`) makes the model think more and spend more output.
   `prism config set anthropic_max_effort medium` (or `low`, `high`,
   `xhigh`, `max`) lowers any higher effort to that one, for every client;
   `prism config unset anthropic_max_effort` removes the cap. Restart the

@@ -19,7 +19,7 @@ type Extra struct {
 	// AnthropicMaxEffort (anthropic_max_effort) is the highest
 	// output_config.effort passed to the gateway, one of EffortLevels;
 	// empty is no cap. Output tokens are what bind a tenant's daily
-	// quota, and Claude Code sends xhigh.
+	// quota, and a user's own effort setting can ask for xhigh or max.
 	AnthropicMaxEffort string
 }
 

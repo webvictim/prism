@@ -260,8 +260,12 @@ requests, identically for the router and the MITM forward proxy:
   < `medium` < `high` < `xhigh` < `max` (`scrub.EffortLevels`), is
   lowered to it. A value outside that list passes untouched. Output
   tokens bind the tenant's daily quota (see
-  [Tenant token quotas](#tenant-token-quotas)) and Claude Code sends
-  `xhigh`, so this is the lever for a tenant that runs short. It lives in
+  [Tenant token quotas](#tenant-token-quotas)) and a user's own effort
+  setting can ask for `xhigh` or `max`, so this is the lever for a
+  tenant that runs short. Claude Code itself asks for `medium` on
+  claude-opus-5-5 and `high` on claude-sonnet-5 when nothing is set
+  (captured from 2.1.334 with an empty config directory, 2026-12-02).
+  #11 said it sends `xhigh`; that is a chosen level, not the default. It lives in
   `scrub.Extra` and is read at daemon startup, like the strip lists, and
   runs before the non-streaming cap, so `low` survives that cap. Both
   the lowering and the non-streaming drop log a `scrub:` line in debug

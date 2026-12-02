@@ -78,8 +78,8 @@ type Config struct {
 	// AnthropicMaxEffort caps the output_config.effort prism passes to
 	// the Anthropic gateway (internal/scrub): a higher one is lowered to
 	// it. Empty is no cap. It is the lever for a tenant that runs short
-	// of its output-token quota, since Claude Code sends xhigh. Read at
-	// daemon startup.
+	// of its output-token quota when users choose a high effort (xhigh,
+	// max). Read at daemon startup.
 	AnthropicMaxEffort string `json:"anthropic_max_effort,omitempty"`
 	// OpenAIStripFields / OpenAIStripToolTypes are the OpenAI
 	// equivalents, applied to /v1/responses and /v1/chat/completions

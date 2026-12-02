@@ -44,12 +44,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   upgrade to this version itself still needs `prism down && prism up`**:
   the daemon running now doesn't have the check yet.
 - **`anthropic_max_effort` caps the effort Claude runs at.** With the
-  thinking level now reaching Claude (below), Claude Code's `xhigh` costs
-  more output tokens, which is what a tenant's daily quota limits. `prism
-  config set anthropic_max_effort medium` lowers any higher effort to
-  `medium` for every client; `low`, `high`, `xhigh` and `max` work too.
-  Unset by default, so nothing is capped. Restart the daemon after
-  setting it.
+  thinking level now reaching Claude (below), a user who has set a high
+  effort, such as `xhigh` in Claude Code, spends more output tokens,
+  which is what a tenant's daily quota limits. `prism config set
+  anthropic_max_effort medium` lowers any higher effort to `medium` for
+  every client; `low`, `high`, `xhigh` and `max` work too. Unset by
+  default, so nothing is capped. Restart the daemon after setting it.
 
 ### Changed
 
@@ -90,11 +90,15 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   that take adaptive thinking, and prism passes them on minus the parts
   it still rejects (display `updates`, `output_config.task_budget`) and
   any `thinking` other than adaptive. Things that change:
-  - Claude Code's effort (it sends `xhigh`) now applies, so its replies
-    through prism can take longer and use more of the tenant's quota;
-    `anthropic_max_effort` (above) caps it. A
-    mid-conversation effort change in Claude Code still doesn't: the
-    gateway rejects `output_config` inside a message.
+  - Claude Code's effort setting now applies. Unset, Claude Code asks
+    for `medium` on claude-opus-5-5 and `high` on claude-sonnet-5
+    (Claude Code 2.1.334), so a default session is unlikely to cost more
+    than before. A session where you've chosen `xhigh` or `max`
+    (`effortLevel` in Claude Code's settings, `/effort`, or `--effort`)
+    now runs at it, taking longer and using more of the tenant's quota;
+    `anthropic_max_effort` (above) caps it. A mid-conversation effort
+    change in Claude Code still doesn't apply: the gateway rejects
+    `output_config` inside a message.
   - A non-streaming request whose `max_tokens` prism caps at 8192 loses
     an effort above `medium`, since thinking shares that cap with the
     answer.

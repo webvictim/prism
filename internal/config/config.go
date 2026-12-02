@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 )
 
 // Config is the on-disk shape. Add fields here as needed; everything is
@@ -151,6 +153,7 @@ func (c *Config) UnmarshalJSON(b []byte) error {
 	type alias Config
 	aux := struct {
 		*alias
+		// A legacy key added here goes in knownKeys too, or Save keeps it.
 		LegacyTbotDir string `json:"tbot_dir,omitempty"`
 		// The pre-release name, from when it only governed Codex.
 		LegacyModelDiscovery *bool `json:"codex_model_discovery,omitempty"`
@@ -212,7 +215,9 @@ func Load() (*Config, error) {
 	return &c, nil
 }
 
-// Save writes the config atomically (mode 0600).
+// Save writes the config atomically (mode 0600). Keys in the file that
+// this build doesn't know are kept: a newer prism on the same machine
+// wrote them, and an older one changing another key mustn't lose them.
 func Save(c *Config) error {
 	d, err := dir()
 	if err != nil {
@@ -223,7 +228,23 @@ func Save(c *Config) error {
 	}
 	p := filepath.Join(d, "config.json")
 	tmp := p + ".tmp"
-	b, err := json.MarshalIndent(c, "", "  ")
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	var out, prev map[string]json.RawMessage
+	if err := json.Unmarshal(b, &out); err != nil {
+		return err
+	}
+	if old, err := os.ReadFile(p); err == nil && json.Unmarshal(old, &prev) == nil {
+		known := knownKeys()
+		for k, v := range prev {
+			if !known[k] {
+				out[k] = v
+			}
+		}
+	}
+	b, err = json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -231,4 +252,16 @@ func Save(c *Config) error {
 		return err
 	}
 	return os.Rename(tmp, p)
+}
+
+// knownKeys are the keys this build reads: Config's, and the legacy ones
+// UnmarshalJSON migrates, which Save drops rather than keeps.
+func knownKeys() map[string]bool {
+	known := map[string]bool{"tbot_dir": true, "codex_model_discovery": true}
+	t := reflect.TypeFor[Config]()
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		known[name] = true
+	}
+	return known
 }

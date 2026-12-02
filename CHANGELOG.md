@@ -192,6 +192,13 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   window with no known limit, the key was left out, though `status --json`
   promises every key on every run. It is now `null`, like `output_limit`
   and `used_percent` beside it.
+- **Settings from a newer prism survive an older one.** prism rewrote
+  `config.json` with only the keys it knew, so with two versions on one
+  machine, `prism config set identity tsh` from the older one removed a
+  newer key such as `anthropic_max_effort`. prism now keeps the keys it
+  doesn't know when it saves the config, so from this version on an
+  older build leaves a newer one's settings alone. The file's keys are
+  now in alphabetical order.
 
 ## [v0.5.0] — 2026-11-23
 

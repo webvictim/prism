@@ -155,7 +155,7 @@ func FilesForRange(dir string, since time.Time) ([]string, error) {
 
 	// Only include months from since to now.
 	now := time.Now().UTC()
-	y, m, _ := since.Date()
+	y, m, _ := since.UTC().Date()
 	for {
 		t := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
 		if t.After(now.AddDate(0, 1, 0)) {

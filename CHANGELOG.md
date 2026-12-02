@@ -172,6 +172,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   input and 0.5M output showed 40% with no setting and 10% after `prism
   config set quota_limits openai=5M`, the same output limit, and `prism
   doctor` stopped warning near the limit. The input limit now stays.
+- **The quota counts the end of last month east of UTC.** prism keeps
+  usage in one file per month, named by the UTC month, but picked the
+  files to read by the month in your time zone. Early on the 1st, ahead of
+  UTC, it skipped the previous month's file, so a quota reading that had
+  gone stale was topped up with almost nothing: 5 tokens shown where this
+  machine had sent a million. prism now picks the files by UTC month.
 
 ## [v0.5.0] — 2026-11-23
 

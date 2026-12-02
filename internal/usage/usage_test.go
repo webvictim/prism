@@ -76,6 +76,27 @@ func TestLoadSinceFilter(t *testing.T) {
 	}
 }
 
+// Files are named by UTC month, so a start time that is still November in
+// UTC but already December in the caller's zone must still read November.
+func TestLoadSinceInAZoneAheadOfUTC(t *testing.T) {
+	dir := t.TempDir()
+	w, err := NewWriter(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := time.Date(2026, 11, 30, 20, 0, 0, 0, time.UTC)
+	w.Write(Record{Timestamp: rec, Backend: "anthropic", OutputTokens: 42})
+	w.Close()
+	since := time.Date(2026, 11, 30, 19, 0, 0, 0, time.UTC).In(time.FixedZone("AEST", 10*3600)) // Dec 1 05:00 there
+	records, err := Load(dir, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want 1 (since %s, record %s)", len(records), since, rec)
+	}
+}
+
 func TestFilesForRangeIncludesLegacyFile(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "usage")

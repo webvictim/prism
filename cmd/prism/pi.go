@@ -537,9 +537,8 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 		return res, err
 	}
 	if overwrite && len(orig) > 0 {
-		res.Backup = res.Path + ".bak"
-		if err := os.WriteFile(res.Backup, orig, 0o600); err != nil {
-			return res, fmt.Errorf("back up %s: %w", res.Path, err)
+		if res.Backup, err = backupFile(res.Path, orig); err != nil {
+			return res, err
 		}
 	}
 	if err := writeFileAtomic(res.Path, data); err != nil {
@@ -780,6 +779,28 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmpPath, path)
+}
+
+// backupFile saves orig beside path, as path.bak or, when that is taken, a
+// timestamped name: an earlier backup may be the only copy of what an
+// --overwrite removed.
+func backupFile(path string, orig []byte) (string, error) {
+	backup := path + ".bak"
+	f, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		backup = path + ".bak-" + time.Now().Format("20060102-150405")
+		f, err = os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}
+	if err == nil {
+		_, err = f.Write(orig)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("back up %s: %w", path, err)
+	}
+	return backup, nil
 }
 
 // Pi's provider keys. Only these two are tunnelled; any other provider in

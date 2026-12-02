@@ -618,8 +618,9 @@ provider's base URL follows the router port, but an entry already there is
 left as it is, so you can edit one (OpenCode's `limit`, say) and keep the
 edit. OpenCode's config is edited in place, so your comments and the rest
 of the file survive. `--overwrite` instead replaces every provider in the
-file with prism's alone, after copying the file to `<file>.bak`; settings
-outside the provider block are kept.
+file with prism's alone, after copying the file to `<file>.bak` (or to
+`<file>.bak-<date>-<time>` if a `.bak` is already there, so an earlier
+backup is never replaced); settings outside the provider block are kept.
 
 `prism opencode` and `prism pi` do the additive refresh on every launch,
 from the daemon's cached model list so a launch never waits on the

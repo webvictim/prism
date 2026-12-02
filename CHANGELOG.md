@@ -189,6 +189,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   settings, and two at once wrote through the same temporary file: one
   failed with "rename … no such file or directory" and started without
   the quota. Each write now uses a temporary file of its own.
+- **A second `--overwrite` keeps the first backup.** `prism setup pi
+  --overwrite` and `prism setup opencode --overwrite` always backed the
+  file up to `<file>.bak`. Run a second time, they replaced that backup
+  with a copy of a file that had already lost your own providers, so
+  nothing held them any more. When a `.bak` exists, the new backup now
+  goes to `<file>.bak-<date>-<time>`, and prism prints which name it used.
 
 ## [v0.5.0] — 2026-11-23
 

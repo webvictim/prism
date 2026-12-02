@@ -479,6 +479,19 @@ func TestWriteOpencodeConfigOverwriteKeepsOtherSettings(t *testing.T) {
 	if !strings.Contains(string(raw), "// These bill straight to the vendor.") || dig(doc, "plugins") == nil {
 		t.Error("--overwrite touched settings outside the provider block")
 	}
+
+	// The port moved; a second --overwrite must not replace the only copy
+	// of the user's own providers.
+	again, err := writeOpencodeConfig(path, 7400, *src, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bak, _ := os.ReadFile(res.Backup); string(bak) != opencodeFixture {
+		t.Errorf("the second --overwrite replaced %s", res.Backup)
+	}
+	if bak, _ := os.ReadFile(again.Backup); again.Backup == res.Backup || string(bak) != string(raw) {
+		t.Errorf("second backup %q doesn't hold the file it replaced", again.Backup)
+	}
 }
 
 func TestWriteOpencodeConfigCreatesFileAndWarns(t *testing.T) {

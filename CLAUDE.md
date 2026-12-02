@@ -1641,7 +1641,10 @@ keeps the old entry when asking fails.
   change — key, npm/api) are refreshed; a model gets an entry only if no
   prism provider has one, so user edits to an entry survive.
   `--overwrite` replaces every provider with prism's only, after copying
-  the file to `.bak`; other top-level settings stay.
+  the file to `.bak`, or to `.bak-<date>-<time>` when a `.bak` exists
+  (`backupFile`): a second `--overwrite` would otherwise replace the only
+  copy of the user's providers with a file that already lost them. Other
+  top-level settings stay.
 - **Launches refresh too**, additively, from the daemon's model cache only
   (`launchModelApps`) and failing open. The config commands look live,
   like `prism models`, falling back to the cache.

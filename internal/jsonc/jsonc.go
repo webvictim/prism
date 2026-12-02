@@ -211,6 +211,9 @@ func (p *parser) object() (*node, error) {
 		}
 		keyStart := p.pos
 		keyEnd := stringEnd(p.src, p.pos)
+		if keyEnd > len(p.src) {
+			return nil, p.errorf("unterminated string")
+		}
 		var key string
 		if err := json.Unmarshal(p.src[keyStart:keyEnd], &key); err != nil {
 			return nil, p.errorf("invalid key")

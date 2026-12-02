@@ -166,6 +166,14 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
+- **Two prism commands started at once no longer start two tbots.**
+  Without `prism install`, two `prism up` or `prism claude` started
+  within a fraction of a second each started a daemon, and both daemons
+  started tbot on the same identity. The second daemon then exited and
+  left its tbot running. Two tbots renewing one identity get its join
+  token locked, and prism stops working until `prism tbot reset`. The
+  second daemon now finds the router port taken and exits before it
+  starts tbot.
 
 ## [v0.5.0] — 2026-11-23
 

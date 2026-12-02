@@ -1,0 +1,67 @@
+//go:build !windows
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/webvictim/prism/internal/state"
+	"github.com/webvictim/prism/internal/tbot"
+)
+
+// tbotSession is a session runTbotDaemon can start: a tbot directory with
+// a sidecar, free ports, and a fake tbot first on PATH.
+func tbotSession(t *testing.T) *state.State {
+	t.Helper()
+	bin := buildFakeTbot(t)
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := t.TempDir()
+	if err := tbot.SaveSidecar(dir, &tbot.SidecarConfig{ProxyServer: "example.invalid:443", TokenName: "t", RegistrationSecret: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	return &state.State{
+		LocalPort:      closedPort(t),
+		AnthropicPort:  closedPort(t),
+		OpenAIPort:     closedPort(t),
+		IdentitySource: state.IdentitySourceTbot,
+		TbotDir:        dir,
+	}
+}
+
+// sessionTbots returns the pids of the tbots running s's tbot.yaml.
+func sessionTbots(s *state.State) []int {
+	procs, _ := tbotProcesses()
+	return tbotsOnConfig(procs, tbot.TbotYAMLPath(s.TbotDir))
+}
+
+// Two daemons started together used to both start tbot, and two tbots on
+// one identity get its join token locked. The router port is what tells
+// the second one the first is there, so it has to be taken before tbot
+// starts.
+func TestTbotDaemonWithItsPortTakenStartsNoTbot(t *testing.T) {
+	s := tbotSession(t)
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", s.LocalPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := runTbotDaemon(ctx, s, log.New(io.Discard, "", 0), nil, "", nil, false); err == nil {
+		t.Fatal("runTbotDaemon started with its router port taken")
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if pids := sessionTbots(s); len(pids) > 0 {
+			t.Fatalf("a daemon that could not bind its router port started tbot (pid %v)", pids)
+		}
+	}
+}

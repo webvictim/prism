@@ -211,11 +211,16 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 	if err != nil {
 		return fmt.Errorf("router: %w", err)
 	}
+	// Bound before any tunnel starts: the port is what stops a second daemon.
+	ln, err := rtr.Listen()
+	if err != nil {
+		return fmt.Errorf("router: %w", err)
+	}
 
 	errCh := make(chan error, 3)
 	go func() { errCh <- anthropicSvc.Serve(ctx) }()
 	go func() { errCh <- openaiSvc.Serve(ctx) }()
-	go func() { errCh <- rtr.Serve(ctx) }()
+	go func() { errCh <- rtr.Serve(ctx, ln) }()
 
 	select {
 	case <-ctx.Done():
@@ -293,10 +298,16 @@ func runTbotDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *
 	if err != nil {
 		return fmt.Errorf("router: %w", err)
 	}
+	// Bound before tbot starts: the port is what stops a second daemon,
+	// and two tbots on one identity get its join token locked.
+	ln, err := rtr.Listen()
+	if err != nil {
+		return fmt.Errorf("router: %w", err)
+	}
 
 	errCh := make(chan error, 2)
 	go func() { errCh <- tbotSvc.Serve(ctx) }()
-	go func() { errCh <- rtr.Serve(ctx) }()
+	go func() { errCh <- rtr.Serve(ctx, ln) }()
 
 	select {
 	case <-ctx.Done():

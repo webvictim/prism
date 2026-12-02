@@ -45,8 +45,10 @@ func tbotUsage() error {
 	fmt.Fprint(os.Stderr, `Usage:
   prism tbot bootstrap [--dir DIR] [--proxy HOST:PORT] [--token-name N] [--role-name N] [--bot-name N]
       Generate role/token/bot/tbot.yaml templates for a Machine ID-based
-      identity. Defaults read from `+"`tsh status`"+`. Prints the
-      `+"`tctl create -f`"+` commands you need to run next.
+      identity. Names default to this machine's hostname; the cluster to
+      prism's config, then the tbot directory's saved config, then
+      `+"`tsh status`"+`. Prints the `+"`tctl create -f`"+` commands you
+      need to run next.
 
   prism tbot configure --registration-secret SECRET [--dir DIR]
       Persists the registration secret (from `+"`tctl get token/...`"+`)
@@ -78,7 +80,7 @@ func cmdTbotBootstrap(args []string) error {
 
 	fs := flag.NewFlagSet("tbot bootstrap", flag.ExitOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot)")
-	proxy := fs.String("proxy", "", "Teleport proxy host:port (default from `tsh status`)")
+	proxy := fs.String("proxy", "", "Teleport proxy host:port (default: prism's config, then the tbot directory's saved config, then `tsh status`)")
 	tokenName := fs.String("token-name", names.Token, "name for the join token resource")
 	roleName := fs.String("role-name", names.Role, "name for the bot's role resource")
 	botName := fs.String("bot-name", names.Bot, "name for the bot resource")

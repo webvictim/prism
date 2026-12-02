@@ -45,7 +45,7 @@ func cmdTbotReset(args []string) error {
 
 	fs := flag.NewFlagSet("tbot reset", flag.ExitOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot, or the configured tbot.dir)")
-	proxy := fs.String("proxy", "", "Teleport proxy host:port (default from `tsh status`, else the current sidecar)")
+	proxy := fs.String("proxy", "", "Teleport proxy host:port (default: prism's config, then the tbot directory's saved config, then `tsh status`)")
 	tokenName := fs.String("token-name", names.Token, "name for the join token resource")
 	roleName := fs.String("role-name", names.Role, "name for the bot's role resource")
 	botName := fs.String("bot-name", names.Bot, "name for the bot resource")

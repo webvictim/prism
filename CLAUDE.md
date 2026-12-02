@@ -1117,7 +1117,8 @@ closes that from inside the daemon:
     `launchctl print` still finds it, so `prism down` behaves.
 
 **What a restart still costs.** It is the same shutdown as any other:
-`run*Daemon` returns without waiting for the router. The idle wait means
+`run*Daemon` returns without waiting for the router (it does wait for
+tbot or tsh to be killed, so none outlives the daemon). The idle wait means
 no reply is streaming when it starts, except one that arrived in the
 milliseconds between the zero reading and the stop. And tbot is killed
 rather than stopped (`internal/tunnel/tunnel.go`), the open follow-up in

@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/config"
@@ -217,17 +218,21 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 		return fmt.Errorf("router: %w", err)
 	}
 
-	errCh := make(chan error, 3)
-	go func() { errCh <- anthropicSvc.Serve(ctx) }()
-	go func() { errCh <- openaiSvc.Serve(ctx) }()
+	ctx, cancel := context.WithCancel(ctx)
+	var tunnels sync.WaitGroup
+	tunnels.Go(func() { _ = anthropicSvc.Serve(ctx) })
+	tunnels.Go(func() { _ = openaiSvc.Serve(ctx) })
+	errCh := make(chan error, 1)
 	go func() { errCh <- rtr.Serve(ctx, ln) }()
 
 	select {
 	case <-ctx.Done():
-		return nil
-	case err := <-errCh:
-		return err
+	case err = <-errCh:
 	}
+	// The daemon must not exit while a tsh it started is still running.
+	cancel()
+	tunnels.Wait()
+	return err
 }
 
 func runTbotDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *usagepkg.Writer, proxy string, proxyHandler http.Handler, chatShim bool) error {
@@ -305,16 +310,21 @@ func runTbotDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *
 		return fmt.Errorf("router: %w", err)
 	}
 
-	errCh := make(chan error, 2)
-	go func() { errCh <- tbotSvc.Serve(ctx) }()
+	ctx, cancel := context.WithCancel(ctx)
+	var tunnels sync.WaitGroup
+	tunnels.Go(func() { _ = tbotSvc.Serve(ctx) })
+	errCh := make(chan error, 1)
 	go func() { errCh <- rtr.Serve(ctx, ln) }()
 
 	select {
 	case <-ctx.Done():
-		return nil
-	case err := <-errCh:
-		return err
+	case err = <-errCh:
 	}
+	// The daemon must not exit while its tbot is still running: `prism
+	// tbot reset` deletes tbot's storage as soon as `prism down` returns.
+	cancel()
+	tunnels.Wait()
+	return err
 }
 
 // tbotHealthProbeURLs are the readiness endpoints of the tunnel services

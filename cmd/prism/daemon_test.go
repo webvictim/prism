@@ -65,3 +65,31 @@ func TestTbotDaemonWithItsPortTakenStartsNoTbot(t *testing.T) {
 		}
 	}
 }
+
+// The daemon used to return on shutdown without waiting for its tbot to
+// be stopped, so tbot could outlive it. `prism tbot reset` deletes tbot's
+// storage as soon as `prism down` returns.
+func TestTbotDaemonStopsTbotBeforeReturning(t *testing.T) {
+	s := tbotSession(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- runTbotDaemon(ctx, s, log.New(io.Discard, "", 0), nil, "", nil, false) }()
+
+	var pid int
+	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon never started tbot")
+		}
+		if pids := sessionTbots(s); len(pids) > 0 {
+			pid = pids[0]
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("runTbotDaemon: %v", err)
+	}
+	if processAlive(pid) {
+		t.Errorf("runTbotDaemon returned while its tbot (pid %d) was still running", pid)
+	}
+}

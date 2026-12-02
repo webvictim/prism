@@ -174,6 +174,11 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   token locked, and prism stops working until `prism tbot reset`. The
   second daemon now finds the router port taken and exits before it
   starts tbot.
+- **tbot no longer outlives the daemon.** On shutdown the daemon exited
+  without waiting for tbot to be stopped, so for a moment tbot could
+  still be running after `prism down` returned. `prism tbot reset`
+  deletes tbot's files right after that step. The daemon now exits only
+  after its tbot, or its two `tsh` processes, have stopped.
 
 ## [v0.5.0] — 2026-11-23
 

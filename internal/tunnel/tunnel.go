@@ -140,6 +140,8 @@ func (s *Service) superviseSubprocess(ctx context.Context) {
 		cmd := s.cfg.Runtime.Command(ctx, info)
 		cmd.Stdout = newPrefixedWriter(s.cfg.Logger, logPrefix)
 		cmd.Stderr = newPrefixedWriter(s.cfg.Logger, logPrefix)
+		// A wrapper script's child can hold the output pipes after it is killed.
+		cmd.WaitDelay = 5 * time.Second
 		tshwrap.HideWindow(cmd)
 
 		if err := cmd.Start(); err != nil {

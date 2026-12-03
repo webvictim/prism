@@ -6,6 +6,55 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [Unreleased]
+
+### Fixed
+
+- **Two prism commands started at once no longer start two tbots.**
+  Without `prism install`, two `prism up` or `prism claude` started
+  within a fraction of a second each started a daemon, and both daemons
+  started tbot on the same identity. The second daemon then exited and
+  left its tbot running. Two tbots renewing one identity get its join
+  token locked, and prism stops working until `prism tbot reset`. The
+  second `prism up` now waits for the first and uses its daemon, and a
+  second daemon that starts anyway finds the router port taken and exits
+  before it starts tbot.
+- **tbot no longer outlives the daemon.** On shutdown the daemon exited
+  without waiting for tbot to be stopped, so for a moment tbot could
+  still be running after `prism down` returned. `prism tbot reset`
+  deletes tbot's files right after that step. The daemon now exits only
+  after its tbot, or its two `tsh` processes, have stopped.
+- **`prism down` no longer stops a process that isn't prism.** After a
+  reboot without `prism down`, the daemon's process id saved in prism's
+  state could belong to another program. `prism up` and `prism claude`
+  then said prism was already running, and `prism down` sent that
+  program the signal to quit. prism now checks that the process is a
+  prism daemon first, and `prism status`, `prism status --json` and
+  `prism doctor` no longer report that program as the daemon.
+- **An installed service no longer restarts forever after `prism
+  down`.** `prism down` stops the daemon and keeps the service that
+  `prism install` set up, so at the next login the service started a
+  daemon with nothing to run. It failed, and systemd started it again
+  every 5 seconds, launchd every 10, for as long as you were logged in.
+  On macOS, `prism up` then said prism was already running, and `prism
+  claude` crashed. The same crash could happen on Linux when prism's
+  state file couldn't be read. That daemon now exits without an error,
+  so it isn't restarted, and `prism up`, `prism claude` and the other
+  launchers start prism as usual.
+- **The daemon log is written again when prism runs inside tmux or a
+  terminal started by systemd.** Without `prism install`, a daemon
+  started from such a shell took it for the systemd service and wrote
+  its log, without timestamps, to `crash.log`. `prism logs` and `prism
+  doctor` then found no log. It now writes the usual dated daemon log
+  unless it really is prism's service.
+- **prism picks up a new `tsh login` even if one check failed first.**
+  With the tsh identity, prism checks the login every few seconds once
+  it has expired, and restarts its tunnels when you log in again. If
+  one of those checks failed in between, prism missed the change and
+  kept the tunnels on the expired login until `prism down && prism up`.
+  It now compares each check with the last one that worked, so the
+  tunnels restart.
+
 ## [v0.6.0] — 2026-12-02
 
 Upgrade with `brew upgrade prism`, then `prism down && prism up` once.
@@ -166,50 +215,6 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
-- **Two prism commands started at once no longer start two tbots.**
-  Without `prism install`, two `prism up` or `prism claude` started
-  within a fraction of a second each started a daemon, and both daemons
-  started tbot on the same identity. The second daemon then exited and
-  left its tbot running. Two tbots renewing one identity get its join
-  token locked, and prism stops working until `prism tbot reset`. The
-  second `prism up` now waits for the first and uses its daemon, and a
-  second daemon that starts anyway finds the router port taken and exits
-  before it starts tbot.
-- **tbot no longer outlives the daemon.** On shutdown the daemon exited
-  without waiting for tbot to be stopped, so for a moment tbot could
-  still be running after `prism down` returned. `prism tbot reset`
-  deletes tbot's files right after that step. The daemon now exits only
-  after its tbot, or its two `tsh` processes, have stopped.
-- **`prism down` no longer stops a process that isn't prism.** After a
-  reboot without `prism down`, the daemon's process id saved in prism's
-  state could belong to another program. `prism up` and `prism claude`
-  then said prism was already running, and `prism down` sent that
-  program the signal to quit. prism now checks that the process is a
-  prism daemon first, and `prism status`, `prism status --json` and
-  `prism doctor` no longer report that program as the daemon.
-- **An installed service no longer restarts forever after `prism
-  down`.** `prism down` stops the daemon and keeps the service that
-  `prism install` set up, so at the next login the service started a
-  daemon with nothing to run. It failed, and systemd started it again
-  every 5 seconds, launchd every 10, for as long as you were logged in.
-  On macOS, `prism up` then said prism was already running, and `prism
-  claude` crashed. The same crash could happen on Linux when prism's
-  state file couldn't be read. That daemon now exits without an error,
-  so it isn't restarted, and `prism up`, `prism claude` and the other
-  launchers start prism as usual.
-- **The daemon log is written again when prism runs inside tmux or a
-  terminal started by systemd.** Without `prism install`, a daemon
-  started from such a shell took it for the systemd service and wrote
-  its log, without timestamps, to `crash.log`. `prism logs` and `prism
-  doctor` then found no log. It now writes the usual dated daemon log
-  unless it really is prism's service.
-- **prism picks up a new `tsh login` even if one check failed first.**
-  With the tsh identity, prism checks the login every few seconds once
-  it has expired, and restarts its tunnels when you log in again. If
-  one of those checks failed in between, prism missed the change and
-  kept the tunnels on the expired login until `prism down && prism up`.
-  It now compares each check with the last one that worked, so the
-  tunnels restart.
 
 ## [v0.5.0] — 2026-11-23
 

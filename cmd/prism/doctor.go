@@ -126,7 +126,7 @@ func cmdDoctor(args []string) error {
 	s, _ := state.Load()
 
 	fmt.Fprintln(out, "prism doctor")
-	fmt.Fprintln(out, repeat("─", 60))
+	fmt.Fprintln(out, strings.Repeat("─", 60))
 	self, _ := os.Executable()
 	fmt.Fprintf(out, "prism %s · %s/%s · host %s · %s\n", version, runtime.GOOS, runtime.GOARCH,
 		hostname, time.Now().Format(time.RFC3339))
@@ -172,7 +172,7 @@ func cmdDoctor(args []string) error {
 		checkGateway(r, s, cmp.Or(*model, anthropicProbeModel(cfg)))
 	}
 
-	fmt.Fprintln(out, repeat("─", 60))
+	fmt.Fprintln(out, strings.Repeat("─", 60))
 	failed, warned := r.count(statusFail), r.count(statusWarn)
 	switch {
 	case failed == 0 && warned == 0:

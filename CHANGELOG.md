@@ -54,6 +54,131 @@ call out when more than that is needed.
   kept the tunnels on the expired login until `prism down && prism up`.
   It now compares each check with the last one that worked, so the
   tunnels restart.
+- **`prism codex -- "<prompt>"` keeps prism's Codex settings.** prism
+  put them after the `--`, where Codex reads everything as the prompt, so
+  they ended up in the prompt and Codex ran without prism's provider. They
+  now go before the `--`.
+- **`prism claude` finds statusline at a path starting with `~/`.** A
+  `statusLine` command such as `~/.cargo/bin/statusline` wasn't
+  recognised, so the token quota never appeared in the status line. prism
+  now expands the `~` the way Claude Code's shell does.
+- **`model_discovery false` also stops `prism setup pi` and `prism setup
+  opencode` using the cached model list.** When they couldn't ask the
+  cluster, they fell back to the daemon's old copy, which with discovery
+  off nothing keeps current. Now they don't use it, and launches already
+  didn't.
+- **A config file that is a symlink stays one.** When Pi's `models.json`
+  or OpenCode's config was a link into a dotfiles repo (stow, chezmoi),
+  `prism pi`, `prism opencode` and `prism setup` replaced the link with a
+  plain file, cutting the tool off from the copy in the repo. prism now
+  writes to the file the link points at. When that file can't be written,
+  `prism pi` says so in one line and starts Pi, as `prism opencode`
+  already did.
+- **Two `prism claude` sessions started together both get the quota in
+  statusline.** The first launch adds prism's segments to statusline's
+  settings, and two at once wrote through the same temporary file: one
+  failed with "rename … no such file or directory" and started without
+  the quota. Each write now uses a temporary file of its own.
+- **A second `--overwrite` keeps the first backup.** `prism setup pi
+  --overwrite` and `prism setup opencode --overwrite` always backed the
+  file up to `<file>.bak`. Run a second time, they replaced that backup
+  with a copy of a file that had already lost your own providers, so
+  nothing held them any more. When a `.bak` exists, the new backup now
+  goes to `<file>.bak-<date>-<time>`, and prism prints which name it used.
+- **`prism pi` keeps your own settings on Pi's `anthropic` and `openai`
+  providers.** Each launch rewrote those two entries in `models.json`
+  with only prism's copy of their models, so an `apiKey`, `headers` or
+  anything else you had put there was gone after one launch, with no
+  backup. prism now changes only `models` there, and removes a key only
+  when it is prism's own `teleport`.
+- **An edit saved while prism checks new models is kept.** The first time
+  prism sees a new model it asks the gateway about it, which for a
+  chat/completions-only model takes several requests. Anything saved to
+  Pi's `models.json` or OpenCode's config in that time, by you or by another `prism pi` or `prism setup`, was overwritten.
+  prism now reads the file again before writing, and if it changed, leaves
+  it alone with a one-line note. The next run adds the new models.
+- **`prism down` logs out of prism's own cluster.** With prism set to one
+  cluster and your shell last logged in to another, `prism down` (and
+  `prism tbot reset`, which runs it) logged out of the other cluster's
+  `anthropic` and `openai` apps. It now names prism's cluster, as every
+  other tsh call does.
+- **`prism up --proxy` logs in to the cluster it names.** On a machine set
+  to one cluster, `prism up --proxy <other>` saved the new cluster but
+  still ran `tsh app login` against the old one, so the daemon started
+  on the new cluster without its app logins. The login now goes to the
+  cluster `--proxy` names.
+- **`prism tbot bootstrap` and `prism tbot reset` save the cluster they
+  use.** Following bootstrap's printed steps left prism's config with no
+  proxy, so every `prism up` warned about it, the quota display stayed
+  off, and tsh calls went to whichever cluster your shell last logged in
+  to. `prism tbot reset --proxy <other>` rebuilt the identity on the
+  other cluster but left the config on the old one. Both now save the
+  cluster to the config, and reset's plan says so.
+- **A plain `prism tbot bootstrap` keeps an identity with names of its
+  own.** With names other than the hostname's, such as the ones `prism
+  tbot reset` suggests for a copied machine, bootstrap took them for a
+  changed hostname: it deleted the joined identity, dropped the join
+  secret, switched to the hostname's names, and told you to remove the
+  bot that was working. It now updates such an identity in place, and
+  starts a new one only when you pass a different `--token-name`. If the
+  directory records no machine id, so prism can't tell your own names
+  from a copied machine's, bootstrap stops and asks you to pass
+  `--token-name` either way.
+- **`prism tbot configure` won't read a join secret from the wrong
+  cluster.** On a tbot directory with no cluster recorded, it ran tctl
+  without naming one, so tctl used whichever cluster your shell last
+  logged in to, and prism saved that cluster's secret. prism now refuses
+  to run tctl without a cluster to name.
+- **`prism tbot reset` no longer deletes another machine's bot that has
+  the same name.** prism names a machine's bot after the first part of
+  its hostname, so `devbox.team-a` and `devbox.team-b`, or two VMs called
+  `ubuntu`, both got `prism-bot-devbox` (or `prism-bot-ubuntu`). A reset
+  on one deleted the bot, role and token the other was using, while
+  saying no other machine was touched. Bots that bootstrap or reset
+  create now carry a label made from a hash of the machine's id, and a
+  reset refuses to go ahead when the bot belongs to another machine,
+  telling you to pass names of your own. A bot made before this has no
+  label, so a reset can't tell whose it is and goes ahead as before. A
+  machine whose own id can't be read is refused for any labelled bot. On
+  a cluster that asks for MFA on admin actions, reading the bots asks for
+  it too, `--dry-run` included.
+- **Setting `quota_limits` no longer hides the input limit.** The setting
+  replaces the output limit, but prism also dropped the assumed input
+  limit, which is usually the one OpenAI runs into. A daily window at 14M
+  input and 0.5M output showed 40% with no setting and 10% after `prism
+  config set quota_limits openai=5M`, the same output limit, and `prism
+  doctor` stopped warning near the limit. The input limit now stays,
+  marked `*` as assumed, since the setting only sets the output one.
+- **The quota counts the end of last month east of UTC.** prism keeps
+  usage in one file per month, named by the UTC month, but picked the
+  files to read by the month in your time zone. Early on the 1st, ahead of
+  UTC, it skipped the previous month's file, so a quota reading that had
+  gone stale was topped up with almost nothing: 5 tokens shown where this
+  machine had sent a million. prism now picks the files by UTC month.
+- **`prism usage` counts from your midnight.** "Today" started at midnight
+  UTC, which in California is 4 pm the day before, and `--week` covered
+  seven days plus part of an eighth. Both now start at midnight in your
+  time zone: today, and today plus the six days before it.
+- **The status line answers fast when the quota reading is old.** Once the
+  last reading was more than 35 minutes old, `prism usage --statusline`
+  and `prism status --json` read and decoded every request this month,
+  twice: 1.6 seconds with 200,000 requests in the month. They now pass
+  over older requests without decoding them and read the month once,
+  which took 70 ms on the same data.
+- **`prism status --json` always prints `limit_source`.** For a quota
+  window with no known limit, the key was left out, though `status --json`
+  promises every key on every run. It is now `null`, like `output_limit`
+  and `used_percent` beside it.
+- **Settings from a newer prism survive an older one.** prism rewrote
+  `config.json` with only the keys it knew, so with two versions on one
+  machine, `prism config set identity tsh` from the older one removed a
+  newer key such as `anthropic_max_effort`. prism now keeps the keys it
+  doesn't know when it saves the config, so from this version on an
+  older build leaves a newer one's settings alone. The file's keys are
+  now in alphabetical order.
+- **`prism usage --statusline` prints its error once.** A request it
+  couldn't answer, such as one for protocol version 2, printed the same
+  error line twice.
 
 ## [v0.6.0] — 2026-12-02
 

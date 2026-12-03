@@ -37,6 +37,7 @@ func cmdUp(args []string) error {
 			return err
 		}
 		_ = os.Setenv("TELEPORT_PROXY", *proxy)
+		tshwrap.SetProxy(*proxy)
 		fmt.Fprintf(os.Stderr, "prism: saved proxy=%s to config\n", *proxy)
 	}
 	if os.Getenv("TELEPORT_PROXY") == "" {

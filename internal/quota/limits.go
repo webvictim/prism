@@ -50,20 +50,22 @@ type Limit struct {
 // default for, with nothing configured, has none.
 func (l Limit) Known() bool { return l.OutputTokens > 0 || l.InputTokens > 0 }
 
-// Resolve picks the limit for app's window: the configured override for
-// the app, else the default for the window's interval. The override sets
-// the output limit only, which is what it has always meant.
+// Resolve picks the limit for app's window: the default for the window's
+// interval, with the output limit replaced by the app's configured
+// override, if any. The override sets the output limit only, which is
+// what it has always meant, so the default input limit still applies.
 func Resolve(app string, w Window, overrides map[string]uint64) Limit {
-	if n, ok := overrides[app]; ok && n > 0 {
-		return Limit{OutputTokens: n, Source: SourceConfig}
-	}
+	var l Limit
 	switch w.Interval {
 	case IntervalDaily:
-		return Limit{OutputTokens: DefaultDailyOutput, InputTokens: DefaultDailyInput, Source: SourceDefault}
+		l = Limit{OutputTokens: DefaultDailyOutput, InputTokens: DefaultDailyInput, Source: SourceDefault}
 	case IntervalLifetime:
-		return Limit{OutputTokens: DefaultLifetimeOutput, InputTokens: DefaultLifetimeInput, Source: SourceDefault}
+		l = Limit{OutputTokens: DefaultLifetimeOutput, InputTokens: DefaultLifetimeInput, Source: SourceDefault}
 	}
-	return Limit{}
+	if n, ok := overrides[app]; ok && n > 0 {
+		l.OutputTokens, l.Source = n, SourceConfig
+	}
+	return l
 }
 
 // UsedPercent is how full the window is: the larger of its output and

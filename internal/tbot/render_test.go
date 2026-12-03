@@ -85,6 +85,26 @@ func TestRenderBotYAML(t *testing.T) {
 		"name: prism-bot",
 		"roles: ['prism-bot-role']",
 	})
+	if strings.Contains(got, "labels:") {
+		t.Errorf("labels rendered with no machine:\n%s", got)
+	}
+
+	// Quoted, or YAML reads an all-digit hash as a number.
+	got = string(RenderBotYAML(BotYAMLOpts{BotName: "prism-bot", RoleName: "r", Machine: "0123456789012345"}))
+	mustContainAll(t, got, []string{"  labels:\n    " + MachineLabel + `: "0123456789012345"` + "\n"})
+}
+
+// The label is public to anyone who can list the cluster's bots, so it
+// must not carry the machine id itself.
+func TestMachineHash(t *testing.T) {
+	id := "b7bef358f2eb4182bdd777bf7f9b5908"
+	h := MachineHash(id)
+	if len(h) != 16 || strings.Contains(id, h) || h != MachineHash(id) || h == MachineHash(id+"x") {
+		t.Errorf("MachineHash(%q) = %q", id, h)
+	}
+	if MachineHash("") != "" {
+		t.Error("an unreadable machine id got a hash")
+	}
 }
 
 func mustContainAll(t *testing.T, got string, wants []string) {

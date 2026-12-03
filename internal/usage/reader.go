@@ -2,6 +2,7 @@ package usage
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -44,7 +45,7 @@ func loadFile(path string, since time.Time) ([]Record, error) {
 	scanner.Buffer(make([]byte, 256*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Bytes()
-		if len(line) == 0 {
+		if len(line) == 0 || olderThan(line, since) {
 			continue
 		}
 		var r Record
@@ -57,6 +58,26 @@ func loadFile(path string, since time.Time) ([]Record, error) {
 		records = append(records, r)
 	}
 	return records, scanner.Err()
+}
+
+// tsPrefix is how every line the Writer writes starts: ts is Record's
+// first field.
+var tsPrefix = []byte(`{"ts":"`)
+
+// olderThan reports whether line's timestamp, read from its prefix without
+// decoding the rest, is before since. A line whose prefix doesn't parse
+// reports false, and is decoded and filtered as a whole.
+func olderThan(line []byte, since time.Time) bool {
+	if since.IsZero() || !bytes.HasPrefix(line, tsPrefix) {
+		return false
+	}
+	rest := line[len(tsPrefix):]
+	end := bytes.IndexByte(rest, '"')
+	if end < 0 {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, string(rest[:end]))
+	return err == nil && ts.Before(since)
 }
 
 // ModelSummary aggregates token usage for a single model.

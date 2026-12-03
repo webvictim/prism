@@ -55,15 +55,6 @@ var viaPrismProviders = []viaPrismProvider{
 	{"prism-openai-chat", "OpenAI chat/completions via prism", routeChat},
 }
 
-func viaPrismProviderFor(route string) viaPrismProvider {
-	for _, p := range viaPrismProviders {
-		if p.Route == route {
-			return p
-		}
-	}
-	panic("unknown route " + route)
-}
-
 // viaPrismRouteOf maps a provider id back to its route, for reading which
 // route an existing entry was given.
 func viaPrismRouteOf(providerID string) (string, bool) {
@@ -322,7 +313,7 @@ func chatThinksAt(port int, body []byte) (bool, error) {
 // configModelApps is the model list for an explicit config command: a
 // live look, as `prism models` takes (and, like it, refreshing the
 // daemon's copy), falling back to that copy when the cluster can't be
-// asked.
+// asked, unless model_discovery is off.
 func configModelApps(cfg *config.Config) ([]tshwrap.App, error) {
 	apps, listedAs, err := clusterAppsFrom(cfg)
 	if err == nil {
@@ -334,7 +325,7 @@ func configModelApps(cfg *config.Config) ([]tshwrap.App, error) {
 		return apps, nil
 	}
 	c, cerr := loadModelsCache()
-	if cerr != nil {
+	if cerr != nil || !cfg.ModelDiscoveryEnabled() {
 		return nil, fmt.Errorf("can't read the cluster's model list: %w", err)
 	}
 	fmt.Fprintf(os.Stderr, "prism: couldn't ask the cluster (%v); using the list cached %s ago\n",

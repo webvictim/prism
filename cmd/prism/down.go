@@ -37,8 +37,8 @@ func cmdDown(args []string) error {
 		}
 	}
 
-	_ = tshwrap.AppLogout(router.AnthropicAppName)
-	_ = tshwrap.AppLogout(router.OpenAIAppName)
+	tshwrap.AppLogout(router.AnthropicAppName)
+	tshwrap.AppLogout(router.OpenAIAppName)
 
 	if err := state.Delete(); err != nil {
 		return err

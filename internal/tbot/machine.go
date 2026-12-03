@@ -1,10 +1,27 @@
 package tbot
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strings"
 )
+
+// MachineLabel is the bot label naming the machine the bot was made for,
+// as MachineHash of its id. Two machines can derive the same names (the
+// short hostname), and the label is how a reset tells them apart.
+const MachineLabel = "prism/machine"
+
+// MachineHash is a short one-way stand-in for a machine id, since anyone
+// who can list the cluster's bots reads the label. "" stays "".
+func MachineHash(id string) string {
+	if id == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("prism-machine:" + id))
+	return hex.EncodeToString(sum[:8])
+}
 
 // Names are the cluster resource names prism uses for one machine. They
 // carry the hostname so that two machines sharing a cluster — and a

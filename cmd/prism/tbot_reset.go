@@ -238,8 +238,12 @@ func cmdTbotReset(args []string) error {
 	cfg.Identity = state.IdentitySourceTbot
 	cfg.TbotDir = resolvedDir
 	// The cluster the identity now lives on. It differs from the config
-	// only when --proxy named another one, and then the config follows.
-	cfg.Proxy = resolvedProxy
+	// only when --proxy named another one, and then the config follows,
+	// keeping its spelling when it names the same cluster (quota.json
+	// matches it exactly).
+	if withDefaultPort(cfg.Proxy) != withDefaultPort(resolvedProxy) {
+		cfg.Proxy = resolvedProxy
+	}
 	if err := config.Save(cfg); err != nil {
 		return step.fail(err)
 	}

@@ -229,12 +229,14 @@ name:
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	if cfg.TbotDir != resolvedDir || cfg.Proxy != resolvedProxy {
-		cfg.TbotDir = resolvedDir
+	// The spelling is kept when it names the same cluster: quota.json
+	// matches the config's proxy exactly.
+	if withDefaultPort(cfg.Proxy) != withDefaultPort(resolvedProxy) {
 		cfg.Proxy = resolvedProxy
-		if err := config.Save(cfg); err != nil {
-			return fmt.Errorf("save config: %w", err)
-		}
+	}
+	cfg.TbotDir = resolvedDir
+	if err := config.Save(cfg); err != nil {
+		return fmt.Errorf("save config: %w", err)
 	}
 
 	if isUpdate {

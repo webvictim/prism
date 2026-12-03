@@ -24,6 +24,15 @@ func TestBootstrapRecordsTheCluster(t *testing.T) {
 	if cfg.Proxy != "a.example.com:443" {
 		t.Errorf("config proxy = %q after bootstrapping on a.example.com:443", cfg.Proxy)
 	}
+
+	// The same cluster spelled without its port keeps the saved spelling,
+	// which quota.json is matched against.
+	if err := cmdTbotBootstrap([]string{"--dir", filepath.Join(root, "tbot"), "--proxy", "a.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := config.Load(); cfg == nil || cfg.Proxy != "a.example.com:443" {
+		t.Errorf("config now %+v, want proxy a.example.com:443 kept", cfg)
+	}
 }
 
 // A working identity under names of its own, such as the ones reset's

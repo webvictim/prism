@@ -130,6 +130,16 @@ func TestLoadSkipsOldLinesByTheirTimestamp(t *testing.T) {
 	if len(records) != 1 || records[0].Backend != "openai" {
 		t.Fatalf("records = %+v, want only the newer openai one", records)
 	}
+
+	// Load goes by the prefix: a line that leads with an old ts is skipped
+	// even when decoding it would give the later duplicate's newer one.
+	lines = `{"ts":"` + old + `","backend":"anthropic","ts":"` + cur + `"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, monthFile(at)), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := Load(dir, at.Add(-time.Hour)); err != nil || len(records) != 0 {
+		t.Fatalf("Load decoded a line its prefix dates before the start: %+v, %v", records, err)
+	}
 }
 
 func TestFilesForRangeIncludesLegacyFile(t *testing.T) {

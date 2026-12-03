@@ -428,7 +428,10 @@ func checkTbot(r *report, dir string, s *state.State) {
 func reportLastTbotError(r *report) {
 	var msg string
 	if logsInJournal() {
-		out, _ := exec.Command("journalctl", "--user", "-u", "prism", "-n", "2000", "--no-pager", "-o", "cat").Output()
+		// Bounded like doctor's other probes: a stuck journald mustn't hang it.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		out, _ := exec.CommandContext(ctx, "journalctl", "--user", "-u", "prism", "-n", "2000", "--no-pager", "-o", "cat").Output()
+		cancel()
 		msg = lastTbotErrorIn(string(out))
 	} else if logDir, err := state.DaemonLogDir(); err == nil {
 		msg = lastTbotError(logfile.LatestPath(logDir))

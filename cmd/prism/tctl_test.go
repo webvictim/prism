@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -40,23 +39,18 @@ func TestWithDefaultPort(t *testing.T) {
 }
 
 // tctl must use the tsh login, never a local agent's /etc/teleport.yaml,
-// which is root-only and stops tctl outright.
+// which is root-only and stops tctl outright. An empty TELEPORT_CONFIG_FILE
+// means no config file to tctl.
 func TestTctlEnv(t *testing.T) {
-	cfg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfg)
-	t.Setenv("TELEPORT_CONFIG_FILE", "")
-	want := "TELEPORT_CONFIG_FILE=" + filepath.Join(cfg, "prism", "tctl-client.yaml")
-	env := tctlEnv() // the prism config dir doesn't exist yet
-	if env[len(env)-1] != want {
-		t.Fatalf("last env entry = %q, want %q", env[len(env)-1], want)
+	os.Unsetenv("TELEPORT_CONFIG_FILE")
+	t.Cleanup(func() { os.Unsetenv("TELEPORT_CONFIG_FILE") })
+	if env := tctlEnv(); env[len(env)-1] != "TELEPORT_CONFIG_FILE=" {
+		t.Fatalf("last env entry = %q, want an empty TELEPORT_CONFIG_FILE", env[len(env)-1])
 	}
-	data, err := os.ReadFile(strings.TrimPrefix(want, "TELEPORT_CONFIG_FILE="))
-	if err != nil || !strings.Contains(string(data), "enabled: false") {
-		t.Errorf("client config = %q, %v; want auth_service disabled", data, err)
-	}
-
-	t.Setenv("TELEPORT_CONFIG_FILE", "/theirs.yaml")
-	if slices.Contains(tctlEnv(), want) {
-		t.Error("a TELEPORT_CONFIG_FILE the user set must be left alone")
+	for _, theirs := range []string{"/theirs.yaml", ""} {
+		t.Setenv("TELEPORT_CONFIG_FILE", theirs)
+		if n := len(slices.DeleteFunc(tctlEnv(), func(e string) bool { return !strings.HasPrefix(e, "TELEPORT_CONFIG_FILE=") })); n != 1 {
+			t.Errorf("TELEPORT_CONFIG_FILE=%q of the user's: %d entries, want theirs alone", theirs, n)
+		}
 	}
 }

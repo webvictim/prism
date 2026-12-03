@@ -1018,6 +1018,14 @@ prism config set router_allowed_hosts 192.168.5.2,myvm.local
 prism down && prism up
 ```
 
+### `failed to open file for Teleport configuration at /etc/teleport.yaml`
+
+From a prism before v0.6.2 on a machine that also runs a Teleport agent:
+tctl read the agent's root-only config instead of using your `tsh login`,
+so `prism tbot label`, `prism tbot reset` and the quota display failed.
+Upgrade prism. If you set `TELEPORT_CONFIG_FILE` yourself, prism passes it
+to tctl unchanged, so unset it (or set it empty) for prism's commands.
+
 ### `tbot: too many levels of symbolic links`
 
 tbot refuses to write to its storage directory if the path contains

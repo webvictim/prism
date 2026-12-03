@@ -1416,9 +1416,12 @@ into. prism's configured proxy is the authority instead, so:
   on a tbot directory with no cluster recorded used to read that
   cluster's join secret. `runTctl` tees stderr for MFA prompts;
   `captureTctl` keeps stdout clean for the JSON prism parses.
-- tctl also runs with `TELEPORT_CONFIG_FILE` pointing at
-  `<config dir>/tctl-client.yaml`, a config with no auth service
-  (`tctlEnv`), unless the user set the variable. Otherwise tctl reads
+- tctl also runs with `TELEPORT_CONFIG_FILE` set but empty (`tctlEnv`),
+  unless the user set the variable, even empty. tctl reads it with
+  `LookupEnv`, so empty means no config file at all, and it uses the tsh
+  login (teleport#5483 added the variable for this; v16–v19 read it the
+  same way). A config file with `auth_service` disabled would also work,
+  but means writing one. Otherwise tctl reads
   `/etc/teleport.yaml` whenever it exists, and on a machine that also
   runs a Teleport agent that file is root-only, so every call failed
   ("failed to open file for Teleport configuration"): quota reads and

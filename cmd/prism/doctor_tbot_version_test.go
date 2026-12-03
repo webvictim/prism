@@ -1,8 +1,10 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -62,17 +64,23 @@ func TestJudgeTbotVersion(t *testing.T) {
 }
 
 func TestRunningTbotVersion(t *testing.T) {
-	log := filepath.Join(t.TempDir(), "daemon.log")
-	// Two starts in one day: the later one is what's running.
-	body := "2026/07/20 06:48:59 tbot: 2026-07-20T06:48:59.583-03:00 INFO [TBOT]      Initializing tbot version.teleport:18.9.2 version.teleport_git:v18.9.2 tbot/tbot.go:127\n" +
-		"2026/07/20 12:54:40 tbot: 2026-07-20T12:54:40.238-03:00 INFO [TBOT]      Initializing tbot version.teleport:18.10.0 version.teleport_git:v18.10.0-0-gddaa46b8 version.go:go1.25.11 tbot/tbot.go:127\n"
-	if err := os.WriteFile(log, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
+	// Verbatim from tbot 18.11.14's diag /metrics.
+	body := "# TYPE teleport_build_info gauge\n" +
+		`teleport_build_info{gitref="v18.11.14-0-g9af5c78f",goversion="go1.26.10",version="18.11.14"} 1` + "\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, body)
+	}))
+	defer srv.Close()
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	if got := runningTbotVersion(port); got != "18.11.14" {
+		t.Errorf("runningTbotVersion = %q, want 18.11.14", got)
 	}
-	if got := runningTbotVersion(log); got != "18.10.0" {
-		t.Errorf("runningTbotVersion = %q, want the latest start, 18.10.0", got)
-	}
-	if got := runningTbotVersion(filepath.Join(t.TempDir(), "missing.log")); got != "" {
-		t.Errorf("no log should mean unknown, got %q", got)
+	srv.Close()
+	if got := runningTbotVersion(port); got != "" {
+		t.Errorf("no tbot answering should mean unknown, got %q", got)
 	}
 }

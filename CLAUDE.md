@@ -1237,7 +1237,10 @@ Three details worth knowing about:
   refuses the probe's model is a `[warn]`, not a `[FAIL]`: the request
   reached it, but no inference ran. `--no-request` skips it.
 - **`last tbot error`** quotes the most recent error tbot wrote to the
-  daemon log when a health check fails. tbot's diag endpoint only ever
+  daemon log when a health check fails. Under systemd that log is the
+  journal (`logsInJournal`, the same test `prism status` uses), and the
+  report's `logs` line says so; the log directory's newest file is then
+  left over from before the service was installed. tbot's diag endpoint only ever
   says `{"status":"initializing"}`, so the log is the only place the
   reason exists — "could not lookup signer for public key …" for a
   missing bound keypair, say. It is the line a remote helper most wants
@@ -1257,11 +1260,13 @@ Three details worth knowing about:
   the daemon finds it) and the cluster's version from the proxy's public
   `/webapi/find`. Below the cluster's `min_client_version` is a FAIL; a
   newer major than the cluster is a warning (Teleport doesn't support
-  clients past the server); and a running tbot whose startup line in the
-  daemon log (`Initializing tbot version.teleport:X`) differs from the
-  installed one is a warning — `brew upgrade teleport` doesn't touch a
-  tbot that's already running. When today's log has no startup line, the
-  running version is unknown and not judged.
+  clients past the server); and a running tbot whose version, as its
+  diag port's `/metrics` reports it (`teleport_build_info`), differs from
+  the installed one is a warning — `brew upgrade teleport` doesn't touch
+  a tbot that's already running. Not the daemon log: under systemd that
+  is the journal, and the newest file in the log directory was from July,
+  so doctor reported a tbot that had stopped months before. When the
+  metric can't be read, the running version is unknown and not judged.
 - **`tsh version`** names the tsh that actually runs prism's commands and,
   when managed client-tools updates swapped it, the installed one. Below
   18.8.3 is a warning with the fix; see

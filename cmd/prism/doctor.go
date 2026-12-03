@@ -137,8 +137,12 @@ func cmdDoctor(args []string) error {
 	if id, err := machineid.Current(); err == nil {
 		fmt.Fprintf(out, "machine %s\n", oneLine(truncate(id, 12)))
 	}
-	logDir, _ := state.DaemonLogDir()
-	fmt.Fprintf(out, "logs %s\n\n", logfile.LatestPath(logDir))
+	logs := "journalctl --user -u prism"
+	if !logsInJournal() {
+		logDir, _ := state.DaemonLogDir()
+		logs = logfile.LatestPath(logDir)
+	}
+	fmt.Fprintf(out, "logs %s\n\n", logs)
 
 	if cfgErr != nil {
 		r.fail("config", fmt.Sprintf("could not read prism's config: %v", cfgErr),
@@ -374,8 +378,11 @@ func checkTbot(r *report, dir string, s *state.State) {
 		r.ok("proxy", sidecar.ProxyServer+" reachable")
 	}
 
-	logDir, _ := state.DaemonLogDir()
-	checkTbotVersion(r, sidecar.ProxyServer, logfile.LatestPath(logDir), s != nil && portResponds(s.LocalPort))
+	diagPort := 0
+	if s != nil && portResponds(s.LocalPort) {
+		diagPort = s.TbotDiagPort
+	}
+	checkTbotVersion(r, sidecar.ProxyServer, diagPort)
 
 	// tbot's own view of itself. The body of a non-ready /readyz is the
 	// single most useful line in this whole report when a tunnel won't
@@ -419,13 +426,24 @@ func checkTbot(r *report, dir string, s *state.State) {
 // Only tbot's own error lines are quoted, never the surrounding
 // request log.
 func reportLastTbotError(r *report) {
-	logDir, err := state.DaemonLogDir()
-	if err != nil {
-		return
+	var msg string
+	if logsInJournal() {
+		out, _ := exec.Command("journalctl", "--user", "-u", "prism", "-n", "2000", "--no-pager", "-o", "cat").Output()
+		msg = lastTbotErrorIn(string(out))
+	} else if logDir, err := state.DaemonLogDir(); err == nil {
+		msg = lastTbotError(logfile.LatestPath(logDir))
 	}
-	if msg := lastTbotError(logfile.LatestPath(logDir)); msg != "" {
+	if msg != "" {
 		r.info("last tbot error", msg)
 	}
+}
+
+// logsInJournal is true when the daemon logs to systemd's journal rather
+// than the log directory, whose newest file is then left over from before
+// the service was installed (orion's was four months old). Same test as
+// `prism status`.
+func logsInJournal() bool {
+	return isServiceManaged() && serviceManagedLabel() == "systemd-managed"
 }
 
 func lastTbotError(path string) string {
@@ -449,8 +467,13 @@ func lastTbotError(path string) string {
 	if err != nil {
 		return ""
 	}
+	return lastTbotErrorIn(string(body))
+}
+
+// lastTbotErrorIn is lastTbotError for log text already read.
+func lastTbotErrorIn(body string) string {
 	best := ""
-	for line := range strings.SplitSeq(string(body), "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if !strings.Contains(line, "tbot:") {
 			continue
 		}

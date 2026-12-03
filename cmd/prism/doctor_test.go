@@ -125,6 +125,12 @@ func TestLastTbotError(t *testing.T) {
 		t.Errorf("lastTbotError = %q, want \"\" when tbot logged no error", got)
 	}
 
+	// The journal's lines (journalctl -o cat) carry no prism timestamp.
+	journal := "tbot: 2026-12-03T13:31:22.000-05:00 ERRO [TBOT:CA-R] rotation failed\nPOST /v1/messages 200 req=1B\n"
+	if got := lastTbotErrorIn(journal); got != "2026-12-03T13:31:22.000-05:00 ERRO [TBOT:CA-R] rotation failed" {
+		t.Errorf("lastTbotErrorIn(journal) = %q", got)
+	}
+
 	if got := lastTbotError(filepath.Join(dir, "absent.log")); got != "" {
 		t.Errorf("lastTbotError on a missing file = %q, want \"\"", got)
 	}

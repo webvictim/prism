@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
+	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/tshwrap"
 )
 
@@ -43,6 +45,44 @@ func withDefaultPort(addr string) string {
 	return addr + ":443"
 }
 
+// tctlClientConfig is a teleport.yaml with no auth service, which tctl
+// ignores in favour of the tsh login. Without it tctl reads
+// /etc/teleport.yaml whenever that exists, and on a machine that also runs
+// a Teleport agent it is root-only, so every call fails with "failed to
+// open file for Teleport configuration" (orion and hefestus, 2026-12-03).
+const tctlClientConfig = `# Written by prism for its own tctl calls: with no auth service here,
+# tctl uses the tsh login instead of reading /etc/teleport.yaml.
+version: v3
+auth_service:
+  enabled: false
+`
+
+// tctlEnv is the environment prism runs tctl in. prism always means the
+// user's tsh login, never a local agent's config, but a
+// TELEPORT_CONFIG_FILE the user set is theirs.
+func tctlEnv() []string {
+	env := os.Environ()
+	if os.Getenv("TELEPORT_CONFIG_FILE") != "" {
+		return env
+	}
+	dir, err := config.Dir()
+	if err != nil {
+		return env
+	}
+	path := filepath.Join(dir, "tctl-client.yaml")
+	// Rewritten only when it differs: a write truncates first, and a
+	// concurrent tctl reading an empty config fails outright.
+	if b, err := os.ReadFile(path); err != nil || string(b) != tctlClientConfig {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return env // tctl's own error then says what's wrong
+		}
+		if err := os.WriteFile(path, []byte(tctlClientConfig), 0o600); err != nil {
+			return env
+		}
+	}
+	return append(env, "TELEPORT_CONFIG_FILE="+path)
+}
+
 // tctlBin resolves tctl with a message aimed at someone who has never
 // heard of it.
 func tctlBin() (string, error) {
@@ -66,6 +106,7 @@ func runTctl(proxy string, args ...string) (string, error) {
 		return "", err
 	}
 	cmd := exec.Command(bin, targs...)
+	cmd.Env = tctlEnv()
 	var buf bytes.Buffer
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = &buf
@@ -92,6 +133,7 @@ func captureTctl(proxy string, args ...string) ([]byte, error) {
 		return nil, err
 	}
 	cmd := exec.Command(bin, targs...)
+	cmd.Env = tctlEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = &stdout

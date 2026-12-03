@@ -180,10 +180,12 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   off nothing keeps current. Now they don't use it, and launches already
   didn't.
 - **A config file that is a symlink stays one.** When Pi's `models.json`
-  or OpenCode's config was a link into a dotfiles repo (stow, chezmoi,
-  home-manager), `prism pi`, `prism opencode` and `prism setup` replaced
-  the link with a plain file, cutting the tool off from the copy in the
-  repo. prism now writes to the file the link points at.
+  or OpenCode's config was a link into a dotfiles repo (stow, chezmoi),
+  `prism pi`, `prism opencode` and `prism setup` replaced the link with a
+  plain file, cutting the tool off from the copy in the repo. prism now
+  writes to the file the link points at. When that file can't be written,
+  `prism pi` says so in one line and starts Pi, as `prism opencode`
+  already did.
 - **Two `prism claude` sessions started together both get the quota in
   statusline.** The first launch adds prism's segments to statusline's
   settings, and two at once wrote through the same temporary file: one

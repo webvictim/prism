@@ -352,6 +352,68 @@ func TestWritePiModelsConfigKeepsTheUsersProviderSettings(t *testing.T) {
 	if !res.Keyed[piOpenAI] || res.Keyed[piAnthropic] {
 		t.Errorf("Keyed = %v, want openai only", res.Keyed)
 	}
+
+	// Keying the mirror (pi_route_own_models) leaves the user's key alone.
+	if _, err := writePiModelsConfig(piDir, 7331, true, "", "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = loadPiConfig(res.Path); err != nil {
+		t.Fatal(err)
+	}
+	if k := cfg["providers"].(map[string]any)[piOpenAI].(map[string]any)["apiKey"]; k != "sk-users-own" {
+		t.Errorf("keyed mirror: openai apiKey = %v, want the user's", k)
+	}
+}
+
+// A key Pi skips (a variable that is empty, or null) doesn't list the mirror.
+func TestWritePiModelsConfigIgnoresAnUnusableKey(t *testing.T) {
+	t.Setenv("PRISM_TEST_NO_KEY", "")
+	for _, key := range []any{"$PRISM_TEST_NO_KEY", nil} {
+		piDir := t.TempDir()
+		writePiStoreFixture(t, piDir)
+		writeJSONFixture(t, filepath.Join(piDir, "models.json"), map[string]any{
+			"providers": map[string]any{piOpenAI: map[string]any{"apiKey": key}},
+		})
+		res, err := writePiModelsConfig(piDir, 7331, false, "", "", nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Keyed[piOpenAI] {
+			t.Errorf("apiKey %v counted as a key", key)
+		}
+	}
+}
+
+// A models.json linked into a read-only directory (the Nix store, say)
+// can't be written; the launch says so and goes ahead.
+func TestPreparePiForLaunchStartsWhenModelsJSONIsReadOnly(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user can't write")
+	}
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	ro := filepath.Join(t.TempDir(), "store")
+	if err := os.MkdirAll(ro, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeJSONFixture(t, filepath.Join(ro, "models.json"), map[string]any{"providers": map[string]any{}})
+	if err := os.Chmod(ro, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(ro, 0o755) })
+	if err := os.Symlink(filepath.Join(ro, "models.json"), filepath.Join(piDir, "models.json")); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	warned := captureStderr(t, func() {
+		_, err = preparePiForLaunch(piDir, 7331, false, true, "", nil, func(bool) error { return errors.New("unexpected refresh") })
+	})
+	if err != nil {
+		t.Fatalf("preparePiForLaunch: %v", err)
+	}
+	if !strings.Contains(warned, "not refreshing Pi's models") {
+		t.Errorf("stderr = %q, want a line saying models.json wasn't written", warned)
+	}
 }
 
 // An edit saved while a launch asks the gateway about a new model is kept,
@@ -385,7 +447,7 @@ func TestPreparePiForLaunchKeepsAnEditMadeDuringTheProbe(t *testing.T) {
 	}
 }
 
-// A config linked from a dotfiles repo (stow, chezmoi, home-manager) is
+// A config linked from a dotfiles repo (stow, chezmoi) is
 // written through the link.
 func TestWriteFileAtomicKeepsASymlink(t *testing.T) {
 	dir := t.TempDir()

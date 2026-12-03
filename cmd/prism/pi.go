@@ -243,7 +243,7 @@ func preparePiForLaunch(piDir string, port int, routeOwn, offline bool, marker s
 	}
 
 	res, err := writePiModelsConfig(piDir, port, routeOwn, "", "", via, false)
-	if errors.Is(err, errChangedMeanwhile) {
+	if errors.Is(err, errChangedMeanwhile) || errors.Is(err, errNotWritten) {
 		fmt.Fprintf(os.Stderr, "prism: not refreshing Pi's models: %v\n", err)
 		return res, nil
 	}
@@ -512,12 +512,16 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 			// lists these models, and they then go through prism instead
 			// of to the vendor. The router strips the key — the tunnel uses
 			// mTLS.
+			// Pi skips a key that isn't a string or expands to nothing.
+			usable := func() bool { k, _ := entry["apiKey"].(string); return os.ExpandEnv(k) != "" }
 			if routeOwn || only[provider] != "" {
-				entry["apiKey"] = "teleport"
+				if !usable() { // a key of the user's stays theirs
+					entry["apiKey"] = "teleport"
+				}
 			} else if entry["apiKey"] == "teleport" {
 				delete(entry, "apiKey") // an earlier prism's
 			}
-			if _, ok := entry["apiKey"]; ok {
+			if usable() {
 				res.Keyed[provider] = true
 			}
 			providers[provider] = entry
@@ -560,7 +564,7 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 		}
 	}
 	if err := writeFileAtomic(res.Path, data); err != nil {
-		return res, err
+		return res, fmt.Errorf("%w %s: %w", errNotWritten, res.Path, err)
 	}
 	return res, nil
 }
@@ -825,6 +829,10 @@ func backupFile(path string, orig []byte) (string, error) {
 // Asking the gateway about new models can take minutes, and writing then
 // would throw the change away.
 var errChangedMeanwhile = errors.New("changed while prism was asking the gateway about new models, so prism left it alone; the next run adds them")
+
+// errNotWritten is a config file prism couldn't write, such as one linked
+// into a read-only directory.
+var errNotWritten = errors.New("couldn't write")
 
 // unchangedSince returns errChangedMeanwhile unless path still holds orig.
 func unchangedSince(path string, orig []byte) error {

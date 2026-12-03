@@ -55,10 +55,10 @@ func cmdUsage(args []string) error {
 	case *all:
 		label = "all time"
 	case *week:
-		since = time.Now().AddDate(0, 0, -7).Truncate(24 * time.Hour)
+		since = usageSince(time.Now(), 6)
 		label = "last 7 days"
 	default:
-		since = time.Now().Truncate(24 * time.Hour)
+		since = usageSince(time.Now(), 0)
 	}
 
 	records, err := usagepkg.Load(path, since)
@@ -88,12 +88,12 @@ func cmdUsage(args []string) error {
 	}
 
 	fmt.Printf("prism usage (%s, %d requests)\n", label, len(records))
-	fmt.Println(repeat("─", 60))
+	fmt.Println(strings.Repeat("─", 60))
 
 	// By model.
 	models := usagepkg.Summary(records)
 	fmt.Printf("\n%-40s %8s %8s\n", "Model", "Input", "Output")
-	fmt.Println(repeat("─", 60))
+	fmt.Println(strings.Repeat("─", 60))
 	for _, m := range models {
 		name := m.Model
 		if name == "" {
@@ -111,7 +111,7 @@ func cmdUsage(args []string) error {
 	// client reported (and priced) the model it asked for every time.
 	if subs := usagepkg.Substitutions(records); len(subs) > 0 {
 		fmt.Printf("\n%-49s %9s\n", "Substituted by gateway  [!]", "Requests")
-		fmt.Println(repeat("─", 60))
+		fmt.Println(strings.Repeat("─", 60))
 		for _, sub := range subs {
 			fmt.Printf("%-49s %9d\n", sub.Requested+" → "+sub.Served, sub.Requests)
 		}
@@ -121,23 +121,22 @@ func cmdUsage(args []string) error {
 	proxies := usagepkg.SummaryByProxy(records)
 	if len(proxies) > 0 {
 		fmt.Printf("\n%-40s %8s %8s\n", "Proxy", "Input", "Output")
-		fmt.Println(repeat("─", 60))
+		fmt.Println(strings.Repeat("─", 60))
 		for _, p := range proxies {
 			fmt.Printf("%-40s %8s %8s\n", p.Proxy, usagepkg.FormatTokens(p.InputTokens), usagepkg.FormatTokens(p.OutputTokens))
 		}
 	}
 
-	fmt.Println(repeat("─", 60))
+	fmt.Println(strings.Repeat("─", 60))
 	fmt.Printf("%-40s %8s %8s\n", "TOTAL", usagepkg.FormatTokens(totalIn), usagepkg.FormatTokens(totalOut))
 
 	printQuotaSection(os.Stdout, cfg, time.Now())
 	return nil
 }
 
-func repeat(s string, n int) string {
-	out := make([]byte, 0, n*len(s))
-	for range n {
-		out = append(out, s...)
-	}
-	return string(out)
+// usageSince is local midnight daysBack days before now: where "today"
+// (0) and "last 7 days" (6) start.
+func usageSince(now time.Time, daysBack int) time.Time {
+	y, m, d := now.Date()
+	return time.Date(y, m, d-daysBack, 0, 0, 0, 0, now.Location())
 }

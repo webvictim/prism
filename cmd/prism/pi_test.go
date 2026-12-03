@@ -327,6 +327,159 @@ func TestPreparePiForLaunchDropsTheKeyFromAnEarlierMirror(t *testing.T) {
 	}
 }
 
+// The user's own settings on Pi's built-in providers survive a launch, and
+// a key of theirs there means Pi lists the mirror.
+func TestWritePiModelsConfigKeepsTheUsersProviderSettings(t *testing.T) {
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	headers := map[string]any{"OpenAI-Organization": "org-1"}
+	writeJSONFixture(t, filepath.Join(piDir, "models.json"), map[string]any{
+		"providers": map[string]any{piOpenAI: map[string]any{"apiKey": "sk-users-own", "headers": headers}},
+	})
+	res, err := writePiModelsConfig(piDir, 7331, false, "", "", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadPiConfig(res.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := cfg["providers"].(map[string]any)[piOpenAI].(map[string]any)
+	models, _ := entry["models"].([]any)
+	if entry["apiKey"] != "sk-users-own" || !reflect.DeepEqual(entry["headers"], headers) || len(models) != 1 {
+		t.Errorf("openai = %v, want the user's key and headers beside the mirror", entry)
+	}
+	if !res.Keyed[piOpenAI] || res.Keyed[piAnthropic] {
+		t.Errorf("Keyed = %v, want openai only", res.Keyed)
+	}
+
+	// Keying the mirror (pi_route_own_models) leaves the user's key alone.
+	if _, err := writePiModelsConfig(piDir, 7331, true, "", "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = loadPiConfig(res.Path); err != nil {
+		t.Fatal(err)
+	}
+	if k := cfg["providers"].(map[string]any)[piOpenAI].(map[string]any)["apiKey"]; k != "sk-users-own" {
+		t.Errorf("keyed mirror: openai apiKey = %v, want the user's", k)
+	}
+}
+
+// A key Pi skips (a variable that is empty, or null) doesn't list the mirror.
+func TestWritePiModelsConfigIgnoresAnUnusableKey(t *testing.T) {
+	t.Setenv("PRISM_TEST_NO_KEY", "")
+	for _, key := range []any{"$PRISM_TEST_NO_KEY", nil} {
+		piDir := t.TempDir()
+		writePiStoreFixture(t, piDir)
+		writeJSONFixture(t, filepath.Join(piDir, "models.json"), map[string]any{
+			"providers": map[string]any{piOpenAI: map[string]any{"apiKey": key}},
+		})
+		res, err := writePiModelsConfig(piDir, 7331, false, "", "", nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Keyed[piOpenAI] {
+			t.Errorf("apiKey %v counted as a key", key)
+		}
+	}
+}
+
+// A models.json linked into a read-only directory (the Nix store, say)
+// can't be written; the launch says so and goes ahead.
+func TestPreparePiForLaunchStartsWhenModelsJSONIsReadOnly(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user can't write")
+	}
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	ro := filepath.Join(t.TempDir(), "store")
+	if err := os.MkdirAll(ro, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeJSONFixture(t, filepath.Join(ro, "models.json"), map[string]any{"providers": map[string]any{}})
+	if err := os.Chmod(ro, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(ro, 0o755) })
+	if err := os.Symlink(filepath.Join(ro, "models.json"), filepath.Join(piDir, "models.json")); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	warned := captureStderr(t, func() {
+		_, err = preparePiForLaunch(piDir, 7331, false, true, "", nil, func(bool) error { return errors.New("unexpected refresh") })
+	})
+	if err != nil {
+		t.Fatalf("preparePiForLaunch: %v", err)
+	}
+	if !strings.Contains(warned, "not refreshing Pi's models") {
+		t.Errorf("stderr = %q, want a line saying models.json wasn't written", warned)
+	}
+}
+
+// An edit saved while a launch asks the gateway about a new model is kept,
+// and the launch goes ahead.
+func TestPreparePiForLaunchKeepsAnEditMadeDuringTheProbe(t *testing.T) {
+	piDir := t.TempDir()
+	writePiStoreFixture(t, piDir)
+	path := filepath.Join(piDir, "models.json")
+	writeJSONFixture(t, path, map[string]any{"providers": map[string]any{}})
+	edit := `{"providers":{"llama-swap":{"baseUrl":"http://127.0.0.1:9292/v1"}}}`
+	src, _ := fakeVia(nil, []string{"kimi"}, "kimi")
+	probe := src.Probe
+	src.Probe = func(m string) (string, error) {
+		if err := os.WriteFile(path, []byte(edit), 0o600); err != nil {
+			t.Error(err)
+		}
+		return probe(m)
+	}
+	var err error
+	warned := captureStderr(t, func() {
+		_, err = preparePiForLaunch(piDir, 7331, false, true, "", src, func(bool) error { return errors.New("unexpected refresh") })
+	})
+	if err != nil {
+		t.Fatalf("preparePiForLaunch: %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != edit {
+		t.Errorf("models.json = %s, want the edit kept", b)
+	}
+	if !strings.Contains(warned, "models.json changed") {
+		t.Errorf("stderr = %q, want a line saying the file was left alone", warned)
+	}
+}
+
+// A config linked from a dotfiles repo (stow, chezmoi) is
+// written through the link.
+func TestWriteFileAtomicKeepsASymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "opencode.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if err := writeFileAtomic(link, []byte(`{"a":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced by a file (%v)", err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != `{"a":1}` {
+		t.Fatalf("target = %q, %v; want the new contents", b, err)
+	}
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("target mode = %v, want 0600 kept", fi.Mode().Perm())
+	}
+}
+
 // A routine refresh returns once Pi has started, leaves it running, and
 // puts its output in the log rather than on the terminal.
 func TestRoutinePiRefreshRunsInTheBackground(t *testing.T) {

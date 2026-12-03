@@ -24,12 +24,13 @@ import (
 
 // tctlArgs puts --auth-server in front of a tctl command. It is tctl's
 // global flag, so it has to precede the subcommand, and it wants a
-// host:port.
-func tctlArgs(proxy string, args ...string) []string {
+// host:port. With no proxy it refuses: tctl would pick whichever cluster
+// the user's shell last logged into.
+func tctlArgs(proxy string, args ...string) ([]string, error) {
 	if proxy == "" {
-		return args
+		return nil, errors.New("refusing to run tctl without a cluster to name: no Teleport proxy is recorded")
 	}
-	return append([]string{"--auth-server=" + withDefaultPort(proxy)}, args...)
+	return append([]string{"--auth-server=" + withDefaultPort(proxy)}, args...), nil
 }
 
 // withDefaultPort adds Teleport's web port when an address carries
@@ -56,11 +57,15 @@ func tctlBin() (string, error) {
 // a per-session MFA prompt can be answered rather than hanging, while
 // still returning the output for a message of prism's own.
 func runTctl(proxy string, args ...string) (string, error) {
+	targs, err := tctlArgs(proxy, args...)
+	if err != nil {
+		return "", err
+	}
 	bin, err := tctlBin()
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.Command(bin, tctlArgs(proxy, args...)...)
+	cmd := exec.Command(bin, targs...)
 	var buf bytes.Buffer
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = &buf
@@ -78,11 +83,15 @@ func runTctl(proxy string, args ...string) (string, error) {
 // answerable; stderr is kept separate so it can be quoted in an error
 // without corrupting the JSON.
 func captureTctl(proxy string, args ...string) ([]byte, error) {
+	targs, err := tctlArgs(proxy, args...)
+	if err != nil {
+		return nil, err
+	}
 	bin, err := tctlBin()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, tctlArgs(proxy, args...)...)
+	cmd := exec.Command(bin, targs...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = &stdout

@@ -35,6 +35,43 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
+// An older prism saving the config keeps the keys only a newer one knows.
+// A key it knows and cleared stays cleared, and a legacy key it migrated
+// doesn't come back.
+func TestSaveKeepsKeysThisBuildDoesNotKnow(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tmp)
+	path := filepath.Join(tmp, "prism", "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"from_a_newer_prism":{"level":"low"},"anthropic_max_effort":"medium","tbot_dir":"/legacy","codex_model_discovery":false,"Proxy":"old.example.com:443"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "Proxy" is a known key whatever its case: Load reads it, so unset clears it.
+	c.Identity, c.AnthropicMaxEffort, c.TbotDir, c.ModelDiscovery, c.Proxy = "tsh", "", "", nil, ""
+	if err := Save(c); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"identity": "tsh", "from_a_newer_prism": map[string]any{"level": "low"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("saved %s, want %v", b, want)
+	}
+}
+
 func TestLoadMissingReturnsZeroConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 

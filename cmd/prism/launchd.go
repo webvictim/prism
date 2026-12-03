@@ -91,7 +91,9 @@ func serviceStop() error {
 }
 
 func serviceIsActive() bool {
-	return exec.Command("launchctl", "print", serviceTarget()).Run() == nil
+	// print also succeeds for a job that is loaded but not running.
+	out, err := exec.Command("launchctl", "print", serviceTarget()).Output()
+	return err == nil && strings.Contains(string(out), "state = running")
 }
 
 func journalFollow() error {
@@ -185,8 +187,9 @@ func cmdUninstall(args []string) error {
 
 	if serviceIsActive() {
 		fmt.Fprintln(os.Stderr, "prism: stopping LaunchAgent…")
-		_ = exec.Command("launchctl", "bootout", serviceTarget()).Run()
 	}
+	// A job that is loaded but not running is unloaded too.
+	_ = exec.Command("launchctl", "bootout", serviceTarget()).Run()
 
 	p, err := plistPath()
 	if err != nil {
@@ -211,9 +214,9 @@ func supervisedByServiceManager() bool { return os.Getenv("XPC_SERVICE_NAME") ==
 // restartForUpgrade exits non-zero, which KeepAlive.SuccessfulExit=false
 // answers by starting the new binary once launchd's throttle (about 10 s)
 // allows. `launchctl kickstart -k` would be sooner, but it ended a test
-// job with SIGKILL, skipping prism's shutdown. While the job waits to
-// restart, `launchctl print` still finds it, so `prism down` stops it as
-// usual.
+// job with SIGKILL, skipping prism's shutdown. A `prism down` while the
+// job waits to restart deletes the state, so the restarted daemon finds
+// none and exits 0, which launchd leaves alone.
 func restartForUpgrade(exit func(error)) error {
 	exit(errBinaryReplaced)
 	return nil

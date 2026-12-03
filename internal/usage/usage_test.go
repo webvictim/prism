@@ -76,6 +76,72 @@ func TestLoadSinceFilter(t *testing.T) {
 	}
 }
 
+// Files are named by UTC month, so a start time that is still November in
+// UTC but already December in the caller's zone must still read November.
+func TestLoadSinceInAZoneAheadOfUTC(t *testing.T) {
+	dir := t.TempDir()
+	w, err := NewWriter(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := time.Date(2026, 11, 30, 20, 0, 0, 0, time.UTC)
+	w.Write(Record{Timestamp: rec, Backend: "anthropic", OutputTokens: 42})
+	w.Close()
+	since := time.Date(2026, 11, 30, 19, 0, 0, 0, time.UTC).In(time.FixedZone("AEST", 10*3600)) // Dec 1 05:00 there
+	records, err := Load(dir, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("got %d records, want 1 (since %s, record %s)", len(records), since, rec)
+	}
+}
+
+// Load skips a line older than its start by the timestamp the Writer puts
+// first, without decoding the rest; a line in any other shape is decoded
+// and filtered as before.
+func TestLoadSkipsOldLinesByTheirTimestamp(t *testing.T) {
+	dir := t.TempDir()
+	w, err := NewWriter(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	w.Write(Record{Timestamp: at, Backend: "anthropic", OutputTokens: 1})
+	w.Close()
+	b, err := os.ReadFile(filepath.Join(dir, monthFile(at)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !olderThan(b, at.Add(time.Nanosecond)) || olderThan(b, at) {
+		t.Fatalf("the Writer's line isn't read by its prefix: %s", b)
+	}
+
+	// ts not first: decoded, and still filtered.
+	old, cur := at.Add(-2*time.Hour).Format(time.RFC3339Nano), at.Format(time.RFC3339Nano)
+	lines := `{"backend":"anthropic","ts":"` + old + `"}` + "\n" + `{"backend":"openai","ts":"` + cur + `"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, monthFile(at)), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	records, err := Load(dir, at.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Backend != "openai" {
+		t.Fatalf("records = %+v, want only the newer openai one", records)
+	}
+
+	// Load goes by the prefix: a line that leads with an old ts is skipped
+	// even when decoding it would give the later duplicate's newer one.
+	lines = `{"ts":"` + old + `","backend":"anthropic","ts":"` + cur + `"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, monthFile(at)), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := Load(dir, at.Add(-time.Hour)); err != nil || len(records) != 0 {
+		t.Fatalf("Load decoded a line its prefix dates before the start: %+v, %v", records, err)
+	}
+}
+
 func TestFilesForRangeIncludesLegacyFile(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "usage")

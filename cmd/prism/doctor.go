@@ -126,7 +126,7 @@ func cmdDoctor(args []string) error {
 	s, _ := state.Load()
 
 	fmt.Fprintln(out, "prism doctor")
-	fmt.Fprintln(out, repeat("─", 60))
+	fmt.Fprintln(out, strings.Repeat("─", 60))
 	self, _ := os.Executable()
 	fmt.Fprintf(out, "prism %s · %s/%s · host %s · %s\n", version, runtime.GOOS, runtime.GOARCH,
 		hostname, time.Now().Format(time.RFC3339))
@@ -172,7 +172,7 @@ func cmdDoctor(args []string) error {
 		checkGateway(r, s, cmp.Or(*model, anthropicProbeModel(cfg)))
 	}
 
-	fmt.Fprintln(out, repeat("─", 60))
+	fmt.Fprintln(out, strings.Repeat("─", 60))
 	failed, warned := r.count(statusFail), r.count(statusWarn)
 	switch {
 	case failed == 0 && warned == 0:
@@ -227,7 +227,7 @@ func checkDaemon(r *report, s *state.State) {
 	detail := fmt.Sprintf("router 127.0.0.1:%d", s.LocalPort)
 	if s.DaemonPID != 0 {
 		detail += fmt.Sprintf(", pid %d", s.DaemonPID)
-		if !processAlive(s.DaemonPID) {
+		if !daemonAlive(s.DaemonPID) {
 			detail += " (not running)"
 		}
 	}
@@ -669,10 +669,7 @@ func routerHealth(port int) error {
 }
 
 func dialProxy(addr string) error {
-	if !strings.Contains(addr, ":") {
-		addr += ":443"
-	}
-	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	c, err := net.DialTimeout("tcp", withDefaultPort(addr), 5*time.Second)
 	if err != nil {
 		return err
 	}
@@ -698,7 +695,7 @@ func tbotProcesses() (map[int]string, error) {
 	if len(pids) == 0 {
 		return nil, nil
 	}
-	out, err = exec.Command("ps", "-o", "pid=,command=", "-p", strings.Join(pids, ",")).Output()
+	out, err = exec.Command("ps", "-ww", "-o", "pid=,command=", "-p", strings.Join(pids, ",")).Output()
 	if err != nil {
 		return nil, err
 	}

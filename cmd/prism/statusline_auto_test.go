@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/webvictim/prism/internal/config"
@@ -33,6 +34,24 @@ func TestClaudeUsesStatusline(t *testing.T) {
 		if got := claudeUsesStatusline([]byte(tc.settings), tc.look); got != tc.want {
 			t.Errorf("%s: got %v", tc.settings, got)
 		}
+	}
+}
+
+// Claude Code runs the command in a shell, which expands a leading ~.
+func TestClaudeUsesStatuslineExpandsHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(home, ".cargo", "bin", "statusline")
+	look := func(p string) (string, error) {
+		if p == bin {
+			return p, nil
+		}
+		return "", errors.New("not found")
+	}
+	if !claudeUsesStatusline([]byte(`{"statusLine":{"command":"~/.cargo/bin/statusline"}}`), look) {
+		t.Error("~/.cargo/bin/statusline not recognised")
 	}
 }
 
@@ -78,6 +97,27 @@ func TestStatuslineAutoAddsSegmentsButNoSource(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatal("second launch changed the file")
+	}
+}
+
+// Two `prism claude` launches adding the segments at once.
+func TestStatuslineAutoConcurrentLaunches(t *testing.T) {
+	for round := 0; round < 50; round++ {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		var wg sync.WaitGroup
+		for i := 0; i < 2; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, _, err := applyStatuslineAuto(path, "/usr/bin/prism"); err != nil {
+					t.Errorf("round %d: %v", round, err)
+				}
+			}()
+		}
+		wg.Wait()
+		if t.Failed() {
+			return
+		}
 	}
 }
 

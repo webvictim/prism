@@ -159,6 +159,7 @@ func RenderTokenYAML(o TokenYAMLOpts) []byte {
 type BotYAMLOpts struct {
 	BotName  string
 	RoleName string
+	Machine  string // MachineHash of this machine's id; "" for no label
 }
 
 // RenderBotYAML produces the bot resource that ties the bot identity
@@ -172,6 +173,10 @@ func RenderBotYAML(o BotYAMLOpts) []byte {
 	fmt.Fprintln(&b, "version: v1")
 	fmt.Fprintln(&b, "metadata:")
 	fmt.Fprintf(&b, "  name: %s\n", o.BotName)
+	if o.Machine != "" {
+		fmt.Fprintln(&b, "  labels:")
+		fmt.Fprintf(&b, "    %s: %q\n", MachineLabel, o.Machine)
+	}
 	fmt.Fprintln(&b, "spec:")
 	fmt.Fprintf(&b, "  roles: ['%s']\n", o.RoleName)
 	return []byte(b.String())

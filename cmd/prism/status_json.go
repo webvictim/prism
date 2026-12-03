@@ -120,7 +120,7 @@ func buildStatusReport() statusReport {
 	}
 	r.Identity.Backend = new(s.Identity())
 
-	pidAlive := s.DaemonPID != 0 && processAlive(s.DaemonPID)
+	pidAlive := s.DaemonPID != 0 && daemonAlive(s.DaemonPID)
 	if pidAlive {
 		r.Daemon.PID = new(s.DaemonPID)
 	}

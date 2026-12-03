@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -217,6 +220,45 @@ func TestProxyHandlerDispatch(t *testing.T) {
 	}
 }
 
+// A burst of concurrent requests reuses tunnel connections instead of
+// opening most of them anew (2 idle per host kept 60 requests at ~52).
+func TestTunnelConnectionsAreReused(t *testing.T) {
+	var conns atomic.Int64
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	backend.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	backend.Start()
+	defer backend.Close()
+	port := portFromURL(t, backend.URL)
+	svc, err := New(Config{ListenPort: 9999, AnthropicPort: port, OpenAIPort: port, Logger: log.New(io.Discard, "", 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(svc.server.Handler)
+	defer front.Close()
+	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 100}}
+	for wave := 0; wave < 3; wave++ {
+		var wg sync.WaitGroup
+		for i := 0; i < 20; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if resp, err := client.Get(front.URL + "/v1/messages"); err == nil {
+					_, _ = io.Copy(io.Discard, resp.Body)
+					resp.Body.Close()
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	if n := conns.Load(); n > 35 {
+		t.Errorf("60 requests in 3 waves of 20 opened %d tunnel connections, want at most 35", n)
+	}
+}
+
 // localRequest is httptest.NewRequest with the Host a local client sends.
 func localRequest(method, target string, body io.Reader) *http.Request {
 	r := httptest.NewRequest(method, target, body)
@@ -227,8 +269,8 @@ func localRequest(method, target string, body io.Reader) *http.Request {
 // A DNS-rebound web page arrives with its own Host and must not reach the
 // gateway; loopback names in any spelling still do.
 func TestForeignHostIsRefused(t *testing.T) {
-	hits := 0
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	var hits atomic.Int64
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
 	defer backend.Close()
 	port := portFromURL(t, backend.URL)
 	svc, err := New(Config{ListenPort: 9999, AnthropicPort: port, OpenAIPort: port, Logger: log.New(io.Discard, "", 0)})
@@ -250,8 +292,8 @@ func TestForeignHostIsRefused(t *testing.T) {
 			t.Errorf("Host %s: status %d, want %d", host, rec.Code, want)
 		}
 	}
-	if hits != 4 {
-		t.Errorf("gateway saw %d requests, want 4", hits)
+	if hits.Load() != 4 {
+		t.Errorf("gateway saw %d requests, want 4", hits.Load())
 	}
 }
 

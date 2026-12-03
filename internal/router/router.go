@@ -83,6 +83,7 @@ func New(cfg Config) (*Service, error) {
 	// reacts to per-model parameter rejections instead of prism carrying
 	// a list of which models reject what.
 	chatHandler := chatcompat.New(cfg.OpenAIPort, cfg.Logger, cfg.Debug, cfg.ChatCompletionsShim)
+	chatHandler.Client.Transport = tunnelTransport
 	if cfg.ChatCompletionsShim {
 		cfg.Logger.Printf("router: /v1/chat/completions → Responses API translation enabled")
 	}
@@ -252,6 +253,14 @@ func isOpenAIPath(path string) bool {
 	}
 }
 
+// tunnelTransport keeps more idle connections than the default 2 per
+// host, so concurrent agents don't open a new tunnel connection per request.
+var tunnelTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = 64
+	return t
+}()
+
 func newProxy(port int, logger *log.Logger, name string) *httputil.ReverseProxy {
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	rp := &httputil.ReverseProxy{
@@ -260,6 +269,7 @@ func newProxy(port int, logger *log.Logger, name string) *httputil.ReverseProxy 
 			pr.Out.Host = target.Host
 		},
 		FlushInterval: -1,
+		Transport:     tunnelTransport,
 	}
 	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		// A client that aborts its own request (Claude Code canceling a

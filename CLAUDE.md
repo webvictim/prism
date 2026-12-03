@@ -141,7 +141,9 @@ separate control/health port — `/_prism/health` is hung off the router.
 The router takes no credential, so it answers an origin-form request
 with a logged 403 (`router: refused …`) when its Host, or its `Origin`
 header if it has one, names anything but `127.0.0.1`, `localhost`,
-`::1` or `host.docker.internal`, on any port and in any case:
+`::1`, a host name a container or VM tool gives its guests
+(`localHosts`), or a name in `router_allowed_hosts`, on any port and in
+any case:
 
 - **Host** stops DNS rebinding, a page whose own name resolves to
   127.0.0.1 and so reads the replies as same-origin.
@@ -149,8 +151,16 @@ header if it has one, names anything but `127.0.0.1`, `localhost`,
   preflight: the browser hides the reply, but the request still spends
   the tenant's quota. SDKs and CLIs send no Origin; a local web UI sends
   a loopback one.
-- **`host.docker.internal`** is how a container under Docker Desktop or
-  OrbStack reaches the host's 127.0.0.1, and a web page can't carry it.
+- **The guest names**, `host.docker.internal` (Docker Desktop, OrbStack),
+  `host.orb.internal`, `host.containers.internal` (Podman) and
+  `host.lima.internal`, are how an agent in a container or VM reaches the
+  host's 127.0.0.1, and a web page can't carry them. Lima is the one
+  that matters most: prism's own login flow is verified from a Lima VM
+  (see Beam egress). #17 shipped with Docker's alone.
+- **`router_allowed_hosts`** (comma-separated, read at daemon startup,
+  `router.SetAllowedHosts`) adds names for any other route, such as a
+  bare address. It is the escape hatch, so a refused client needs no
+  release; the 403 and the log line both name what was refused.
 
 CONNECT and absolute-form requests go to the forward proxy first and
 aren't checked, since their Host names the destination. Everything prism

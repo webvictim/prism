@@ -77,6 +77,12 @@ type Config struct {
 	// escape hatch for a new body field the gateway rejects. Read at
 	// daemon startup.
 	AnthropicStripFields []string `json:"anthropic_strip_fields,omitempty"`
+	// RouterAllowedHosts are names the router serves on top of the ones
+	// it knows reach this machine (loopback, and the host names Docker,
+	// OrbStack, Podman and Lima give their guests), for another way of
+	// reaching it. A request addressed to any other name is refused.
+	// Read at daemon startup.
+	RouterAllowedHosts []string `json:"router_allowed_hosts,omitempty"`
 	// AnthropicMaxEffort caps the output_config.effort prism passes to
 	// the Anthropic gateway (internal/scrub): a higher one is lowered to
 	// it. Empty is no cap. It is the lever for a tenant that runs short

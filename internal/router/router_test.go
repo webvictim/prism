@@ -293,6 +293,9 @@ func TestForeignHostIsRefused(t *testing.T) {
 		{"[::1]:7331", "", http.StatusOK},
 		{"localhost", "", http.StatusOK},
 		{"host.docker.internal:7331", "", http.StatusOK},
+		{"host.lima.internal:7331", "", http.StatusOK},
+		{"host.containers.internal:7331", "", http.StatusOK},
+		{"host.orb.internal:7331", "", http.StatusOK},
 		{"127.0.0.1:7331", "http://localhost:3000", http.StatusOK},
 	} {
 		logs.Reset()
@@ -310,8 +313,33 @@ func TestForeignHostIsRefused(t *testing.T) {
 			t.Errorf("Host %s Origin %q: log = %q", tt.host, tt.origin, logs.String())
 		}
 	}
-	if hits.Load() != 7 {
-		t.Errorf("gateway saw %d requests, want 7", hits.Load())
+	if hits.Load() != 10 {
+		t.Errorf("gateway saw %d requests, want 10", hits.Load())
+	}
+}
+
+// router_allowed_hosts adds names on top of the built-in ones, in any
+// case and on any port, and nothing else gets through with them.
+func TestAllowedHostsAddToLocalHosts(t *testing.T) {
+	SetAllowedHosts([]string{" MyVM.local ", "192.168.5.2", "[fd00::1]", ""})
+	t.Cleanup(func() { SetAllowedHosts(nil) })
+	for host, want := range map[string]bool{
+		"myvm.local:7331":   true,
+		"MYVM.LOCAL":        true,
+		"192.168.5.2:7331":  true,
+		"[fd00::1]:7331":    true,
+		"127.0.0.1:7331":    true,
+		"other.local:7331":  false,
+		"evil.example:7331": false,
+		":7331":             false,
+	} {
+		if got := isLocalHost(host); got != want {
+			t.Errorf("isLocalHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+	SetAllowedHosts(nil)
+	if isLocalHost("myvm.local:7331") {
+		t.Error("myvm.local still allowed after the list was cleared")
 	}
 }
 

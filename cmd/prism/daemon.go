@@ -111,8 +111,10 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	}
 
 	// Config-supplied strip lists: the no-release escape hatch for a new
-	// client field or tool the gateway rejects.
+	// client field or tool the gateway rejects. router_allowed_hosts is
+	// the same for a way of reaching the router it doesn't know.
 	if cfg != nil {
+		router.SetAllowedHosts(cfg.RouterAllowedHosts)
 		scrub.SetExtra(scrub.Extra{
 			AnthropicFields:    cfg.AnthropicStripFields,
 			AnthropicToolTypes: cfg.AnthropicStripToolTypes,
@@ -137,6 +139,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 			{"anthropic_strip_tool_types", cfg.AnthropicStripToolTypes},
 			{"openai_strip_fields", cfg.OpenAIStripFields},
 			{"openai_strip_tool_types", cfg.OpenAIStripToolTypes},
+			{"router_allowed_hosts", cfg.RouterAllowedHosts},
 		} {
 			if len(l.vals) > 0 {
 				logger.Printf("daemon: %s=%v", l.key, l.vals)

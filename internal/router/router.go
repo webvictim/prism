@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/webvictim/prism/internal/chatcompat"
@@ -188,15 +190,42 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	return s.server.Shutdown(shutdownCtx)
 }
 
+// localHosts are the names that reach this machine's 127.0.0.1: loopback,
+// and the names container and VM tools give the host, which a web page
+// can't carry: Docker Desktop's (also OrbStack's), OrbStack's own,
+// Podman's, and Lima's, whose guests reach the Mac's loopback through it.
+var localHosts = []string{"127.0.0.1", "localhost", "::1",
+	"host.docker.internal", "host.orb.internal", "host.containers.internal", "host.lima.internal"}
+
+// allowedHosts are the extra names router_allowed_hosts adds; see
+// SetAllowedHosts.
+var allowedHosts atomic.Pointer[[]string]
+
+// SetAllowedHosts adds names the router serves on top of localHosts, for
+// a way of reaching it prism doesn't know (router_allowed_hosts). Each is
+// a host name or address, without a port. The daemon calls it once at
+// startup.
+func SetAllowedHosts(hosts []string) {
+	var norm []string
+	for _, h := range hosts {
+		if h = strings.ToLower(strings.Trim(strings.TrimSpace(h), "[]")); h != "" {
+			norm = append(norm, h)
+		}
+	}
+	allowedHosts.Store(&norm)
+}
+
 // isLocalHost reports whether a Host or Origin host names this machine.
-// host.docker.internal is how a container (Docker Desktop, OrbStack)
-// reaches the host's 127.0.0.1, and a web page can't carry that name.
 func isLocalHost(hostport string) bool {
-	switch strings.ToLower((&url.URL{Host: hostport}).Hostname()) {
-	case "127.0.0.1", "localhost", "::1", "host.docker.internal":
+	h := strings.ToLower((&url.URL{Host: hostport}).Hostname())
+	if h == "" {
+		return false
+	}
+	if slices.Contains(localHosts, h) {
 		return true
 	}
-	return false
+	extra := allowedHosts.Load()
+	return extra != nil && slices.Contains(*extra, h)
 }
 
 // isInternalPath returns true for prism's own endpoints, which are

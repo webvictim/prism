@@ -40,10 +40,15 @@ call out when more than that is needed.
   tenant's quota, reading the replies, and any page could send it a
   plain-text POST without asking first. The router now refuses, with a
   403 and a line in `prism logs`, a request addressed to a name other
-  than `127.0.0.1`, `localhost`, `::1` or `host.docker.internal`, or
-  sent by a web page from anywhere else. Every base URL prism writes uses
-  `127.0.0.1`, so nothing you set up through prism changes, and a
-  container reaching prism as `host.docker.internal` still works.
+  than `127.0.0.1`, `localhost`, `::1` or one of the names container and
+  VM tools give the host (`host.docker.internal`, `host.orb.internal`,
+  `host.containers.internal`, `host.lima.internal`), or sent by a web
+  page from anywhere else. Every base URL prism writes uses `127.0.0.1`,
+  so nothing you set up through prism changes, and an agent in a Docker,
+  OrbStack or Podman container or a Lima VM still reaches prism by those
+  names. If you reach the router some other way, such as by an address,
+  `prism config set router_allowed_hosts 192.168.5.2,myvm.local` adds
+  it; restart the daemon to apply.
 - **Two prism commands started at once no longer start two tbots.**
   Without `prism install`, two `prism up` or `prism claude` started
   within a fraction of a second each started a daemon, and both daemons

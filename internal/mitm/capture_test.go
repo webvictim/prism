@@ -233,6 +233,29 @@ func TestForwardProxyLogsItsOwnRejection(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The forward proxy reaches the tunnel through the Transport it is given,
+// which the daemon shares with the router so idle connections are reused.
+func TestForwardProxyUsesItsTransport(t *testing.T) {
+	tunnel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer tunnel.Close()
+	var port int
+	fmt.Sscanf(tunnel.URL, "http://127.0.0.1:%d", &port)
+	var used atomic.Bool
+	h := &Handler{AnthropicPort: port, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		used.Store(true)
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "https://api.anthropic.com/v1/messages", strings.NewReader("{}")))
+	if rec.Code != http.StatusOK || !used.Load() {
+		t.Errorf("status %d, transport used %v; want 200 through the given transport", rec.Code, used.Load())
+	}
+}
+
 // A request the forward proxy sends to the tunnel counts as in flight
 // while it is served, so an upgrade restart waits for it too.
 func TestForwardProxyCountsInFlight(t *testing.T) {

@@ -40,6 +40,9 @@ type Handler struct {
 	Debug         bool
 	UsageWriter   *usage.Writer
 	Proxy         string
+	// Transport carries requests to the Anthropic tunnel; nil is
+	// http.DefaultTransport.
+	Transport http.RoundTripper
 
 	// certCache avoids re-issuing certs on every CONNECT.
 	certMu    sync.Mutex
@@ -183,6 +186,7 @@ func (h *Handler) getTunnelProxy() *httputil.ReverseProxy {
 				pr.Out.Host = target.Host
 			},
 			FlushInterval: -1,
+			Transport:     h.Transport,
 			ModifyResponse: func(resp *http.Response) error {
 				if h.Debug && h.Logger != nil {
 					h.Logger.Printf("mitm: tunnel response: %d %s", resp.StatusCode, resp.Status)

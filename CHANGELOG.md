@@ -172,8 +172,9 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   started tbot on the same identity. The second daemon then exited and
   left its tbot running. Two tbots renewing one identity get its join
   token locked, and prism stops working until `prism tbot reset`. The
-  second daemon now finds the router port taken and exits before it
-  starts tbot.
+  second `prism up` now waits for the first and uses its daemon, and a
+  second daemon that starts anyway finds the router port taken and exits
+  before it starts tbot.
 - **tbot no longer outlives the daemon.** On shutdown the daemon exited
   without waiting for tbot to be stopped, so for a moment tbot could
   still be running after `prism down` returned. `prism tbot reset`

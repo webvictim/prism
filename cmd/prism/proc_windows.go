@@ -74,6 +74,11 @@ func daemonAlive(pid int) bool {
 	return strings.HasPrefix(strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n]))), "prism")
 }
 
+// lockFile waits for an exclusive lock on f. Closing f releases it.
+func lockFile(f *os.File) error {
+	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, new(windows.Overlapped))
+}
+
 // signalShutdown asks the process to terminate cleanly. Windows has no
 // SIGTERM, so we use Process.Kill — there's no graceful shutdown signal
 // short of injecting a Ctrl-C into the process group, which is out of

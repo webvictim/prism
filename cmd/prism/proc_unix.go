@@ -34,6 +34,11 @@ func daemonAlive(pid int) bool {
 	return err != nil || isPrismDaemon(cmdline)
 }
 
+// lockFile waits for an exclusive lock on f. Closing f releases it.
+func lockFile(f *os.File) error {
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+}
+
 // signalShutdown asks the process to terminate cleanly (SIGTERM on Unix).
 func signalShutdown(p *os.Process) error {
 	return p.Signal(syscall.SIGTERM)

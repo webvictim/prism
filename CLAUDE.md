@@ -120,6 +120,9 @@ internal/tshwrap/      thin wrappers around tsh apps/status commands
 
 `~/.config/prism/state.json` stores the daemon PID and port assignments.
 Much simpler than before — no beam IDs, no certificates, no bearer tokens.
+`prism up` holds an exclusive lock on `state.json.lock` (`lockUp`) from
+reading the state until the router answers, so two at once take turns:
+otherwise both start a daemon and the loser's pid can be saved last.
 
 ## Listener ports
 

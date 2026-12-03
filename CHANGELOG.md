@@ -10,6 +10,49 @@ call out when more than that is needed.
 
 ### Fixed
 
+- **`prism codex -- "<prompt>"` keeps prism's Codex settings.** prism
+  put them after the `--`, where Codex reads everything as the prompt, so
+  they ended up in the prompt and Codex ran without prism's provider. They
+  now go before the `--`.
+- **`prism claude` finds statusline at a path starting with `~/`.** A
+  `statusLine` command such as `~/.cargo/bin/statusline` wasn't
+  recognised, so the token quota never appeared in the status line. prism
+  now expands the `~` the way Claude Code's shell does.
+- **`model_discovery false` also stops `prism setup pi` and `prism setup
+  opencode` using the cached model list.** When they couldn't ask the
+  cluster, they fell back to the daemon's old copy, which with discovery
+  off nothing keeps current. Now they don't use it, and launches already
+  didn't.
+- **A config file that is a symlink stays one.** When Pi's `models.json`
+  or OpenCode's config was a link into a dotfiles repo (stow, chezmoi),
+  `prism pi`, `prism opencode` and `prism setup` replaced the link with a
+  plain file, cutting the tool off from the copy in the repo. prism now
+  writes to the file the link points at. When that file can't be written,
+  `prism pi` says so in one line and starts Pi, as `prism opencode`
+  already did.
+- **Two `prism claude` sessions started together both get the quota in
+  statusline.** The first launch adds prism's segments to statusline's
+  settings, and two at once wrote through the same temporary file: one
+  failed with "rename … no such file or directory" and started without
+  the quota. Each write now uses a temporary file of its own.
+- **A second `--overwrite` keeps the first backup.** `prism setup pi
+  --overwrite` and `prism setup opencode --overwrite` always backed the
+  file up to `<file>.bak`. Run a second time, they replaced that backup
+  with a copy of a file that had already lost your own providers, so
+  nothing held them any more. When a `.bak` exists, the new backup now
+  goes to `<file>.bak-<date>-<time>`, and prism prints which name it used.
+- **`prism pi` keeps your own settings on Pi's `anthropic` and `openai`
+  providers.** Each launch rewrote those two entries in `models.json`
+  with only prism's copy of their models, so an `apiKey`, `headers` or
+  anything else you had put there was gone after one launch, with no
+  backup. prism now changes only `models` there, and removes a key only
+  when it is prism's own `teleport`.
+- **An edit saved while prism checks new models is kept.** The first time
+  prism sees a new model it asks the gateway about it, which for a
+  chat/completions-only model takes several requests. Anything saved to
+  Pi's `models.json` or OpenCode's config in that time, by you or by another `prism pi` or `prism setup`, was overwritten.
+  prism now reads the file again before writing, and if it changed, leaves
+  it alone with a one-line note. The next run adds the new models.
 - **`prism down` logs out of prism's own cluster.** With prism set to one
   cluster and your shell last logged in to another, `prism down` (and
   `prism tbot reset`, which runs it) logged out of the other cluster's

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/jsonc"
 )
 
@@ -456,6 +457,28 @@ func TestWriteOpencodeConfigAddsViaPrismProviders(t *testing.T) {
 	}
 }
 
+func TestWriteOpencodeConfigKeepsAnEditMadeDuringTheProbe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.jsonc")
+	if err := os.WriteFile(path, []byte(opencodeFixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edit := `{"provider":{"gaia":{"npm":"@ai-sdk/openai-compatible"}}}`
+	src, _ := fakeVia(nil, []string{"kimi"}, "kimi")
+	probe := src.Probe
+	src.Probe = func(m string) (string, error) {
+		if err := os.WriteFile(path, []byte(edit), 0o600); err != nil {
+			t.Error(err)
+		}
+		return probe(m)
+	}
+	if _, err := writeOpencodeConfig(path, 7331, *src, false); !errors.Is(err, errChangedMeanwhile) {
+		t.Errorf("err = %v, want errChangedMeanwhile", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != edit {
+		t.Errorf("config = %s, want the edit kept", b)
+	}
+}
+
 func TestWriteOpencodeConfigOverwriteKeepsOtherSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "opencode.jsonc")
 	if err := os.WriteFile(path, []byte(opencodeFixture), 0o600); err != nil {
@@ -477,6 +500,19 @@ func TestWriteOpencodeConfigOverwriteKeepsOtherSettings(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	if !strings.Contains(string(raw), "// These bill straight to the vendor.") || dig(doc, "plugins") == nil {
 		t.Error("--overwrite touched settings outside the provider block")
+	}
+
+	// The port moved; a second --overwrite must not replace the only copy
+	// of the user's own providers.
+	again, err := writeOpencodeConfig(path, 7400, *src, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bak, _ := os.ReadFile(res.Backup); string(bak) != opencodeFixture {
+		t.Errorf("the second --overwrite replaced %s", res.Backup)
+	}
+	if bak, _ := os.ReadFile(again.Backup); again.Backup == res.Backup || string(bak) != string(raw) {
+		t.Errorf("second backup %q doesn't hold the file it replaced", again.Backup)
 	}
 }
 
@@ -669,5 +705,18 @@ func TestPiSkipsNonChatCatalogEntries(t *testing.T) {
 	via := piViaPrismModel(store, routeResponses, "luna")
 	if via["contextWindow"] != 272000 || via["type"] == "classifier" {
 		t.Errorf("via prism luna = %v, want the chat entry's metadata", via)
+	}
+}
+
+// With model_discovery=false the cached list is off for setup too, not
+// only for launches.
+func TestConfigModelAppsIgnoresTheCacheWithDiscoveryOff(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", filepath.Join(dir, "empty")) // no tsh, so the live look fails
+	cacheApps(t, "gpt-a")
+	off := false
+	if apps, err := configModelApps(&config.Config{ModelDiscovery: &off}); err == nil {
+		t.Fatalf("configModelApps = %v from the cache, want an error", apps)
 	}
 }

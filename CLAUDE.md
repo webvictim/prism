@@ -1555,7 +1555,9 @@ codex exec -c 'model_providers.prism={…,supports_websockets=false}' \
   0.164+ merges, and a subcommand-level override is honoured either way.
   With nothing but flags there is no subcommand to land after and the
   root list is the only one. `codexOverrideIndex` skips a `-c` value so
-  a user's own override isn't mistaken for the subcommand.
+  a user's own override isn't mistaken for the subcommand, and puts the
+  overrides before a `--`, since Codex reads everything after it as the
+  prompt.
 - **prism's overrides come first**, because Codex applies `-c` in order
   and the last value for a key wins — that's the escape hatch, e.g.
   `prism codex exec -c model_provider=openai`.
@@ -1664,10 +1666,20 @@ keeps the old entry when asking fails.
   change — key, npm/api) are refreshed; a model gets an entry only if no
   prism provider has one, so user edits to an entry survive.
   `--overwrite` replaces every provider with prism's only, after copying
-  the file to `.bak`; other top-level settings stay.
+  the file to `.bak`, or to `.bak-<date>-<time>` when a `.bak` exists
+  (`backupFile`): a second `--overwrite` would otherwise replace the only
+  copy of the user's providers with a file that already lost them. Other
+  top-level settings stay.
 - **Launches refresh too**, additively, from the daemon's model cache only
   (`launchModelApps`) and failing open. The config commands look live,
   like `prism models`, falling back to the cache.
+- **A file that changed meanwhile is left alone.** Asking the gateway
+  about a new chat model takes several requests, so the file is read
+  again just before the write (`unchangedSince`). If it differs from what
+  prism started from, nothing is written: a launch says so in one line
+  and starts, a setup command fails, and the next run adds the models. A
+  launch that can't write the file at all (a link into a read-only
+  directory) also starts after one line.
 - **OpenCode's config is JSONC and is edited in place** with
   `internal/jsonc`, so comments and trailing commas survive. Global config
   only: `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), writing
@@ -1682,6 +1694,8 @@ keeps the old entry when asking fails.
 **`prism pi` also routes Pi's own models** (kept by decision alongside the
 "via prism" entries): it mirrors Pi's catalog for the built-in anthropic
 and openai providers and writes them back with only `baseUrl` repointed.
+Only the provider entry's `models` is prism's: anything else the user put
+there (a key of their own, headers) stays, and their key lists the mirror.
 **The mirror has no key unless `pi_route_own_models` is set** (or the
 provider is narrowed to one id). Pi hides a provider's models without a
 key, and with one it lists the provider's whole catalog (59 models across

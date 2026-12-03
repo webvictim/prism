@@ -48,6 +48,12 @@ func TestCodexConfigArgsPlacement(t *testing.T) {
 			args: []string{"-c", "model_reasoning_effort=high", "exec", "say hi"},
 			want: append(append([]string{"-c", "model_reasoning_effort=high", "exec"}, overrides...), "say hi"),
 		},
+		{
+			// Everything after `--` is the prompt, so the overrides go in front of it.
+			name: "before --",
+			args: []string{"--", "-1 is wrong, fix it"},
+			want: append(slices.Clone(overrides), "--", "-1 is wrong, fix it"),
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := codexConfigArgs(7331, "", tt.args)

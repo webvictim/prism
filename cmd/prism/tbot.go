@@ -45,8 +45,10 @@ func tbotUsage() error {
 	fmt.Fprint(os.Stderr, `Usage:
   prism tbot bootstrap [--dir DIR] [--proxy HOST:PORT] [--token-name N] [--role-name N] [--bot-name N]
       Generate role/token/bot/tbot.yaml templates for a Machine ID-based
-      identity. Defaults read from `+"`tsh status`"+`. Prints the
-      `+"`tctl create -f`"+` commands you need to run next.
+      identity. Names default to this machine's hostname; the cluster to
+      prism's config, then the tbot directory's saved config, then
+      `+"`tsh status`"+`. Prints the `+"`tctl create -f`"+` commands you
+      need to run next.
 
   prism tbot configure --registration-secret SECRET [--dir DIR]
       Persists the registration secret (from `+"`tctl get token/...`"+`)
@@ -78,7 +80,7 @@ func cmdTbotBootstrap(args []string) error {
 
 	fs := flag.NewFlagSet("tbot bootstrap", flag.ExitOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot)")
-	proxy := fs.String("proxy", "", "Teleport proxy host:port (default from `tsh status`)")
+	proxy := fs.String("proxy", "", "Teleport proxy host:port (default: prism's config, then the tbot directory's saved config, then `tsh status`)")
 	tokenName := fs.String("token-name", names.Token, "name for the join token resource")
 	roleName := fs.String("role-name", names.Role, "name for the bot's role resource")
 	botName := fs.String("bot-name", names.Bot, "name for the bot resource")
@@ -123,14 +125,24 @@ func cmdTbotBootstrap(args []string) error {
 	//
 	//   - cloned: another computer is still using these resources, so
 	//     removing them would break *that* machine;
-	//   - renamed: the same computer under a new name, so the old
+	//   - renamed: the same computer under new names, so the old
 	//     resources are this user's to remove;
 	//   - neither: an ordinary in-place update.
 	currentMachine, _ := machineid.Current()
 	cloned := isUpdate && currentMachine != "" &&
 		existingSidecar.MachineID != "" && existingSidecar.MachineID != currentMachine
-	renamed := isUpdate && !cloned && existingSidecar.TokenName != "" &&
+	// Only a passed name counts as a rename: the sidecar doesn't record
+	// which hostname its names came from.
+	renamed := isUpdate && !cloned && chosen["token-name"] && existingSidecar.TokenName != "" &&
 		existingSidecar.TokenName != *tokenName
+	// With no machine id recorded, names that aren't this hostname's may be
+	// chosen by hand or a renamed clone's, and only the user can say which.
+	if isUpdate && !cloned && !chosen["token-name"] && existingSidecar.MachineID == "" &&
+		existingSidecar.TokenName != "" && existingSidecar.TokenName != *tokenName {
+		return fmt.Errorf("this tbot directory uses token %s, not this hostname's %s, and records no machine id, so prism can't tell names chosen by hand from another machine's. "+
+			"Pass --token-name %s to keep them, or new --token-name, --role-name and --bot-name values to give this machine its own bot, which a copied directory needs",
+			existingSidecar.TokenName, *tokenName, existingSidecar.TokenName)
+	}
 
 	if cloned {
 		if existingSidecar.TokenName == *tokenName {
@@ -155,7 +167,7 @@ using them, and removing them would break prism there.
 			existingSidecar.RoleName, *roleName,
 			existingSidecar.BotName, *botName)
 	} else if renamed {
-		fmt.Fprintf(os.Stderr, `prism tbot bootstrap: this machine's hostname has changed, so it needs new cluster resources:
+		fmt.Fprintf(os.Stderr, `prism tbot bootstrap: new names for this machine, so it needs new cluster resources:
   token: %s → %s
   role:  %s → %s
   bot:   %s → %s
@@ -198,7 +210,7 @@ name:
 		}
 	}
 
-	paths, err := writeResourceYAML(resolvedDir, tbot.Names{Token: *tokenName, Role: *roleName, Bot: *botName})
+	paths, err := writeResourceYAML(resolvedDir, tbot.Names{Token: *tokenName, Role: *roleName, Bot: *botName}, currentMachine)
 	if err != nil {
 		return err
 	}
@@ -219,16 +231,19 @@ name:
 		return fmt.Errorf("save sidecar: %w", err)
 	}
 
-	// Persist tbot.dir in config so `prism up` uses it automatically.
+	// Persist tbot.dir and the cluster in config so `prism up` uses them.
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	if cfg.TbotDir != resolvedDir {
-		cfg.TbotDir = resolvedDir
-		if err := config.Save(cfg); err != nil {
-			return fmt.Errorf("save config: %w", err)
-		}
+	// The spelling is kept when it names the same cluster: quota.json
+	// matches the config's proxy exactly.
+	if withDefaultPort(cfg.Proxy) != withDefaultPort(resolvedProxy) {
+		cfg.Proxy = resolvedProxy
+	}
+	cfg.TbotDir = resolvedDir
+	if err := config.Save(cfg); err != nil {
+		return fmt.Errorf("save config: %w", err)
 	}
 
 	if isUpdate {
@@ -457,10 +472,10 @@ func cmdTbotStatus(args []string) error {
 type resourcePaths struct{ Role, Bot, Token string }
 
 // writeResourceYAML renders prism's role/bot/token templates for names
-// into dir. Shared by bootstrap and reset: both have to produce exactly
-// the same resources, or a reset would quietly change what a machine
-// is allowed to reach.
-func writeResourceYAML(dir string, names tbot.Names) (resourcePaths, error) {
+// into dir, labelling the bot with machine, this machine's id. Shared by
+// bootstrap and reset: both have to produce exactly the same resources,
+// or a reset would quietly change what a machine is allowed to reach.
+func writeResourceYAML(dir string, names tbot.Names, machine string) (resourcePaths, error) {
 	paths := resourcePaths{
 		Role:  filepath.Join(dir, "role.yaml"),
 		Bot:   filepath.Join(dir, "bot.yaml"),
@@ -468,7 +483,7 @@ func writeResourceYAML(dir string, names tbot.Names) (resourcePaths, error) {
 	}
 	for path, body := range map[string][]byte{
 		paths.Role:  tbot.RenderRoleYAML(tbot.RoleYAMLOpts{RoleName: names.Role}),
-		paths.Bot:   tbot.RenderBotYAML(tbot.BotYAMLOpts{BotName: names.Bot, RoleName: names.Role}),
+		paths.Bot:   tbot.RenderBotYAML(tbot.BotYAMLOpts{BotName: names.Bot, RoleName: names.Role, Machine: tbot.MachineHash(machine)}),
 		paths.Token: tbot.RenderTokenYAML(tbot.TokenYAMLOpts{TokenName: names.Token, BotName: names.Bot}),
 	} {
 		if err := os.WriteFile(path, body, 0o600); err != nil {

@@ -751,9 +751,9 @@ display only:
   `TestReadQuotaNeverRunsTctlWithoutALogin` guards it.
 - **Always the configured cluster.** tctl gets `--auth-server=<config.Proxy>`
   and nothing else: no sidecar or tsh-profile fallback, and nothing at all
-  with no proxy. `captureTctlQuiet` refuses an empty proxy, because
-  `tctlArgs` would drop the flag. `quota.json` records its proxy, and
-  `quota.Load` ignores a file written for another one.
+  with no proxy, since `tctlArgs` refuses an empty one. `quota.json`
+  records its proxy, and `quota.Load` ignores a file written for another
+  one.
 - **The limits aren't readable**: they're the app's `inference.quota`, a
   v19 field the 18.x tsh/tctl that clusters pin drop (`quota: null`). So
   `internal/quota/limits.go` holds compiled-in defaults matching the live
@@ -1227,9 +1227,20 @@ request through it. Design rules:
   affect the machine it runs on. A directory copied from another
   machine gets *this* machine its own bot and leaves the original's
   alone — the plan says so explicitly.
-- **It refuses the one case that would hurt someone else**: a copied
-  identity on a machine answering to the same hostname, where the names
-  would collide. Rename the machine or pass explicit names.
+- **It refuses the two cases that would hurt someone else**, where the
+  names collide: a copied identity on a machine answering to the same
+  hostname, and another machine whose hostname starts the same
+  (`devbox.team-a` and `devbox.team-b`, or two VMs called `ubuntu`;
+  `NamesForHost` keeps only the first label on purpose). For the second,
+  the bot prism creates carries a `prism/machine` label, a short sha256
+  of the machine id (`tbot.MachineHash`; the raw id is never published),
+  and preflight reads `tctl get bots` and refuses when the label names
+  another machine, or when this machine has no readable id to compare.
+  A bot without the label predates it and passes. So
+  does a failed read, with a warning, so that a tctl that answers
+  differently can't block every reset. Pass explicit names, or remove
+  the other bot if nothing uses it. The label and the read have not been
+  run against a live cluster yet.
 - **Preflight before anything changes.** Missing `tctl`/`tbot`, no
   login *for the target cluster*, an expired one: all reported
   together, up front, naming `tsh login --proxy=<that cluster>`. A reset
@@ -1321,7 +1332,10 @@ into. prism's configured proxy is the authority instead, so:
 - tctl calls go through `cmd/prism/tctl.go`, which prepends
   `--auth-server=<host:port>` (`withDefaultPort` fills in `:443`, since
   a bare hostname is a normal thing to find in prism's config and not
-  something tctl accepts). `runTctl` tees stderr for MFA prompts;
+  something tctl accepts). With no proxy `tctlArgs` refuses, so no tctl
+  call can fall back to the shell's last login: `prism tbot configure`
+  on a tbot directory with no cluster recorded used to read that
+  cluster's join secret. `runTctl` tees stderr for MFA prompts;
   `captureTctl` keeps stdout clean for the JSON prism parses.
 
 **Why it matters more than it looks.** Without it, `prism tbot reset`
@@ -1335,7 +1349,8 @@ worse as soon as a team shares one centralised cluster.
 `resolveProxy` therefore resolves in this order, and reports which one
 it used so a command can say so:
 
-1. `--proxy` (a one-off override),
+1. `--proxy`, which bootstrap and reset save to the config, as
+   `prism up --proxy` does,
 2. **`config.Proxy`** — the authority,
 3. the existing sidecar's proxy,
 4. `tsh status`, only when nothing is configured at all (a first
@@ -1350,7 +1365,9 @@ every beam and recording link) with a cluster none of the traffic went
 to.
 
 So **moving clusters means `prism config set proxy <addr>` first**, then
-bootstrap or reset. A machine configured for one cluster never follows
+bootstrap or reset, or passing either of them `--proxy`. Both save the
+cluster they used, so the config always names the cluster the identity
+lives on. A machine configured for one cluster never follows
 a stray `tsh login` elsewhere, and `prism tbot reset`'s plan prints a
 "this moves it from A to B" note when the target differs from the
 sidecar's, because that is a migration rather than a repair.
@@ -1392,6 +1409,14 @@ papered over.
   destructive on a clone, where the old host is alive and using them.
   Now only the same-machine rename suggests removal, and the clone path
   says to leave them alone.
+- **A rename is a `--token-name` the user passed** that differs from the
+  sidecar's. The hostname default can't count: the sidecar doesn't say
+  which hostname its names came from, so names chosen by hand (which
+  reset's clone message tells people to use) read as an old hostname,
+  and a plain bootstrap wiped that working identity. With a matching
+  recorded id the names stay. With none recorded they may be a renamed
+  clone's, so bootstrap stops and asks for `--token-name <old>` to keep
+  them or new names to replace them.
 - Flag defaults can't say what the user asked for, so bootstrap reads
   `fs.Visit` to decide whether an existing sidecar's names win. The old
   comparison against generic defaults (`"prism-bot-token"`) was dead

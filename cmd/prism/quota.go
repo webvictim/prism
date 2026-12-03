@@ -98,16 +98,15 @@ var errNoTctl = errors.New("tctl is not on PATH")
 // hangs), stderr is kept rather than tee'd, and the call has a deadline.
 // Reads need no per-session MFA, so nothing prism asks this way prompts.
 func captureTctlQuiet(ctx context.Context, proxy string, args ...string) ([]byte, error) {
-	if proxy == "" {
-		// tctlArgs would drop --auth-server, and tctl would pick
-		// whichever cluster the user's shell last logged into.
-		return nil, errors.New("refusing to run tctl without a cluster to name")
+	targs, err := tctlArgs(proxy, args...)
+	if err != nil {
+		return nil, err
 	}
 	bin, err := tshwrap.LookPathStrict("tctl")
 	if err != nil {
 		return nil, errNoTctl
 	}
-	cmd := exec.CommandContext(ctx, bin, tctlArgs(proxy, args...)...)
+	cmd := exec.CommandContext(ctx, bin, targs...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

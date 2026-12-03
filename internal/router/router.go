@@ -111,6 +111,16 @@ func New(cfg Config) (*Service, error) {
 	// out ANTHROPIC_BASE_URL without the /v1 for exactly that reason.
 	handler = canonicalizePath(handler, cfg.Logger, cfg.Debug)
 
+	// A DNS-rebinding web page reaches 127.0.0.1 with its own Host, so only loopback names are served.
+	local := handler
+	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := (&url.URL{Host: r.Host}).Hostname(); h != "127.0.0.1" && h != "localhost" && h != "::1" {
+			http.Error(w, "prism: forbidden host "+r.Host, http.StatusForbidden)
+			return
+		}
+		local.ServeHTTP(w, r)
+	})
+
 	// Wrap with forward-proxy dispatch: CONNECT requests and
 	// absolute-form proxy requests go to the proxy handler; ordinary
 	// origin-form requests fall through to path dispatch.

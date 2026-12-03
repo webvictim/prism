@@ -189,6 +189,14 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   `max_completion_tokens`, and prism no longer renamed it there, so a
   client asking for 16 tokens got 200. prism now sends it as
   `max_completion_tokens` when the client didn't send that too.
+- **A web page can no longer use prism behind your back.** prism's
+  router at 127.0.0.1:7331 needs no key, and it answered any request
+  that reached it. A page in your browser could point its own domain at
+  127.0.0.1 (DNS rebinding) and send requests through prism on your
+  tenant's quota, reading the replies. The router now refuses, with a
+  403, any request addressed to a name other than `127.0.0.1`,
+  `localhost` or `::1`. Every base URL prism writes uses `127.0.0.1`, so
+  nothing you set up through prism changes.
 
 ## [v0.5.0] — 2026-11-23
 

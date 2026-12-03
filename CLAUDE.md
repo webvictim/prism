@@ -135,6 +135,14 @@ A running prism in tbot mode owns four 127.0.0.1 listeners:
 In tsh mode there's no diag port, so three listeners total. There is no
 separate control/health port — `/_prism/health` is hung off the router.
 
+The router takes no credential, so it answers 403 to an origin-form
+request whose Host isn't `127.0.0.1`, `localhost` or `::1` (any port).
+Without that, a web page could use it through DNS rebinding: its own
+name resolving to 127.0.0.1, with replies readable as same-origin.
+CONNECT and absolute-form requests go to the forward proxy first and
+aren't checked, since their Host names the destination. Everything prism
+hands out or calls itself uses `127.0.0.1`.
+
 ## Identity backends
 
 - **tsh** (default): uses the user's interactive `tsh login`. Subject to

@@ -96,7 +96,7 @@ func TestVersionlessAnthropicRequestIsFullyHandled(t *testing.T) {
 	// rejects it), so it doubles as the marker for whether scrubbing ran.
 	body := `{"max_tokens":16,"thinking":{"type":"enabled","budget_tokens":1024},` +
 		`"messages":[{"role":"user","content":"hi"}]}`
-	req := httptest.NewRequest("POST", "/messages", strings.NewReader(body))
+	req := localRequest("POST", "/messages", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	svc.server.Handler.ServeHTTP(rec, req)
@@ -181,7 +181,7 @@ func TestVersionlessChatCompletionsReachesOpenAI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest("POST", "/chat/completions",
+	req := localRequest("POST", "/chat/completions",
 		strings.NewReader(`{"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Content-Type", "application/json")
 	svc.server.Handler.ServeHTTP(httptest.NewRecorder(), req)
@@ -214,13 +214,13 @@ func TestLoggingCoversUnrecognisedProxiedPaths(t *testing.T) {
 	}
 
 	svc.server.Handler.ServeHTTP(httptest.NewRecorder(),
-		httptest.NewRequest("GET", "/_prism/health", nil))
+		localRequest("GET", "/_prism/health", nil))
 	if logBuf.Len() != 0 {
 		t.Errorf("health check was logged: %s", logBuf.String())
 	}
 
 	svc.server.Handler.ServeHTTP(httptest.NewRecorder(),
-		httptest.NewRequest("POST", "/some/new/endpoint", nil))
+		localRequest("POST", "/some/new/endpoint", nil))
 	if !strings.Contains(logBuf.String(), "POST /some/new/endpoint 200") {
 		t.Errorf("proxied path not logged; log was:\n%s", logBuf.String())
 	}
@@ -256,7 +256,7 @@ func TestRequestsWithoutUsageLogNoFields(t *testing.T) {
 	}
 
 	svc.server.Handler.ServeHTTP(httptest.NewRecorder(),
-		httptest.NewRequest("GET", "/v1/models", nil))
+		localRequest("GET", "/v1/models", nil))
 
 	logged := strings.TrimSpace(logBuf.String())
 	if !strings.Contains(logged, "GET /v1/models 200") {

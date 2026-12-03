@@ -24,7 +24,7 @@ func openaiPOST(t *testing.T, body string) map[string]any {
 	return gotBody
 }
 
-func TestOpenAIStripsAuthorizationHeader(t *testing.T) {
+func TestOpenAIStripsAuthHeaders(t *testing.T) {
 	var gotHeaders http.Header
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotHeaders = r.Header
@@ -33,32 +33,14 @@ func TestOpenAIStripsAuthorizationHeader(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/v1/chat/completions", nil)
 	req.Header.Set("Authorization", "Bearer sk-secret")
+	req.Header.Set("X-Api-Key", "sk-secret")
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 
 	if gotHeaders.Get("Authorization") != "" {
 		t.Error("Authorization header was not stripped")
 	}
-}
-
-func TestOpenAIRenamesMaxTokens(t *testing.T) {
-	gotBody := openaiPOST(t, `{"model":"gpt-4o","messages":[],"max_tokens":4096}`)
-
-	if _, ok := gotBody["max_tokens"]; ok {
-		t.Error("max_tokens was not removed")
-	}
-	if mct, _ := gotBody["max_completion_tokens"].(float64); mct != 4096 {
-		t.Errorf("max_completion_tokens = %v, want 4096", mct)
-	}
-}
-
-func TestOpenAIKeepsExistingMaxCompletionTokens(t *testing.T) {
-	gotBody := openaiPOST(t, `{"model":"gpt-4o","messages":[],"max_tokens":1000,"max_completion_tokens":2000}`)
-
-	if mt, _ := gotBody["max_tokens"].(float64); mt != 1000 {
-		t.Errorf("max_tokens = %v, want 1000 (should be preserved)", mt)
-	}
-	if mct, _ := gotBody["max_completion_tokens"].(float64); mct != 2000 {
-		t.Errorf("max_completion_tokens = %v, want 2000", mct)
+	if gotHeaders.Get("X-Api-Key") != "" {
+		t.Error("X-Api-Key header was not stripped")
 	}
 }
 
@@ -92,8 +74,7 @@ func responsesPOST(t *testing.T, body string) []byte {
 }
 
 func TestOpenAIResponsesUntouchedByDefault(t *testing.T) {
-	// No openai_strip_* config: Responses bodies pass byte-for-byte,
-	// including max_tokens (the rename is chat/completions only).
+	// No openai_strip_* config: Responses bodies pass byte-for-byte.
 	body := `{"model":"m",  "input":"hi","max_tokens":5,"tools":[{"type":"web_search"}]}`
 	if got := responsesPOST(t, body); string(got) != body {
 		t.Errorf("body modified:\n got: %s\nwant: %s", got, body)
@@ -123,6 +104,18 @@ func TestOpenAIResponsesStripsConfigured(t *testing.T) {
 	}
 	if _, ok := gotBody["tool_choice"]; ok {
 		t.Error("tool_choice selecting the removed hosted tool was kept")
+	}
+}
+
+// A configured strip list makes prism re-encode the body, which must not
+// round an integer above 2^53.
+func TestOpenAIKeepsLargeIntegers(t *testing.T) {
+	SetExtra(Extra{OpenAIFields: []string{"speed"}})
+	t.Cleanup(func() { SetExtra(Extra{}) })
+
+	raw := responsesPOST(t, `{"model":"m","input":"hi","speed":"fast","seed":1790000000000000123}`)
+	if bytes.Contains(raw, []byte("speed")) || !bytes.Contains(raw, []byte(`"seed":1790000000000000123`)) {
+		t.Errorf("body = %s, want speed stripped and seed intact", raw)
 	}
 }
 

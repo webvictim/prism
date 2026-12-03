@@ -119,14 +119,6 @@ func New(rw http.ResponseWriter, opts Options) *Writer {
 	}
 }
 
-// Status returns the response status, defaulting to 200.
-func (cw *Writer) Status() int {
-	if cw.status == 0 {
-		return http.StatusOK
-	}
-	return cw.status
-}
-
 func (cw *Writer) WriteHeader(code int) {
 	cw.status = code
 	cw.headerSet = true

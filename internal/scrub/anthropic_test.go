@@ -410,6 +410,26 @@ func TestAnthropicDoesNotCapMaxTokensStreaming(t *testing.T) {
 	}
 }
 
+// metadata makes prism re-encode the body, which must not round an ID
+// above 2^53 in a tool call's input.
+func TestAnthropicKeepsLargeIntegers(t *testing.T) {
+	var gotRaw []byte
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotRaw, _ = io.ReadAll(r.Body)
+	})
+	body := `{"model":"m","max_tokens":100,"stream":true,"metadata":{"user_id":"x"},"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"get","input":{"tweet_id":1790000000000000123}}]}]}`
+	req := httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	AnthropicMiddleware(next, testLogger, false).ServeHTTP(httptest.NewRecorder(), req)
+
+	if bytes.Contains(gotRaw, []byte("metadata")) {
+		t.Fatalf("metadata was not stripped: %s", gotRaw)
+	}
+	if !bytes.Contains(gotRaw, []byte(`"tweet_id":1790000000000000123`)) {
+		t.Errorf("tool input changed: %s", gotRaw)
+	}
+}
+
 func TestAnthropicShortCircuitsOutputConfigFormat(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("next handler should not be called")

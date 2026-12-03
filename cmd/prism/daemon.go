@@ -105,6 +105,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 			Debug:         s.Debug,
 			UsageWriter:   uw,
 			Proxy:         proxy,
+			Transport:     router.TunnelTransport,
 		}
 		logger.Printf("daemon: forward-proxy mode enabled (MITM for api.anthropic.com)")
 	}

@@ -138,6 +138,24 @@ A running prism in tbot mode owns four 127.0.0.1 listeners:
 In tsh mode there's no diag port, so three listeners total. There is no
 separate control/health port — `/_prism/health` is hung off the router.
 
+The router takes no credential, so it answers an origin-form request
+with a logged 403 (`router: refused …`) when its Host, or its `Origin`
+header if it has one, names anything but `127.0.0.1`, `localhost`,
+`::1` or `host.docker.internal`, on any port and in any case:
+
+- **Host** stops DNS rebinding, a page whose own name resolves to
+  127.0.0.1 and so reads the replies as same-origin.
+- **Origin** stops any page sending a `text/plain` POST, which needs no
+  preflight: the browser hides the reply, but the request still spends
+  the tenant's quota. SDKs and CLIs send no Origin; a local web UI sends
+  a loopback one.
+- **`host.docker.internal`** is how a container under Docker Desktop or
+  OrbStack reaches the host's 127.0.0.1, and a web page can't carry it.
+
+CONNECT and absolute-form requests go to the forward proxy first and
+aren't checked, since their Host names the destination. Everything prism
+hands out or calls itself uses `127.0.0.1`.
+
 ## Identity backends
 
 - **tsh** (default): uses the user's interactive `tsh login`. Subject to
@@ -333,9 +351,6 @@ through the router with fields removed) rather than guessing.
 The scrub package (`internal/scrub/openai.go`) normalises OpenAI requests
 on the paths that are proxied directly:
 
-- **Renames `max_tokens` → `max_completion_tokens`** when the new field
-  isn't already present. Newer models reject the legacy name; older
-  models accept both.
 - **Config-supplied strip lists** (`openai_strip_fields`,
   `openai_strip_tool_types`, empty by default) apply to `/v1/responses`
   here and to `/v1/chat/completions` inside `internal/chatcompat`, which
@@ -384,6 +399,11 @@ whole tenant, and the route is learned per model:
   cache would keep stripping a parameter after the gateway started
   accepting it again. The retry runs in both modes, so legacy gateways get
   the same treatment without a model list.
+- **A native relay sends `max_tokens` as `max_completion_tokens`**,
+  unless the client sent both. Kimi K2.5 and GLM 5 ignore `max_tokens`
+  there: checked 2026-12-02, `max_tokens: 16` got 200 tokens and
+  `finish_reason: "stop"`, `max_completion_tokens: 16` got 16 and
+  `"length"`. Translation maps either onto `max_output_tokens`.
 - **Translation is text only, so tools go native.** A request carrying
   `tools` is never translated: it is relayed to `/v1/chat/completions`
   whatever the default, which is what lets Kimi and GLM work in an agent
@@ -925,9 +945,11 @@ receive.
 `client canceled` line and answers 499 (nginx's "client closed request";
 net/http has no constant, so `proxyerr.StatusClientClosedRequest`).
 Every `ErrorHandler` calls it first and returns early — one in
-`internal/router`, three in `internal/mitm`. It is shared for the same
+`internal/router`, three in `internal/mitm` — and so does
+`internal/chatcompat` when its own upstream call fails, since it builds
+its requests itself. It is shared for the same
 reason `scrub` and `capture` are: both paths front the same tunnels, and
-four private copies of this check is how they drift.
+five private copies of this check is how they drift.
 
 `context.DeadlineExceeded` is deliberately **not** treated as a cancel —
 a timeout talking to the gateway is a real upstream failure and keeps its
@@ -1675,7 +1697,10 @@ offers the levels whose reply carries reasoning (`piThinkingMap`: the
 others map to null, and xhigh and max are left out, which hides them).
 Verified 2026-11-29: both think only at `high`; `minimal`, `xhigh` and
 `max` are refused and `low` and `medium` accepted and ignored. A 64-token
-reply limit still shows the reasoning. Anything but a readable 200 or a
+reply limit still shows the reasoning: they ignored `max_tokens` then,
+but on 2026-12-02 `max_completion_tokens: 64` at `high`, which is what
+the probe's `max_tokens` now becomes, still returned `message.reasoning`
+from both, cut off at 64 tokens. Anything but a readable 200 or a
 400 is no answer and leaves a new model out, as with routes. A normal run
 doesn't ask about an entry already there; `--overwrite` asks only about
 entries with no recorded `reasoning`, copies the levels of the rest, and

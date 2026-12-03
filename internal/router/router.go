@@ -43,7 +43,7 @@ type Config struct {
 	Proxy        string // Teleport proxy address for usage tracking.
 	// ChatCompletionsShim translates /v1/chat/completions into Responses
 	// API calls, for gateways that only serve OpenAI models on
-	// /v1/responses. When false the path is relayed unchanged.
+	// /v1/responses. When false the path is relayed natively.
 	ChatCompletionsShim bool
 }
 
@@ -84,6 +84,7 @@ func New(cfg Config) (*Service, error) {
 	// reacts to per-model parameter rejections instead of prism carrying
 	// a list of which models reject what.
 	chatHandler := chatcompat.New(cfg.OpenAIPort, cfg.Logger, cfg.Debug, cfg.ChatCompletionsShim)
+	chatHandler.Client.Transport = TunnelTransport
 	if cfg.ChatCompletionsShim {
 		cfg.Logger.Printf("router: /v1/chat/completions → Responses API translation enabled")
 	}
@@ -111,6 +112,26 @@ func New(cfg Config) (*Service, error) {
 	// Anthropic and OpenAI SDKs append /v1/messages — and prism hands
 	// out ANTHROPIC_BASE_URL without the /v1 for exactly that reason.
 	handler = canonicalizePath(handler, cfg.Logger, cfg.Debug)
+
+	// A DNS-rebinding page arrives with its own Host, and any page can send a
+	// text/plain POST without a preflight, so only local hosts and origins are served.
+	local := handler
+	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refused := ""
+		if !isLocalHost(r.Host) {
+			refused = fmt.Sprintf("Host %q", r.Host)
+		} else if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || !isLocalHost(u.Host) {
+				refused = fmt.Sprintf("Origin %q", o)
+			}
+		}
+		if refused != "" {
+			cfg.Logger.Printf("router: refused %s %s: %s is not local", r.Method, r.URL.Path, refused)
+			http.Error(w, "prism: refused "+refused, http.StatusForbidden)
+			return
+		}
+		local.ServeHTTP(w, r)
+	})
 
 	// Wrap with forward-proxy dispatch: CONNECT requests and
 	// absolute-form proxy requests go to the proxy handler; ordinary
@@ -165,6 +186,17 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return s.server.Shutdown(shutdownCtx)
+}
+
+// isLocalHost reports whether a Host or Origin host names this machine.
+// host.docker.internal is how a container (Docker Desktop, OrbStack)
+// reaches the host's 127.0.0.1, and a web page can't carry that name.
+func isLocalHost(hostport string) bool {
+	switch strings.ToLower((&url.URL{Host: hostport}).Hostname()) {
+	case "127.0.0.1", "localhost", "::1", "host.docker.internal":
+		return true
+	}
+	return false
 }
 
 // isInternalPath returns true for prism's own endpoints, which are
@@ -248,6 +280,14 @@ func isOpenAIPath(path string) bool {
 	}
 }
 
+// TunnelTransport keeps more idle connections than the default 2 per
+// host, so concurrent agents don't open a new tunnel connection per request.
+var TunnelTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = 64
+	return t
+}()
+
 func newProxy(port int, logger *log.Logger, name string) *httputil.ReverseProxy {
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	rp := &httputil.ReverseProxy{
@@ -256,6 +296,7 @@ func newProxy(port int, logger *log.Logger, name string) *httputil.ReverseProxy 
 			pr.Out.Host = target.Host
 		},
 		FlushInterval: -1,
+		Transport:     TunnelTransport,
 	}
 	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		// A client that aborts its own request (Claude Code canceling a

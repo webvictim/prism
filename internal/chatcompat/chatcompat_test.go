@@ -1,8 +1,11 @@
 package chatcompat
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -252,11 +255,77 @@ func TestShimOffRelaysVerbatim(t *testing.T) {
 	if _, ok := obj["messages"]; !ok {
 		t.Error("messages should not be translated when the shim is off")
 	}
-	if _, ok := obj["max_tokens"]; !ok {
-		t.Error("max_tokens should not be renamed when the shim is off")
-	}
 	if rec.Body.String() != `{"object":"chat.completion","model":"legacy"}` {
 		t.Errorf("reply = %s, want verbatim relay", rec.Body.String())
+	}
+}
+
+// Relayed natively, max_tokens goes as max_completion_tokens: Kimi and
+// GLM ignore the old name there. A client that sent both keeps both.
+func TestRelayRenamesMaxTokens(t *testing.T) {
+	var got map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"chat.completion"}`))
+	}))
+	defer upstream.Close()
+	h := testHandler(t, upstream, false)
+
+	post(t, h, `{"model":"kimi","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`)
+	if _, ok := got["max_tokens"]; ok || got["max_completion_tokens"] != float64(16) {
+		t.Errorf("max_tokens 16 went upstream as %v", got)
+	}
+	post(t, h, `{"model":"kimi","max_tokens":16,"max_completion_tokens":32,"messages":[{"role":"user","content":"hi"}]}`)
+	if got["max_tokens"] != float64(16) || got["max_completion_tokens"] != float64(32) {
+		t.Errorf("both limits went upstream as %v", got)
+	}
+}
+
+// The relay re-encodes the body, which must not round an integer above 2^53.
+func TestRelayKeepsLargeIntegers(t *testing.T) {
+	var gotBody string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"chat.completion"}`))
+	}))
+	defer upstream.Close()
+
+	post(t, testHandler(t, upstream, false), `{"model":"m","seed":1790000000000000123,"messages":[{"role":"user","content":"hi"}]}`)
+	if !strings.Contains(gotBody, `"seed":1790000000000000123`) {
+		t.Errorf("seed changed: %s", gotBody)
+	}
+}
+
+// A client that hangs up is not a gateway failure: 499 and a
+// "client canceled" line, as on the router's other paths.
+func TestClientCancelIsNotAGatewayFailure(t *testing.T) {
+	arrived := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // the server notices a hang-up only after the body
+		close(arrived)
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+
+	var logs bytes.Buffer
+	h := testHandler(t, upstream, true)
+	h.Logger = log.New(&logs, "", 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-arrived; cancel() }()
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != 499 {
+		t.Errorf("status = %d, want 499", rec.Code)
+	}
+	if got := logs.String(); !strings.Contains(got, "client canceled") || strings.Contains(got, "upstream error") {
+		t.Errorf("log = %q, want a client-canceled line", got)
 	}
 }
 
@@ -406,8 +475,8 @@ func TestChatOnlyModelIsRelayedNatively(t *testing.T) {
 	if _, ok := native["input"]; ok {
 		t.Error("native relay carried the Responses field input")
 	}
-	if _, ok := native["max_tokens"]; !ok {
-		t.Error("native relay lost max_tokens")
+	if _, ok := native["max_completion_tokens"]; !ok {
+		t.Error("native relay lost the client's max_tokens")
 	}
 
 	post(t, h, body)

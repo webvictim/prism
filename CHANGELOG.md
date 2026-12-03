@@ -10,6 +10,40 @@ call out when more than that is needed.
 
 ### Fixed
 
+- **Long numbers in a conversation reach the model as sent.** prism
+  rewrites most Claude requests on their way to the gateway, and it
+  rounded every number with more than about 16 digits as it did. An ID
+  such as `1790000000000000123` in an earlier tool call reached the model
+  as `1790000000000000000`, so the next call could name the wrong thing.
+  The same happened to OpenAI requests that prism rewrites. prism now
+  keeps the digits as they were.
+- **`prism logs` shows the requests prism refuses in forward-proxy
+  mode.** With `claude_forward_proxy_mode` on, a Claude request that
+  prism answered itself, such as the 400 for structured output, left no
+  line in the log. It now gets the same line as any other request, as it
+  already did without forward-proxy mode.
+- **A chat/completions client that hangs up is no longer logged as a
+  gateway failure.** When a client gave up on a `/v1/chat/completions`
+  request, prism logged `chatcompat: upstream error ... context canceled`
+  and answered 502, which read as the gateway being down. It now logs
+  `client canceled` and answers 499, as it already did on every other
+  path.
+- **`max_tokens` limits Kimi and GLM replies again.** These models
+  ignore `max_tokens` on `/v1/chat/completions` and only honour
+  `max_completion_tokens`, and prism no longer renamed it there, so a
+  client asking for 16 tokens got 200. prism now sends it as
+  `max_completion_tokens` when the client didn't send that too.
+- **A web page can no longer use prism behind your back.** prism's
+  router at 127.0.0.1:7331 needs no key, and it answered any request
+  that reached it. A page in your browser could point its own domain at
+  127.0.0.1 (DNS rebinding) and send requests through prism on your
+  tenant's quota, reading the replies, and any page could send it a
+  plain-text POST without asking first. The router now refuses, with a
+  403 and a line in `prism logs`, a request addressed to a name other
+  than `127.0.0.1`, `localhost`, `::1` or `host.docker.internal`, or
+  sent by a web page from anywhere else. Every base URL prism writes uses
+  `127.0.0.1`, so nothing you set up through prism changes, and a
+  container reaching prism as `host.docker.internal` still works.
 - **Two prism commands started at once no longer start two tbots.**
   Without `prism install`, two `prism up` or `prism claude` started
   within a fraction of a second each started a daemon, and both daemons

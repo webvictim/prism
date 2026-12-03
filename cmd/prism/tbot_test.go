@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/webvictim/prism/internal/config"
@@ -74,16 +75,6 @@ func TestBootstrapKeepsAWorkingIdentityWithCustomNames(t *testing.T) {
 		t.Errorf("sidecar now %+v, want the custom identity kept", sc)
 	}
 
-	// With no machine id recorded it may be a renamed clone, which needs
-	// a bot of its own.
-	seed("")
-	if err := cmdTbotBootstrap([]string{"--dir", dir}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(bkpState); err == nil {
-		t.Error("an unbound identity kept another hostname's names")
-	}
-
 	seed(id)
 	if err := cmdTbotBootstrap([]string{"--dir", dir, "--token-name", "prism-bot-token-new"}); err != nil {
 		t.Fatal(err)
@@ -94,6 +85,45 @@ func TestBootstrapKeepsAWorkingIdentityWithCustomNames(t *testing.T) {
 	if sc, _ := tbot.LoadSidecar(dir); sc == nil || sc.RegistrationSecret != "" || sc.TokenName != "prism-bot-token-new" {
 		t.Errorf("sidecar now %+v, want the new token and no secret", sc)
 	}
+}
+
+// With no machine id recorded, custom names may be this machine's or a
+// renamed clone's. A plain bootstrap asks rather than wiping, and
+// --token-name with the old name keeps the identity.
+func TestBootstrapAsksAboutCustomNamesWithNoMachineID(t *testing.T) {
+	root, _ := fakeTeleport(t, "")
+	dir := filepath.Join(root, "tbot")
+	bkpState := filepath.Join(tbot.StorageDirPath(dir), "bkp_state")
+	if err := os.MkdirAll(tbot.StorageDirPath(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bkpState, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := tbot.SaveSidecar(dir, &tbot.SidecarConfig{ProxyServer: "a.example.com:443", TokenName: "prism-bot-token-custom",
+		RoleName: "prism-bot-role-custom", BotName: "prism-bot-custom", RegistrationSecret: "s3cret"}); err != nil {
+		t.Fatal(err)
+	}
+	kept := func() {
+		t.Helper()
+		if _, err := os.Stat(bkpState); err != nil {
+			t.Errorf("storage wiped: %v", err)
+		}
+		if sc, _ := tbot.LoadSidecar(dir); sc == nil || sc.RegistrationSecret != "s3cret" || sc.TokenName != "prism-bot-token-custom" || sc.BotName != "prism-bot-custom" {
+			t.Errorf("sidecar now %+v, want the custom identity kept", sc)
+		}
+	}
+
+	err := cmdTbotBootstrap([]string{"--dir", dir})
+	if err == nil || !strings.Contains(err.Error(), "--token-name prism-bot-token-custom") {
+		t.Errorf("bootstrap = %v, want it to ask, naming --token-name prism-bot-token-custom", err)
+	}
+	kept()
+
+	if err := cmdTbotBootstrap([]string{"--dir", dir, "--token-name", "prism-bot-token-custom"}); err != nil {
+		t.Fatal(err)
+	}
+	kept()
 }
 
 // With no cluster recorded, configure must not ask tctl, which would

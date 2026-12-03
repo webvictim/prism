@@ -189,7 +189,10 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   changed hostname: it deleted the joined identity, dropped the join
   secret, switched to the hostname's names, and told you to remove the
   bot that was working. It now updates such an identity in place, and
-  starts a new one only when you pass a different `--token-name`.
+  starts a new one only when you pass a different `--token-name`. If the
+  directory records no machine id, so prism can't tell your own names
+  from a copied machine's, bootstrap stops and asks you to pass
+  `--token-name` either way.
 - **`prism tbot configure` won't read a join secret from the wrong
   cluster.** On a tbot directory with no cluster recorded, it ran tctl
   without naming one, so tctl used whichever cluster your shell last

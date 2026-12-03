@@ -1410,13 +1410,13 @@ papered over.
   Now only the same-machine rename suggests removal, and the clone path
   says to leave them alone.
 - **A rename is a `--token-name` the user passed** that differs from the
-  sidecar's, or a hostname default that differs when the sidecar records
-  no machine id (it may be a renamed clone, which needs its own bot). With
-  a matching recorded id the default can't count: the sidecar doesn't say
+  sidecar's. The hostname default can't count: the sidecar doesn't say
   which hostname its names came from, so names chosen by hand (which
   reset's clone message tells people to use) read as an old hostname,
-  and a plain bootstrap wiped that working identity. A machine that
-  really was renamed keeps its old names until asked for new ones.
+  and a plain bootstrap wiped that working identity. With a matching
+  recorded id the names stay. With none recorded they may be a renamed
+  clone's, so bootstrap stops and asks for `--token-name <old>` to keep
+  them or new names to replace them.
 - Flag defaults can't say what the user asked for, so bootstrap reads
   `fs.Visit` to decide whether an existing sidecar's names win. The old
   comparison against generic defaults (`"prism-bot-token"`) was dead

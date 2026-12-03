@@ -131,11 +131,18 @@ func cmdTbotBootstrap(args []string) error {
 	currentMachine, _ := machineid.Current()
 	cloned := isUpdate && currentMachine != "" &&
 		existingSidecar.MachineID != "" && existingSidecar.MachineID != currentMachine
-	// A passed name counts, and so does a hostname default when no machine
-	// id is recorded: that may be a renamed clone. A recorded id that
-	// matches means this machine chose its names, so they stay.
-	renamed := isUpdate && !cloned && existingSidecar.TokenName != "" &&
-		existingSidecar.TokenName != *tokenName && (chosen["token-name"] || existingSidecar.MachineID == "")
+	// Only a passed name counts as a rename: the sidecar doesn't record
+	// which hostname its names came from.
+	renamed := isUpdate && !cloned && chosen["token-name"] && existingSidecar.TokenName != "" &&
+		existingSidecar.TokenName != *tokenName
+	// With no machine id recorded, names that aren't this hostname's may be
+	// chosen by hand or a renamed clone's, and only the user can say which.
+	if isUpdate && !cloned && !chosen["token-name"] && existingSidecar.MachineID == "" &&
+		existingSidecar.TokenName != "" && existingSidecar.TokenName != *tokenName {
+		return fmt.Errorf("this tbot directory uses token %s, not this hostname's %s, and records no machine id, so prism can't tell names chosen by hand from another machine's. "+
+			"Pass --token-name %s to keep them, or new --token-name, --role-name and --bot-name values to give this machine its own bot, which a copied directory needs",
+			existingSidecar.TokenName, *tokenName, existingSidecar.TokenName)
+	}
 
 	if cloned {
 		if existingSidecar.TokenName == *tokenName {

@@ -6,6 +6,56 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [Unreleased]
+
+### Fixed
+
+- **`prism down` logs out of prism's own cluster.** With prism set to one
+  cluster and your shell last logged in to another, `prism down` (and
+  `prism tbot reset`, which runs it) logged out of the other cluster's
+  `anthropic` and `openai` apps. It now names prism's cluster, as every
+  other tsh call does.
+- **`prism up --proxy` logs in to the cluster it names.** On a machine set
+  to one cluster, `prism up --proxy <other>` saved the new cluster but
+  still ran `tsh app login` against the old one, so the daemon started
+  on the new cluster without its app logins. The login now goes to the
+  cluster `--proxy` names.
+- **`prism tbot bootstrap` and `prism tbot reset` save the cluster they
+  use.** Following bootstrap's printed steps left prism's config with no
+  proxy, so every `prism up` warned about it, the quota display stayed
+  off, and tsh calls went to whichever cluster your shell last logged in
+  to. `prism tbot reset --proxy <other>` rebuilt the identity on the
+  other cluster but left the config on the old one. Both now save the
+  cluster to the config, and reset's plan says so.
+- **A plain `prism tbot bootstrap` keeps an identity with names of its
+  own.** With names other than the hostname's, such as the ones `prism
+  tbot reset` suggests for a copied machine, bootstrap took them for a
+  changed hostname: it deleted the joined identity, dropped the join
+  secret, switched to the hostname's names, and told you to remove the
+  bot that was working. It now updates such an identity in place, and
+  starts a new one only when you pass a different `--token-name`. If the
+  directory records no machine id, so prism can't tell your own names
+  from a copied machine's, bootstrap stops and asks you to pass
+  `--token-name` either way.
+- **`prism tbot configure` won't read a join secret from the wrong
+  cluster.** On a tbot directory with no cluster recorded, it ran tctl
+  without naming one, so tctl used whichever cluster your shell last
+  logged in to, and prism saved that cluster's secret. prism now refuses
+  to run tctl without a cluster to name.
+- **`prism tbot reset` no longer deletes another machine's bot that has
+  the same name.** prism names a machine's bot after the first part of
+  its hostname, so `devbox.team-a` and `devbox.team-b`, or two VMs called
+  `ubuntu`, both got `prism-bot-devbox` (or `prism-bot-ubuntu`). A reset
+  on one deleted the bot, role and token the other was using, while
+  saying no other machine was touched. Bots that bootstrap or reset
+  create now carry a label made from a hash of the machine's id, and a
+  reset refuses to go ahead when the bot belongs to another machine,
+  telling you to pass names of your own. A bot made before this has no
+  label, so a reset can't tell whose it is and goes ahead as before. A
+  machine whose own id can't be read is refused for any labelled bot. On
+  a cluster that asks for MFA on admin actions, reading the bots asks for
+  it too, `--dry-run` included.
+
 ## [v0.6.0] — 2026-12-02
 
 Upgrade with `brew upgrade prism`, then `prism down && prism up` once.
@@ -166,51 +216,6 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
-- **`prism down` logs out of prism's own cluster.** With prism set to one
-  cluster and your shell last logged in to another, `prism down` (and
-  `prism tbot reset`, which runs it) logged out of the other cluster's
-  `anthropic` and `openai` apps. It now names prism's cluster, as every
-  other tsh call does.
-- **`prism up --proxy` logs in to the cluster it names.** On a machine set
-  to one cluster, `prism up --proxy <other>` saved the new cluster but
-  still ran `tsh app login` against the old one, so the daemon started
-  on the new cluster without its app logins. The login now goes to the
-  cluster `--proxy` names.
-- **`prism tbot bootstrap` and `prism tbot reset` save the cluster they
-  use.** Following bootstrap's printed steps left prism's config with no
-  proxy, so every `prism up` warned about it, the quota display stayed
-  off, and tsh calls went to whichever cluster your shell last logged in
-  to. `prism tbot reset --proxy <other>` rebuilt the identity on the
-  other cluster but left the config on the old one. Both now save the
-  cluster to the config, and reset's plan says so.
-- **A plain `prism tbot bootstrap` keeps an identity with names of its
-  own.** With names other than the hostname's, such as the ones `prism
-  tbot reset` suggests for a copied machine, bootstrap took them for a
-  changed hostname: it deleted the joined identity, dropped the join
-  secret, switched to the hostname's names, and told you to remove the
-  bot that was working. It now updates such an identity in place, and
-  starts a new one only when you pass a different `--token-name`. If the
-  directory records no machine id, so prism can't tell your own names
-  from a copied machine's, bootstrap stops and asks you to pass
-  `--token-name` either way.
-- **`prism tbot configure` won't read a join secret from the wrong
-  cluster.** On a tbot directory with no cluster recorded, it ran tctl
-  without naming one, so tctl used whichever cluster your shell last
-  logged in to, and prism saved that cluster's secret. prism now refuses
-  to run tctl without a cluster to name.
-- **`prism tbot reset` no longer deletes another machine's bot that has
-  the same name.** prism names a machine's bot after the first part of
-  its hostname, so `devbox.team-a` and `devbox.team-b`, or two VMs called
-  `ubuntu`, both got `prism-bot-devbox` (or `prism-bot-ubuntu`). A reset
-  on one deleted the bot, role and token the other was using, while
-  saying no other machine was touched. Bots that bootstrap or reset
-  create now carry a label made from a hash of the machine's id, and a
-  reset refuses to go ahead when the bot belongs to another machine,
-  telling you to pass names of your own. A bot made before this has no
-  label, so a reset can't tell whose it is and goes ahead as before. A
-  machine whose own id can't be read is refused for any labelled bot. On
-  a cluster that asks for MFA on admin actions, reading the bots asks for
-  it too, `--dry-run` included.
 
 ## [v0.5.0] — 2026-11-23
 

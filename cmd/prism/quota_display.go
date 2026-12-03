@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -62,6 +61,8 @@ func staleReadingRows(cfg *config.Config, c *quota.Cache, rows []quotaRow) []quo
 		proxy = cfg.Proxy
 	}
 	overrides := quotaOverrides(cfg)
+	// Every row counts from the reading or later, so one read serves all.
+	records, _ := localRecords(quota.Window{StartsAt: &c.FetchedAt})
 	for i, r := range rows {
 		// From the reading, or from the window's start when it reset after
 		// the reading: a window moved forward by measuredRows counts nothing
@@ -72,7 +73,7 @@ func staleReadingRows(cfg *config.Config, c *quota.Cache, rows []quotaRow) []quo
 			from = *since.StartsAt
 		}
 		since.StartsAt = &from
-		in, out, _ := localTokens(proxy, r.App, since)
+		in, out, _ := localTokens(records, proxy, r.App, since)
 		r.Window.InputTokens += uint64(in)
 		r.Window.OutputTokens += uint64(out)
 		r.Limit = quota.Resolve(r.App, r.Window, overrides)
@@ -139,7 +140,8 @@ func estimatedRows(cfg *config.Config, c *quota.Cache, now time.Time) []quotaRow
 		if !ok {
 			continue
 		}
-		in, out, n := localTokens(cfg.Proxy, app, w)
+		records, _ := localRecords(w)
+		in, out, n := localTokens(records, cfg.Proxy, app, w)
 		if n == 0 {
 			continue
 		}
@@ -151,23 +153,25 @@ func estimatedRows(cfg *config.Config, c *quota.Cache, now time.Time) []quotaRow
 	return rows
 }
 
-// localTokens sums this machine's recorded tokens for app on proxy within
-// w (all of them, for a lifetime window), and how many requests that was.
-func localTokens(proxy, app string, w quota.Window) (in, out int64, n int) {
+// localRecords are this machine's usage records from w's start (all of
+// them, for a lifetime window).
+func localRecords(w quota.Window) ([]usagepkg.Record, error) {
 	dir, err := usagepkg.Dir()
 	if err != nil {
-		return 0, 0, 0
+		return nil, err
 	}
 	var since time.Time
 	if w.StartsAt != nil {
 		since = *w.StartsAt
 	}
-	records, err := usagepkg.Load(dir, since)
-	if err != nil {
-		return 0, 0, 0
-	}
+	return usagepkg.Load(dir, since)
+}
+
+// localTokens sums records' tokens for app on proxy within w, and how many
+// requests that was.
+func localTokens(records []usagepkg.Record, proxy, app string, w quota.Window) (in, out int64, n int) {
 	for _, rec := range records {
-		if rec.Backend != app || rec.Proxy != proxy || rec.Timestamp.Before(since) {
+		if rec.Backend != app || rec.Proxy != proxy || (w.StartsAt != nil && rec.Timestamp.Before(*w.StartsAt)) {
 			continue
 		}
 		if w.EndsAt != nil && !rec.Timestamp.Before(*w.EndsAt) {
@@ -244,7 +248,7 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 	default:
 		fmt.Fprintf(w, "\nTenant quota, output tokens (%s, read %s)\n", quota.TenantLabel(c.Proxy), formatAge(now.Sub(c.FetchedAt)))
 	}
-	fmt.Fprintln(w, repeat("─", 60))
+	fmt.Fprintln(w, strings.Repeat("─", 60))
 	defaulted := false
 	for _, r := range rows {
 		used := approx(rows) + usagepkg.FormatTokens(int64(r.Window.OutputTokens))
@@ -262,7 +266,14 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 			// say so when it's the input that is closer.
 			if r.Limit.InputTokens > 0 && (r.Limit.OutputTokens == 0 ||
 				r.Window.InputTokens*r.Limit.OutputTokens > r.Window.OutputTokens*r.Limit.InputTokens) {
-				pct += fmt.Sprintf(" (input %s%s / %s)", approx(rows), usagepkg.FormatTokens(int64(r.Window.InputTokens)), usagepkg.FormatTokens(int64(r.Limit.InputTokens)))
+				inLimit := usagepkg.FormatTokens(int64(r.Limit.InputTokens))
+				// quota_limits sets the output limit only, so the input one
+				// is still the assumed default.
+				if r.Limit.Source == quota.SourceConfig {
+					inLimit += "*"
+					defaulted = true
+				}
+				pct += fmt.Sprintf(" (input %s%s / %s)", approx(rows), usagepkg.FormatTokens(int64(r.Window.InputTokens)), inLimit)
 			}
 		}
 		fmt.Fprintf(w, "%-10s %-30s %8s / %-6s%s\n", r.App, describeWindow(r.Window, now), used, limit, pct)
@@ -276,8 +287,19 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 	case estimated:
 		fmt.Fprintln(w, "≈ this machine's requests only: other users and beams count too, so the tenant's figure is usually higher.")
 	default:
-		if mine := localOutputSince(cfg, rows); mine != "" {
-			fmt.Fprintf(w, "this machine, same windows: %s\n", mine)
+		// Unreadable usage files print nothing: a 0 would read as a real count.
+		var mine []string
+		for _, r := range rows {
+			records, err := localRecords(r.Window)
+			if err != nil {
+				mine = nil
+				break
+			}
+			_, out, _ := localTokens(records, cfg.Proxy, r.App, r.Window)
+			mine = append(mine, r.App+" "+usagepkg.FormatTokens(out))
+		}
+		if len(mine) > 0 {
+			fmt.Fprintf(w, "this machine, same windows: %s\n", strings.Join(mine, "  "))
 		}
 	}
 	if defaulted {
@@ -290,34 +312,6 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 		}
 		fmt.Fprintf(w, "%s: %s\n", label, c.Problem)
 	}
-}
-
-// localOutputSince sums this machine's output, per app, over each row's
-// window (all of it, for a lifetime window), for the configured proxy.
-func localOutputSince(cfg *config.Config, rows []quotaRow) string {
-	dir, err := usagepkg.Dir()
-	if err != nil {
-		return ""
-	}
-	var parts []string
-	for _, r := range rows {
-		var since time.Time
-		if r.Window.StartsAt != nil {
-			since = *r.Window.StartsAt
-		}
-		records, err := usagepkg.Load(dir, since)
-		if err != nil {
-			return ""
-		}
-		var out int64
-		for _, rec := range records {
-			if rec.Backend == r.App && rec.Proxy == cfg.Proxy && !rec.Timestamp.Before(since) {
-				out += rec.OutputTokens
-			}
-		}
-		parts = append(parts, fmt.Sprintf("%s %s", r.App, usagepkg.FormatTokens(out)))
-	}
-	return strings.Join(parts, "  ")
 }
 
 // quotaStatusLine is `prism status`'s one line, or "" with nothing to say.
@@ -357,7 +351,7 @@ type quotaJSONApp struct {
 	OutputTokens uint64     `json:"output_tokens"`
 	InputTokens  uint64     `json:"input_tokens"`
 	OutputLimit  *uint64    `json:"output_limit"`
-	LimitSource  string     `json:"limit_source,omitempty"`
+	LimitSource  *string    `json:"limit_source"`
 	UsedPercent  *float64   `json:"used_percent"`
 	ResetsAt     *time.Time `json:"resets_at"`
 	// Approximate: the counts are this machine's own, because the
@@ -384,8 +378,8 @@ func buildQuotaJSON(cfg *config.Config, now time.Time) *quotaJSON {
 			ResetsAt: r.Window.EndsAt, Approximate: r.Estimated,
 		}
 		if r.HasPct {
-			lim, pct := r.Limit.OutputTokens, r.Pct
-			a.OutputLimit, a.UsedPercent, a.LimitSource = &lim, &pct, r.Limit.Source
+			lim, pct, src := r.Limit.OutputTokens, r.Pct, r.Limit.Source
+			a.OutputLimit, a.UsedPercent, a.LimitSource = &lim, &pct, &src
 		}
 		q.Apps = append(q.Apps, a)
 	}
@@ -425,7 +419,6 @@ func cmdUsageStatusline(in io.Reader, out io.Writer) error {
 	}
 	resp, err := quota.Statusline(req, cfg.Proxy, observed, entries, now)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "prism:", err)
 		return err
 	}
 	_, err = out.Write(append(resp, '\n'))

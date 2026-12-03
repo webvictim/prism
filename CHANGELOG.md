@@ -6,7 +6,25 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
-## [Unreleased]
+## [v0.6.1] — 2026-12-03
+
+Fixes from an audit of prism by @kurktchiev (#14 to #18), and one
+command. Upgrade with `brew upgrade prism`. A service installed with
+`prism install` on v0.6.0 restarts into it by itself once nothing is
+going through prism; otherwise run `prism down && prism up`.
+
+Two things to know:
+
+- **On a machine set up for tbot, run `prism tbot label` once.** It
+  protects this machine's bot from a `prism tbot reset` on another
+  machine with the same short hostname. `prism doctor` suggests it until
+  it's done.
+- **The router now refuses requests addressed to a name that isn't
+  this machine's**, so a web page can't use it. Every base URL prism
+  writes is `127.0.0.1`, and agents in Docker, OrbStack, Podman or a Lima
+  VM still reach it by their usual host names. If something you run gets
+  a 403 naming its Host, `prism config set router_allowed_hosts <name>`
+  allows it.
 
 ### Added
 
@@ -1417,7 +1435,8 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
-[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.0...main
+[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.1...main
+[v0.6.1]: https://github.com/webvictim/prism/compare/v0.6.0...v0.6.1
 [v0.6.0]: https://github.com/webvictim/prism/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/webvictim/prism/compare/v0.4.1...v0.5.0
 [v0.4.1]: https://github.com/webvictim/prism/compare/v0.4.0...v0.4.1

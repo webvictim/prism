@@ -1651,7 +1651,10 @@ offers the levels whose reply carries reasoning (`piThinkingMap`: the
 others map to null, and xhigh and max are left out, which hides them).
 Verified 2026-11-29: both think only at `high`; `minimal`, `xhigh` and
 `max` are refused and `low` and `medium` accepted and ignored. A 64-token
-reply limit still shows the reasoning. Anything but a readable 200 or a
+reply limit still shows the reasoning: they ignored `max_tokens` then,
+but on 2026-12-02 `max_completion_tokens: 64` at `high`, which is what
+the probe's `max_tokens` now becomes, still returned `message.reasoning`
+from both, cut off at 64 tokens. Anything but a readable 200 or a
 400 is no answer and leaves a new model out, as with routes. A normal run
 doesn't ask about an entry already there; `--overwrite` asks only about
 entries with no recorded `reasoning`, copies the levels of the rest, and

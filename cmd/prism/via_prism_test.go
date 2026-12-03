@@ -457,6 +457,28 @@ func TestWriteOpencodeConfigAddsViaPrismProviders(t *testing.T) {
 	}
 }
 
+func TestWriteOpencodeConfigKeepsAnEditMadeDuringTheProbe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.jsonc")
+	if err := os.WriteFile(path, []byte(opencodeFixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edit := `{"provider":{"gaia":{"npm":"@ai-sdk/openai-compatible"}}}`
+	src, _ := fakeVia(nil, []string{"kimi"}, "kimi")
+	probe := src.Probe
+	src.Probe = func(m string) (string, error) {
+		if err := os.WriteFile(path, []byte(edit), 0o600); err != nil {
+			t.Error(err)
+		}
+		return probe(m)
+	}
+	if _, err := writeOpencodeConfig(path, 7331, *src, false); !errors.Is(err, errChangedMeanwhile) {
+		t.Errorf("err = %v, want errChangedMeanwhile", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != edit {
+		t.Errorf("config = %s, want the edit kept", b)
+	}
+}
+
 func TestWriteOpencodeConfigOverwriteKeepsOtherSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "opencode.jsonc")
 	if err := os.WriteFile(path, []byte(opencodeFixture), 0o600); err != nil {

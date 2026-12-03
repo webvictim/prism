@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/config"
@@ -31,11 +32,14 @@ func cmdDaemon(_ []string) error {
 		return fmt.Errorf("daemon: load state: %w", err)
 	}
 	if s == nil {
-		return fmt.Errorf("daemon: no state file — was prism up run?")
+		// Exit 0, so neither systemd nor launchd keeps starting it again.
+		fmt.Fprintln(os.Stderr, "prism: daemon: no state file — was prism up run?")
+		return nil
 	}
 
 	logFlags := log.LstdFlags
-	if os.Getenv("JOURNAL_STREAM") != "" {
+	// A shell under any user unit (tmux, a terminal) passes JOURNAL_STREAM on.
+	if os.Getenv("JOURNAL_STREAM") != "" && supervisedByServiceManager() {
 		logFlags = 0
 		logger := log.New(os.Stderr, "", logFlags)
 		return runDaemon(s, logger)
@@ -211,20 +215,27 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 	if err != nil {
 		return fmt.Errorf("router: %w", err)
 	}
+	// Bound before any tunnel starts: the port is what stops a second daemon.
+	ln, err := rtr.Listen()
+	if err != nil {
+		return fmt.Errorf("router: %w", err)
+	}
 
-	errCh := make(chan error, 3)
-	go func() { errCh <- anthropicSvc.Serve(ctx) }()
-	go func() { errCh <- openaiSvc.Serve(ctx) }()
-	go func() { errCh <- rtr.Serve(ctx) }()
+	ctx, cancel := context.WithCancel(ctx)
+	var tunnels sync.WaitGroup
+	tunnels.Go(func() { _ = anthropicSvc.Serve(ctx) })
+	tunnels.Go(func() { _ = openaiSvc.Serve(ctx) })
+	errCh := make(chan error, 1)
+	go func() { errCh <- rtr.Serve(ctx, ln) }()
 
 	select {
 	case <-ctx.Done():
-		return nil
-	case err := <-errCh:
-		cancel := func() {} // already cancelled by signal
-		_ = cancel
-		return err
+	case err = <-errCh:
 	}
+	// The daemon must not exit while a tsh it started is still running.
+	cancel()
+	tunnels.Wait()
+	return err
 }
 
 func runTbotDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *usagepkg.Writer, proxy string, proxyHandler http.Handler, chatShim bool) error {
@@ -295,17 +306,28 @@ func runTbotDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *
 	if err != nil {
 		return fmt.Errorf("router: %w", err)
 	}
+	// Bound before tbot starts: the port is what stops a second daemon,
+	// and two tbots on one identity get its join token locked.
+	ln, err := rtr.Listen()
+	if err != nil {
+		return fmt.Errorf("router: %w", err)
+	}
 
-	errCh := make(chan error, 2)
-	go func() { errCh <- tbotSvc.Serve(ctx) }()
-	go func() { errCh <- rtr.Serve(ctx) }()
+	ctx, cancel := context.WithCancel(ctx)
+	var tunnels sync.WaitGroup
+	tunnels.Go(func() { _ = tbotSvc.Serve(ctx) })
+	errCh := make(chan error, 1)
+	go func() { errCh <- rtr.Serve(ctx, ln) }()
 
 	select {
 	case <-ctx.Done():
-		return nil
-	case err := <-errCh:
-		return err
+	case err = <-errCh:
 	}
+	// The daemon must not exit while its tbot is still running: `prism
+	// tbot reset` deletes tbot's storage as soon as `prism down` returns.
+	cancel()
+	tunnels.Wait()
+	return err
 }
 
 // tbotHealthProbeURLs are the readiness endpoints of the tunnel services

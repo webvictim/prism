@@ -45,7 +45,7 @@ func cmdStatus(args []string) error {
 	alive := "DEAD"
 	if isServiceManaged() && serviceIsActive() {
 		alive = fmt.Sprintf("alive (%s)", serviceManagedLabel())
-	} else if s.DaemonPID != 0 && processAlive(s.DaemonPID) {
+	} else if s.DaemonPID != 0 && daemonAlive(s.DaemonPID) {
 		alive = fmt.Sprintf("alive (pid %d)", s.DaemonPID)
 	} else if portResponds(s.LocalPort) {
 		alive = "alive (port responding)"

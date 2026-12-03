@@ -120,6 +120,9 @@ internal/tshwrap/      thin wrappers around tsh apps/status commands
 
 `~/.config/prism/state.json` stores the daemon PID and port assignments.
 Much simpler than before — no beam IDs, no certificates, no bearer tokens.
+`prism up` holds an exclusive lock on `state.json.lock` (`lockUp`) from
+reading the state until the router answers, so two at once take turns:
+otherwise both start a daemon and the loser's pid can be saved last.
 
 ## Listener ports
 
@@ -968,7 +971,11 @@ finds tbots on prism's own `tbot.yaml` by command line (the same
 `isPrismTbot` doctor uses), and sends SIGTERM with a 10s grace before
 SIGKILL — SIGTERM lets tbot finish an in-flight renewal. A tbot whose
 parent is a *live* `prism __daemon` is that daemon's, and killing it would
-only get it restarted, so the new daemon refuses to start instead. On
+only get it restarted, so the new daemon refuses to start instead. Two
+daemons started at the same moment both get past that check, so the
+daemon binds its router port before it starts tbot (`Service.Listen` in
+internal/router): the one that loses the port exits without starting
+anything. On
 Windows, Job Objects
 (`internal/tunnel/job_windows.go`) tie subprocess lifetime to the daemon.
 
@@ -996,6 +1003,15 @@ These are called from `up.go`, `down.go`, `logs.go`, and `status.go`.
 
 The plist uses `KeepAlive.SuccessfulExit=false` for crash restart and
 `RunAtLoad=true` for login persistence.
+
+`prism down` deletes the state file and leaves the unit or plist, so at
+the next login the service starts a daemon with no state. That daemon
+exits 0, never 1: either manager would restart a failure forever
+(systemd every 5 s, launchd every 10). For the same reason the launchd
+`serviceIsActive` looks for `state = running`, since `launchctl print`
+also succeeds for a job that is loaded and not running, and `prism up`
+and the launchers don't treat an active service as a session unless the
+state file exists.
 
 ### Service definitions record a path that survives upgrades
 
@@ -1109,11 +1125,14 @@ closes that from inside the daemon:
     `KeepAlive.SuccessfulExit=false` starts the new binary, after
     launchd's 10-second throttle only if the job started less than 10 s
     before. `launchctl kickstart -k` from inside the job would skip the
-    exit, but it ended a test job with SIGKILL. While the job waits,
-    `launchctl print` still finds it, so `prism down` behaves.
+    exit, but it ended a test job with SIGKILL. A `prism down` while
+    the job waits deletes the state, and the restarted daemon then finds
+    none and exits 0, which launchd doesn't restart.
 
 **What a restart still costs.** It is the same shutdown as any other:
-`run*Daemon` returns without waiting for the router. The idle wait means
+`run*Daemon` returns without waiting for the router (it does wait for
+tbot or tsh to be killed, so none outlives the daemon, and gives up after
+5 s on output a wrapper script's child still holds). The idle wait means
 no reply is streaming when it starts, except one that arrived in the
 milliseconds between the zero reading and the stop. And tbot is killed
 rather than stopped (`internal/tunnel/tunnel.go`), the open follow-up in

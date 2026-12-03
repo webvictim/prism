@@ -69,8 +69,9 @@ func TestWatcherTransitions(t *testing.T) {
 	if err := waitFor(func() bool { return w.Snapshot().State == StateExpired }, time.Second); err != nil {
 		t.Fatalf("watcher did not detect logged-out state: %v (snap=%+v)", err, w.Snapshot())
 	}
-	if got := expired.Load(); got != 1 {
-		t.Fatalf("OnExpired fired %d times, want 1", got)
+	// The snapshot changes before the callback runs, so wait for the count.
+	if err := waitFor(func() bool { return expired.Load() == 1 }, time.Second); err != nil {
+		t.Fatalf("OnExpired fired %d times, want 1", expired.Load())
 	}
 
 	// Simulate `tsh login`: a future ValidUntil. OnRecovered must fire
@@ -83,8 +84,8 @@ func TestWatcherTransitions(t *testing.T) {
 	if err := waitFor(func() bool { return w.Snapshot().State == StateHealthy }, time.Second); err != nil {
 		t.Fatalf("watcher did not detect re-login: %v (snap=%+v)", err, w.Snapshot())
 	}
-	if got := restored.Load(); got != 1 {
-		t.Fatalf("OnRecovered fired %d times, want 1", got)
+	if err := waitFor(func() bool { return restored.Load() == 1 }, time.Second); err != nil {
+		t.Fatalf("OnRecovered fired %d times, want 1", restored.Load())
 	}
 
 	// Stay healthy across additional polls — no spurious callbacks.
@@ -152,6 +153,37 @@ func TestWatcherStatusErrorIsNotATransition(t *testing.T) {
 	}
 	if got := restored.Load(); got != 0 {
 		t.Fatalf("OnRecovered fired during transient error: %d", got)
+	}
+}
+
+// Expired, then one failed `tsh status`, then a fresh login: the tunnel
+// must still be restarted onto the new login, and a second expired poll
+// after a failed one is not a second expiry.
+func TestWatcherTransitionsAcrossAFailedPoll(t *testing.T) {
+	expired := &tshwrap.Status{}
+	healthy := &tshwrap.Status{ValidUntil: time.Now().Add(time.Hour)}
+	var polls []*tshwrap.Status
+	var expiredCalls, recovered int
+	w := New(Config{
+		Logger: log.New(io.Discard, "", 0),
+		StatusFn: func() (*tshwrap.Status, error) {
+			s := polls[0]
+			polls = polls[1:]
+			if s == nil {
+				return nil, fmt.Errorf("simulated tsh failure")
+			}
+			return s, nil
+		},
+		OnExpired:   func() { expiredCalls++ },
+		OnRecovered: func() { recovered++ },
+	})
+	polls = []*tshwrap.Status{expired, nil, expired, nil, healthy}
+	for range len(polls) {
+		w.poll()
+	}
+	if expiredCalls != 1 || recovered != 1 {
+		t.Fatalf("expired -> error -> expired -> error -> healthy fired OnExpired %d times and OnRecovered %d times, want 1 and 1",
+			expiredCalls, recovered)
 	}
 }
 

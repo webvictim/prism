@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -137,12 +138,17 @@ func New(cfg Config) (*Service, error) {
 	return s, nil
 }
 
-// Serve starts the HTTP listener and blocks until ctx is cancelled.
-func (s *Service) Serve(ctx context.Context) error {
+// Listen binds the router's port, for Serve.
+func (s *Service) Listen() (net.Listener, error) {
+	return net.Listen("tcp", s.server.Addr)
+}
+
+// Serve serves on ln, from Listen, and blocks until ctx is cancelled.
+func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	errCh := make(chan error, 1)
 	go func() {
 		s.cfg.Logger.Printf("router: listening on http://127.0.0.1:%d", s.cfg.ListenPort)
-		err := s.server.ListenAndServe()
+		err := s.server.Serve(ln)
 		if !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

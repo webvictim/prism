@@ -28,7 +28,7 @@ func cmdDown(args []string) error {
 		if err := serviceStop(); err != nil {
 			return fmt.Errorf("service stop: %w", err)
 		}
-	} else if s.DaemonPID != 0 {
+	} else if s.DaemonPID != 0 && daemonAlive(s.DaemonPID) {
 		if p, err := os.FindProcess(s.DaemonPID); err == nil {
 			if perr := signalShutdown(p); perr == nil {
 				fmt.Fprintf(os.Stderr, "prism: stopping daemon pid %d…\n", s.DaemonPID)
@@ -50,7 +50,7 @@ func cmdDown(args []string) error {
 func waitForExit(pid int, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if !processAlive(pid) {
+		if !daemonAlive(pid) {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)

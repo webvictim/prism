@@ -185,7 +185,8 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   state could belong to another program. `prism up` and `prism claude`
   then said prism was already running, and `prism down` sent that
   program the signal to quit. prism now checks that the process is a
-  prism daemon first.
+  prism daemon first, and `prism status`, `prism status --json` and
+  `prism doctor` no longer report that program as the daemon.
 - **An installed service no longer restarts forever after `prism
   down`.** `prism down` stops the daemon and keeps the service that
   `prism install` set up, so at the next login the service started a

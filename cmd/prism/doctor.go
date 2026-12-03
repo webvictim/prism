@@ -227,7 +227,7 @@ func checkDaemon(r *report, s *state.State) {
 	detail := fmt.Sprintf("router 127.0.0.1:%d", s.LocalPort)
 	if s.DaemonPID != 0 {
 		detail += fmt.Sprintf(", pid %d", s.DaemonPID)
-		if !processAlive(s.DaemonPID) {
+		if !daemonAlive(s.DaemonPID) {
 			detail += " (not running)"
 		}
 	}

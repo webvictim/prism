@@ -51,6 +51,13 @@ type SidecarConfig struct {
 	// rather than silently renewing the same bot from two places. See
 	// machine.go; empty means "not recorded yet", not "any machine".
 	MachineID string `json:"machine_id,omitempty"`
+	// BotLabel is the MachineLabel value prism put on the bot in the
+	// cluster (MachineHash of MachineID): written by a fresh bootstrap,
+	// whose bot.yaml carries it, by reset, and by `prism tbot label`. It
+	// lets doctor, which never asks the cluster, tell whether this
+	// machine's bot has been labelled. Empty means not yet, as for every
+	// bot made before prism labelled them.
+	BotLabel string `json:"bot_label,omitempty"`
 }
 
 // SidecarPath returns the absolute path to .prism-tbot.json inside the

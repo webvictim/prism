@@ -326,6 +326,24 @@ func checkTbot(r *report, dir string, s *state.State) {
 		}
 	}
 
+	// The bot's label is what stops a reset on another machine with the
+	// same short hostname deleting this machine's bot. Bots made before
+	// prism labelled them have none; doctor can't ask the cluster, so it
+	// goes by what the sidecar records. Skipped for a copied identity,
+	// which fails above, and where this machine's id can't be read.
+	if idErr == nil && current != "" && (sidecar.MachineID == "" || sidecar.MachineID == current) &&
+		sidecar.BotLabel != tbot.MachineHash(current) {
+		bot := sidecar.BotName
+		if bot == "" {
+			bot = "this machine's bot"
+		} else {
+			bot = "bot/" + bot
+		}
+		r.warn("bot label", bot+" isn't labelled with this machine, so a `prism tbot reset` on another machine with the same short hostname could delete it",
+			"run `prism tbot label` once (it needs a tsh login with rights to update bots, and changes nothing else); "+
+				"if the bot is labelled already, that just records it, and `prism tbot label --mark-done` records it without asking the cluster")
+	}
+
 	// Names are hostname-scoped, so a name that doesn't match this host
 	// means the machine was renamed (or the directory was copied). It
 	// still works — the cluster resources exist under the old name —

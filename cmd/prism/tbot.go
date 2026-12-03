@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -34,6 +35,8 @@ func cmdTbot(args []string) error {
 		return cmdTbotStatus(args[1:])
 	case "reset":
 		return cmdTbotReset(args[1:])
+	case "label":
+		return cmdTbotLabel(args[1:])
 	case "help", "--help", "-h":
 		return tbotUsage()
 	default:
@@ -53,6 +56,16 @@ func tbotUsage() error {
   prism tbot configure --registration-secret SECRET [--dir DIR]
       Persists the registration secret (from `+"`tctl get token/...`"+`)
       to the tbot dir's prism sidecar and writes the initial tbot.yaml.
+
+  prism tbot label [--dir DIR] [--proxy HOST:PORT] [--dry-run] [--mark-done]
+      Labels this machine's bot in the cluster with which machine it was
+      made for, so a `+"`prism tbot reset`"+` on another machine with the same
+      short hostname refuses to delete it. Bots made by bootstrap or reset
+      are labelled already; this is for one made before prism labelled
+      them. Changes nothing else about the bot, and needs a tsh login with
+      rights to update bots. A bot labelled already is just recorded, which
+      stops `+"`prism doctor`"+` suggesting this; --mark-done records it without
+      asking the cluster.
 
   prism tbot status [--dir DIR]
       Reports validation state, configured proxy, and the apps
@@ -210,11 +223,19 @@ name:
 		}
 	}
 
+	// What role.yaml said before, so an update asks for it to be
+	// re-applied only when it changed. A missing one counts as changed.
+	prevRole, prevRoleErr := os.ReadFile(filepath.Join(resolvedDir, "role.yaml"))
 	paths, err := writeResourceYAML(resolvedDir, tbot.Names{Token: *tokenName, Role: *roleName, Bot: *botName}, currentMachine)
 	if err != nil {
 		return err
 	}
 	rolePath, botPath, tokenPath := paths.Role, paths.Bot, paths.Token
+	newRole, err := os.ReadFile(rolePath)
+	if err != nil {
+		return err
+	}
+	roleChanged := prevRoleErr != nil || !bytes.Equal(prevRole, newRole)
 
 	// Preserve existing secret, update everything else.
 	sidecar := &tbot.SidecarConfig{
@@ -226,6 +247,12 @@ name:
 	}
 	if isUpdate {
 		sidecar.RegistrationSecret = existingSidecar.RegistrationSecret
+		// The bot in the cluster is unchanged, and so is its label.
+		sidecar.BotLabel = existingSidecar.BotLabel
+	} else {
+		// The bot.yaml this run wrote carries the label, and the steps it
+		// prints create the bot from it.
+		sidecar.BotLabel = tbot.MachineHash(currentMachine)
 	}
 	if err := tbot.SaveSidecar(resolvedDir, sidecar); err != nil {
 		return fmt.Errorf("save sidecar: %w", err)
@@ -262,20 +289,8 @@ name:
 			return fmt.Errorf("write tbot.yaml: %w", err)
 		}
 
-		fmt.Fprintf(os.Stderr, `prism tbot bootstrap: updated config in %s
-
-The role.yaml has been updated to include openai app access.
-Re-apply it to the cluster:
-
-  tctl create -f %s
-
-Then restart prism:
-
-  prism down && prism up
-
-(Registration secret and bot/token resources are unchanged.)
-
-`, resolvedDir, rolePath)
+		fmt.Fprintf(os.Stderr, "prism tbot bootstrap: updated config in %s\n\n", resolvedDir)
+		fmt.Fprint(os.Stderr, bootstrapUpdateNextSteps(roleChanged, rolePath))
 	} else {
 		fmt.Fprintf(os.Stderr, `prism tbot bootstrap: wrote bootstrap files to %s
 
@@ -624,4 +639,29 @@ func resolveProxy(flagProxy string, existing *tbot.SidecarConfig) (string, proxy
 		return "", "", fmt.Errorf("no proxy configured and you are not logged in to Teleport — run `prism config set proxy <host:port>`, or pass --proxy")
 	}
 	return st.Cluster + ":443", proxyFromLogin, nil
+}
+
+// bootstrapUpdateNextSteps is what an in-place bootstrap tells the user
+// to do next. Re-applying role.yaml is asked for only when bootstrap
+// changed it: saying so on every update had people re-applying a role
+// that was already current.
+func bootstrapUpdateNextSteps(roleChanged bool, rolePath string) string {
+	var b strings.Builder
+	if roleChanged {
+		fmt.Fprintf(&b, `The role prism's bot needs has changed. Re-apply it to the cluster:
+
+  tctl create -f --force %s
+
+Then restart prism:
+`, rolePath)
+	} else {
+		b.WriteString("The role is unchanged, so there is nothing to re-apply. Restart prism:\n")
+	}
+	b.WriteString(`
+  prism down && prism up
+
+(Registration secret and bot/token resources are unchanged.)
+
+`)
+	return b.String()
 }

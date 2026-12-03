@@ -69,6 +69,8 @@ cmd/prism/             local CLI (up, down, claude, codex, exec, daemon, etc.)
   doctor_tbot_version.go  doctor's tbot-vs-cluster version check
   status_json.go       `prism status --json` — readiness for scripts and apps
   tbot_reset.go        `prism tbot reset` — rebuild a machine's identity
+  tbot_label.go        `prism tbot label` — label an existing bot with
+                       its machine, which doctor suggests until done
   tbot_locks.go        which cluster locks block a reset, and which it clears
   tbot_orphans.go      stops a leftover tbot before the daemon starts one
   cluster_apps.go      lists the cluster's apps (and models): tbot identity, then tsh login
@@ -1290,8 +1292,29 @@ request through it. Design rules:
   A bot without the label predates it and passes. So
   does a failed read, with a warning, so that a tctl that answers
   differently can't block every reset. Pass explicit names, or remove
-  the other bot if nothing uses it. The label and the read have not been
-  run against a live cluster yet.
+  the other bot if nothing uses it. Verified against fresh-beans
+  (2026-12-03): the cluster stores the label, `tctl get bots
+  --format=json` has the shape `botMachine` parses, and reset passes an
+  unlabelled bot, refuses a foreign one and labels the one it rebuilds.
+- **Existing bots are labelled by `prism tbot label`** (tbot_label.go),
+  never by re-applying prism's `bot.yaml`. Teleport's `UpsertBot`
+  rebuilds the bot's user and role from the spec it is sent, keeping
+  only the legacy generation label and the delegation, so a template
+  would reset anything set on the bot by hand. The command reads the bot
+  as the cluster has it (`tctl get bot/<name> --format=json`), adds the
+  label, writes it back with `tctl create --force`, and reads it back.
+  The join state lives on the token and the bot instances, which an
+  upsert doesn't touch: verified live, the running tbot carried on and
+  rejoined after a restart. It refuses a bot labelled for another
+  machine and a tbot directory recorded for another machine.
+- **Doctor knows from the sidecar** (`SidecarConfig.BotLabel`), since it
+  never asks the cluster and prism's bot can't read bots. A fresh
+  bootstrap (its `bot.yaml` carries the label), reset and `label` record
+  it; an in-place bootstrap keeps what was recorded. Doctor warns until
+  it matches this machine's hash, suggesting `prism tbot label`. A bot
+  labelled already, by an earlier build's reset for instance, is just
+  recorded by `label`, and `--mark-done` records it with no login and no
+  cluster call, for anyone who labelled a bot by hand.
 - **Preflight before anything changes.** Missing `tctl`/`tbot`, no
   login *for the target cluster*, an expired one: all reported
   together, up front, naming `tsh login --proxy=<that cluster>`. A reset

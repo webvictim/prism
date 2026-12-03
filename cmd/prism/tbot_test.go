@@ -141,3 +141,61 @@ func TestConfigureRefusesTctlWithoutACluster(t *testing.T) {
 		t.Errorf("ran %s", b)
 	}
 }
+
+// An in-place bootstrap asks for role.yaml to be re-applied only when it
+// changed, with --force, since the role already exists in the cluster.
+func TestBootstrapUpdateNextSteps(t *testing.T) {
+	changed := bootstrapUpdateNextSteps(true, "/d/role.yaml")
+	if !strings.Contains(changed, "tctl create -f --force /d/role.yaml") {
+		t.Errorf("changed role: no re-apply step:\n%s", changed)
+	}
+	same := bootstrapUpdateNextSteps(false, "/d/role.yaml")
+	if strings.Contains(same, "tctl create") || !strings.Contains(same, "nothing to re-apply") {
+		t.Errorf("unchanged role: asked to re-apply:\n%s", same)
+	}
+	for _, s := range []string{changed, same} {
+		if !strings.Contains(s, "prism down && prism up") {
+			t.Errorf("no restart step:\n%s", s)
+		}
+	}
+}
+
+// A fresh bootstrap's bot.yaml carries the label, so its sidecar records
+// it and doctor has nothing to suggest. An in-place bootstrap leaves the
+// bot in the cluster alone, so it keeps whatever was recorded, including
+// nothing: the bot it updates may predate labels.
+func TestBootstrapRecordsTheBotLabel(t *testing.T) {
+	id, err := machineid.Current()
+	if err != nil || id == "" {
+		t.Skip("no readable machine id")
+	}
+	root, _ := fakeTeleport(t, "")
+	dir := filepath.Join(root, "tbot")
+	args := []string{"--dir", dir, "--proxy", "a.example.com:443",
+		"--bot-name", "prism-bot-x", "--role-name", "prism-bot-role-x", "--token-name", "prism-bot-token-x"}
+	if err := cmdTbotBootstrap(args); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := tbot.LoadSidecar(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.BotLabel != tbot.MachineHash(id) {
+		t.Errorf("fresh bootstrap: bot_label = %q, want this machine's", sc.BotLabel)
+	}
+
+	for _, recorded := range []string{"", tbot.MachineHash(id)} {
+		sc.BotLabel = recorded
+		sc.RegistrationSecret = "s"
+		if err := tbot.SaveSidecar(dir, sc); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmdTbotBootstrap([]string{"--dir", dir}); err != nil {
+			t.Fatal(err)
+		}
+		after, _ := tbot.LoadSidecar(dir)
+		if after.BotLabel != recorded {
+			t.Errorf("in-place bootstrap: bot_label = %q, want the %q it had", after.BotLabel, recorded)
+		}
+	}
+}

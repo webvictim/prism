@@ -8,7 +8,23 @@ call out when more than that is needed.
 
 ## [Unreleased]
 
+### Added
+
+- **`prism tbot label`** labels an existing bot with the machine it was
+  made for, so that `prism tbot reset` on another machine with the same
+  short hostname refuses to delete it (below). It reads the bot from the
+  cluster and writes it back with only the label added, so nothing set
+  on the bot by hand is lost; `--dry-run` says what it would do. Verified
+  against a live cluster: the bot was otherwise unchanged, and the
+  running tbot carried on and rejoined after a restart.
+
 ### Fixed
+
+- **`prism tbot bootstrap` asked you to re-apply `role.yaml` every
+  time**, saying it had been updated to include OpenAI access even when
+  nothing had changed, and with a `tctl create -f` that fails on a role
+  that already exists. It now asks only when the role changed, and says
+  `tctl create -f --force`.
 
 - **Long numbers in a conversation reach the model as sent.** prism
   rewrites most Claude requests on their way to the gateway, and it
@@ -176,11 +192,17 @@ call out when more than that is needed.
   saying no other machine was touched. Bots that bootstrap or reset
   create now carry a label made from a hash of the machine's id, and a
   reset refuses to go ahead when the bot belongs to another machine,
-  telling you to pass names of your own. A bot made before this has no
-  label, so a reset can't tell whose it is and goes ahead as before. A
-  machine whose own id can't be read is refused for any labelled bot. On
-  a cluster that asks for MFA on admin actions, reading the bots asks for
-  it too, `--dry-run` included.
+  telling you to pass names of your own. A machine whose own id can't
+  be read is refused for any labelled bot. On a cluster that asks for
+  MFA on admin actions, reading the bots asks for it too, `--dry-run`
+  included. A bot made before this has no label, so a reset can't tell
+  whose it is and goes ahead as before: **on a machine set up for tbot,
+  run `prism tbot label` once** to label its existing bot. It changes
+  nothing else about the bot, tbot carries on, and it needs a tsh login
+  with rights to update bots, as `prism tbot reset` does. `prism doctor`
+  suggests it until it's done. A bot already labelled, by a reset with
+  this version, say, is just recorded; `prism tbot label --mark-done`
+  records it without asking the cluster.
 - **Setting `quota_limits` no longer hides the input limit.** The setting
   replaces the output limit, but prism also dropped the assumed input
   limit, which is usually the one OpenAI runs into. A daily window at 14M

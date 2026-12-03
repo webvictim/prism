@@ -224,6 +224,7 @@ func cmdTbotReset(args []string) error {
 		BotName:            want.Bot,
 		RegistrationSecret: secret,
 		MachineID:          currentMachine,
+		BotLabel:           tbot.MachineHash(currentMachine),
 	}
 	if err := tbot.SaveSidecar(resolvedDir, sidecar); err != nil {
 		return step.fail(err)

@@ -279,10 +279,14 @@ func TestResetRunsItsStepsInOrder(t *testing.T) {
 	if got := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Equal(got, wantCalls) {
 		t.Errorf("calls:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantCalls, "\n"))
 	}
-	// The rebuilt bot names this machine, so the next reset can tell.
+	// The rebuilt bot names this machine, so the next reset can tell, and
+	// the sidecar records that for doctor.
 	if id, _ := machineid.Current(); id != "" {
 		if b, _ := os.ReadFile(filepath.Join(dir, "bot.yaml")); !strings.Contains(string(b), tbot.MachineHash(id)) {
 			t.Errorf("bot.yaml carries no machine label:\n%s", b)
+		}
+		if sc, _ := tbot.LoadSidecar(dir); sc == nil || sc.BotLabel != tbot.MachineHash(id) {
+			t.Errorf("sidecar doesn't record the bot's label: %+v", sc)
 		}
 	}
 }

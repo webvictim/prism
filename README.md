@@ -788,6 +788,7 @@ Two limitations worth knowing:
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |
 | `prism tbot status` | Validate the tbot working directory. |
+| `prism tbot label [--dry-run\|--mark-done]` | Label this machine's existing bot in the cluster with the machine it was made for, so a reset on another machine with the same short hostname won't delete it. Once per machine; bots made by bootstrap or reset are labelled already. `--mark-done` records a bot labelled already without asking the cluster. |
 | `prism tbot reset [--yes\|--dry-run]` | Rebuild this machine's Machine ID identity from scratch: delete and recreate its bot, role and token in the cluster, clear the local tbot state, restart prism and check that inference works. |
 | `prism install` | Install as a system service (Linux systemd / macOS LaunchAgent). |
 | `prism uninstall` | Remove the system service. |

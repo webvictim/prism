@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -415,5 +417,44 @@ func TestIdleAppsEndedWindowIsShownAsTheNextOne(t *testing.T) {
 	c.Endpoints[1].Windows = []quota.Window{{Interval: "monthly", StartsAt: &start, EndsAt: &end}}
 	if rows := quotaRows(cfg, c, now); len(rows) != 1 {
 		t.Errorf("monthly: %+v", rows)
+	}
+}
+
+// Usage files that can't be read print no "this machine" line: a 0
+// there would read as a real count.
+func TestThisMachineLineSkipsUnreadableUsage(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const proxy = "fresh-beans.beams.sh:443"
+	now := time.Now().UTC()
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	dir, _ := config.Dir()
+	if err := quota.Save(dir, &quota.Cache{Proxy: proxy, FetchedAt: now,
+		Endpoints: []quota.Endpoint{{Name: "anthropic", Windows: []quota.Window{{Interval: "daily", StartsAt: &start, EndsAt: &end, OutputTokens: 5}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	writeUsageRecords(t, usagepkg.Record{Timestamp: now.Add(-time.Minute), Backend: "anthropic", Proxy: proxy, OutputTokens: 7})
+	cfg := &config.Config{Proxy: proxy}
+
+	var buf bytes.Buffer
+	printQuotaSection(&buf, cfg, now)
+	if !strings.Contains(buf.String(), "this machine, same windows: anthropic 7") {
+		t.Fatalf("readable usage:\n%s", buf.String())
+	}
+
+	usageDir, _ := usagepkg.Dir()
+	files, _ := filepath.Glob(filepath.Join(usageDir, "*"))
+	for _, f := range files {
+		if err := os.Chmod(f, 0); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(f, 0o600)
+	}
+	buf.Reset()
+	printQuotaSection(&buf, cfg, now)
+	if strings.Contains(buf.String(), "this machine") {
+		t.Errorf("unreadable usage still printed a count:\n%s", buf.String())
 	}
 }

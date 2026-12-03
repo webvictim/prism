@@ -62,7 +62,7 @@ func staleReadingRows(cfg *config.Config, c *quota.Cache, rows []quotaRow) []quo
 	}
 	overrides := quotaOverrides(cfg)
 	// Every row counts from the reading or later, so one read serves all.
-	records := localRecords(quota.Window{StartsAt: &c.FetchedAt})
+	records, _ := localRecords(quota.Window{StartsAt: &c.FetchedAt})
 	for i, r := range rows {
 		// From the reading, or from the window's start when it reset after
 		// the reading: a window moved forward by measuredRows counts nothing
@@ -140,7 +140,8 @@ func estimatedRows(cfg *config.Config, c *quota.Cache, now time.Time) []quotaRow
 		if !ok {
 			continue
 		}
-		in, out, n := localTokens(localRecords(w), cfg.Proxy, app, w)
+		records, _ := localRecords(w)
+		in, out, n := localTokens(records, cfg.Proxy, app, w)
 		if n == 0 {
 			continue
 		}
@@ -153,18 +154,17 @@ func estimatedRows(cfg *config.Config, c *quota.Cache, now time.Time) []quotaRow
 }
 
 // localRecords are this machine's usage records from w's start (all of
-// them, for a lifetime window), or none when they can't be read.
-func localRecords(w quota.Window) []usagepkg.Record {
+// them, for a lifetime window).
+func localRecords(w quota.Window) ([]usagepkg.Record, error) {
 	dir, err := usagepkg.Dir()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var since time.Time
 	if w.StartsAt != nil {
 		since = *w.StartsAt
 	}
-	records, _ := usagepkg.Load(dir, since)
-	return records
+	return usagepkg.Load(dir, since)
 }
 
 // localTokens sums records' tokens for app on proxy within w, and how many
@@ -280,12 +280,20 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 	case estimated:
 		fmt.Fprintln(w, "≈ this machine's requests only: other users and beams count too, so the tenant's figure is usually higher.")
 	default:
+		// Unreadable usage files print nothing: a 0 would read as a real count.
 		var mine []string
 		for _, r := range rows {
-			_, out, _ := localTokens(localRecords(r.Window), cfg.Proxy, r.App, r.Window)
+			records, err := localRecords(r.Window)
+			if err != nil {
+				mine = nil
+				break
+			}
+			_, out, _ := localTokens(records, cfg.Proxy, r.App, r.Window)
 			mine = append(mine, r.App+" "+usagepkg.FormatTokens(out))
 		}
-		fmt.Fprintf(w, "this machine, same windows: %s\n", strings.Join(mine, "  "))
+		if len(mine) > 0 {
+			fmt.Fprintf(w, "this machine, same windows: %s\n", strings.Join(mine, "  "))
+		}
 	}
 	if defaulted {
 		fmt.Fprintln(w, "* assumed (5M output / 35M input daily, 30M / 90M lifetime): the cluster doesn't say; `prism config set quota_limits anthropic=5M,openai=5M` sets the output limit")

@@ -6,6 +6,26 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [Unreleased]
+
+### Fixed
+
+- **prism's tctl calls work on a machine that also runs a Teleport
+  agent.** tctl reads `/etc/teleport.yaml` whenever it exists, and an
+  agent's copy is readable only by root, so every tctl call prism made
+  failed with `failed to open file for Teleport configuration`: the quota
+  in `prism usage`, the status line and `prism doctor`, `prism tbot
+  label`, and the cluster steps of `prism tbot reset`. prism now tells
+  tctl to read no config file, so it uses your `tsh login` for the
+  cluster prism names, as intended. A `TELEPORT_CONFIG_FILE` you set
+  yourself is left alone. Thanks to @kurktchiev (#19).
+- **`prism doctor` reads the right logs under systemd.** There the daemon
+  logs to the journal, so the newest file in prism's log directory can be
+  months old, and doctor reported the tbot version and last tbot error
+  from it. It now asks the running tbot for its version, and reads the
+  journal for its errors and names it as the log. Thanks to @kurktchiev
+  (#19).
+
 ## [v0.6.1] — 2026-12-03
 
 Fixes from an audit of prism by @kurktchiev (#14 to #18), and one
@@ -1435,6 +1455,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.1...main
 [Unreleased]: https://github.com/webvictim/prism/compare/v0.6.1...main
 [v0.6.1]: https://github.com/webvictim/prism/compare/v0.6.0...v0.6.1
 [v0.6.0]: https://github.com/webvictim/prism/compare/v0.5.0...v0.6.0

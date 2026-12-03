@@ -43,6 +43,22 @@ func withDefaultPort(addr string) string {
 	return addr + ":443"
 }
 
+// tctlEnv is the environment prism runs tctl in. prism always means the
+// user's tsh login for the cluster it names, never a local Teleport
+// agent's config, so it sets TELEPORT_CONFIG_FILE empty: tctl then reads
+// no config file at all (teleport#5483 added the variable for exactly
+// this). Without it tctl reads /etc/teleport.yaml whenever that exists,
+// and beside an agent it is root-only, so every call failed with "failed
+// to open file for Teleport configuration" (orion and hefestus,
+// 2026-12-03). A TELEPORT_CONFIG_FILE the user set, even empty, is theirs.
+func tctlEnv() []string {
+	env := os.Environ()
+	if _, set := os.LookupEnv("TELEPORT_CONFIG_FILE"); set {
+		return env
+	}
+	return append(env, "TELEPORT_CONFIG_FILE=")
+}
+
 // tctlBin resolves tctl with a message aimed at someone who has never
 // heard of it.
 func tctlBin() (string, error) {
@@ -66,6 +82,7 @@ func runTctl(proxy string, args ...string) (string, error) {
 		return "", err
 	}
 	cmd := exec.Command(bin, targs...)
+	cmd.Env = tctlEnv()
 	var buf bytes.Buffer
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = &buf
@@ -92,6 +109,7 @@ func captureTctl(proxy string, args ...string) ([]byte, error) {
 		return nil, err
 	}
 	cmd := exec.Command(bin, targs...)
+	cmd.Env = tctlEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = &stdout

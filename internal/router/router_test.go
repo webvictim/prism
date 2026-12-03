@@ -266,34 +266,52 @@ func localRequest(method, target string, body io.Reader) *http.Request {
 	return r
 }
 
-// A DNS-rebound web page arrives with its own Host and must not reach the
-// gateway; loopback names in any spelling still do.
+// A DNS-rebound web page arrives with its own Host, and a cross-origin
+// page's text/plain POST carries its Origin; neither may reach the
+// gateway, and each refusal is logged. Local names in any spelling, and
+// requests with no Origin (SDKs, CLIs), still pass.
 func TestForeignHostIsRefused(t *testing.T) {
 	var hits atomic.Int64
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
 	defer backend.Close()
 	port := portFromURL(t, backend.URL)
-	svc, err := New(Config{ListenPort: 9999, AnthropicPort: port, OpenAIPort: port, Logger: log.New(io.Discard, "", 0)})
+	var logs bytes.Buffer
+	svc, err := New(Config{ListenPort: 9999, AnthropicPort: port, OpenAIPort: port, Logger: log.New(&logs, "", 0)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for host, want := range map[string]int{
-		"evil.example:7331": http.StatusForbidden,
-		"127.0.0.1:7331":    http.StatusOK,
-		"localhost:7331":    http.StatusOK,
-		"[::1]:7331":        http.StatusOK,
-		"localhost":         http.StatusOK,
+	for _, tt := range []struct {
+		host, origin string
+		want         int
+	}{
+		{"evil.example:7331", "", http.StatusForbidden},
+		{"127.0.0.1:7331", "http://evil.example", http.StatusForbidden},
+		{"127.0.0.1:7331", "null", http.StatusForbidden},
+		{"127.0.0.1:7331", "", http.StatusOK},
+		{"localhost:7331", "", http.StatusOK},
+		{"LOCALHOST:7331", "", http.StatusOK},
+		{"[::1]:7331", "", http.StatusOK},
+		{"localhost", "", http.StatusOK},
+		{"host.docker.internal:7331", "", http.StatusOK},
+		{"127.0.0.1:7331", "http://localhost:3000", http.StatusOK},
 	} {
+		logs.Reset()
 		req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{}`))
-		req.Host = host
+		req.Host = tt.host
+		if tt.origin != "" {
+			req.Header.Set("Origin", tt.origin)
+		}
 		rec := httptest.NewRecorder()
 		svc.server.Handler.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Errorf("Host %s: status %d, want %d", host, rec.Code, want)
+		if rec.Code != tt.want {
+			t.Errorf("Host %s Origin %q: status %d, want %d", tt.host, tt.origin, rec.Code, tt.want)
+		}
+		if refused := strings.Contains(logs.String(), "router: refused POST /v1/messages"); refused != (tt.want == http.StatusForbidden) {
+			t.Errorf("Host %s Origin %q: log = %q", tt.host, tt.origin, logs.String())
 		}
 	}
-	if hits.Load() != 4 {
-		t.Errorf("gateway saw %d requests, want 4", hits.Load())
+	if hits.Load() != 7 {
+		t.Errorf("gateway saw %d requests, want 7", hits.Load())
 	}
 }
 

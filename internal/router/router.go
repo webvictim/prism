@@ -112,11 +112,21 @@ func New(cfg Config) (*Service, error) {
 	// out ANTHROPIC_BASE_URL without the /v1 for exactly that reason.
 	handler = canonicalizePath(handler, cfg.Logger, cfg.Debug)
 
-	// A DNS-rebinding web page reaches 127.0.0.1 with its own Host, so only loopback names are served.
+	// A DNS-rebinding page arrives with its own Host, and any page can send a
+	// text/plain POST without a preflight, so only local hosts and origins are served.
 	local := handler
 	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h := (&url.URL{Host: r.Host}).Hostname(); h != "127.0.0.1" && h != "localhost" && h != "::1" {
-			http.Error(w, "prism: forbidden host "+r.Host, http.StatusForbidden)
+		refused := ""
+		if !isLocalHost(r.Host) {
+			refused = fmt.Sprintf("Host %q", r.Host)
+		} else if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || !isLocalHost(u.Host) {
+				refused = fmt.Sprintf("Origin %q", o)
+			}
+		}
+		if refused != "" {
+			cfg.Logger.Printf("router: refused %s %s: %s is not local", r.Method, r.URL.Path, refused)
+			http.Error(w, "prism: refused "+refused, http.StatusForbidden)
 			return
 		}
 		local.ServeHTTP(w, r)
@@ -170,6 +180,17 @@ func (s *Service) Serve(ctx context.Context) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return s.server.Shutdown(shutdownCtx)
+}
+
+// isLocalHost reports whether a Host or Origin host names this machine.
+// host.docker.internal is how a container (Docker Desktop, OrbStack)
+// reaches the host's 127.0.0.1, and a web page can't carry that name.
+func isLocalHost(hostport string) bool {
+	switch strings.ToLower((&url.URL{Host: hostport}).Hostname()) {
+	case "127.0.0.1", "localhost", "::1", "host.docker.internal":
+		return true
+	}
+	return false
 }
 
 // isInternalPath returns true for prism's own endpoints, which are

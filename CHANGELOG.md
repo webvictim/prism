@@ -193,10 +193,13 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   router at 127.0.0.1:7331 needs no key, and it answered any request
   that reached it. A page in your browser could point its own domain at
   127.0.0.1 (DNS rebinding) and send requests through prism on your
-  tenant's quota, reading the replies. The router now refuses, with a
-  403, any request addressed to a name other than `127.0.0.1`,
-  `localhost` or `::1`. Every base URL prism writes uses `127.0.0.1`, so
-  nothing you set up through prism changes.
+  tenant's quota, reading the replies, and any page could send it a
+  plain-text POST without asking first. The router now refuses, with a
+  403 and a line in `prism logs`, a request addressed to a name other
+  than `127.0.0.1`, `localhost`, `::1` or `host.docker.internal`, or
+  sent by a web page from anywhere else. Every base URL prism writes uses
+  `127.0.0.1`, so nothing you set up through prism changes, and a
+  container reaching prism as `host.docker.internal` still works.
 
 ## [v0.5.0] — 2026-11-23
 

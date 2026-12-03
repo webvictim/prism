@@ -135,10 +135,20 @@ A running prism in tbot mode owns four 127.0.0.1 listeners:
 In tsh mode there's no diag port, so three listeners total. There is no
 separate control/health port — `/_prism/health` is hung off the router.
 
-The router takes no credential, so it answers 403 to an origin-form
-request whose Host isn't `127.0.0.1`, `localhost` or `::1` (any port).
-Without that, a web page could use it through DNS rebinding: its own
-name resolving to 127.0.0.1, with replies readable as same-origin.
+The router takes no credential, so it answers an origin-form request
+with a logged 403 (`router: refused …`) when its Host, or its `Origin`
+header if it has one, names anything but `127.0.0.1`, `localhost`,
+`::1` or `host.docker.internal`, on any port and in any case:
+
+- **Host** stops DNS rebinding, a page whose own name resolves to
+  127.0.0.1 and so reads the replies as same-origin.
+- **Origin** stops any page sending a `text/plain` POST, which needs no
+  preflight: the browser hides the reply, but the request still spends
+  the tenant's quota. SDKs and CLIs send no Origin; a local web UI sends
+  a loopback one.
+- **`host.docker.internal`** is how a container under Docker Desktop or
+  OrbStack reaches the host's 127.0.0.1, and a web page can't carry it.
+
 CONNECT and absolute-form requests go to the forward proxy first and
 aren't checked, since their Host names the destination. Everything prism
 hands out or calls itself uses `127.0.0.1`.

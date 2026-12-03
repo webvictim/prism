@@ -239,7 +239,7 @@ func Save(c *Config) error {
 	if old, err := os.ReadFile(p); err == nil && json.Unmarshal(old, &prev) == nil {
 		known := knownKeys()
 		for k, v := range prev {
-			if !known[k] {
+			if !known[strings.ToLower(k)] {
 				out[k] = v
 			}
 		}
@@ -261,7 +261,7 @@ func knownKeys() map[string]bool {
 	t := reflect.TypeFor[Config]()
 	for i := range t.NumField() {
 		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
-		known[name] = true
+		known[strings.ToLower(name)] = true
 	}
 	return known
 }

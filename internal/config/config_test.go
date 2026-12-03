@@ -45,14 +45,15 @@ func TestSaveKeepsKeysThisBuildDoesNotKnow(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"from_a_newer_prism":{"level":"low"},"anthropic_max_effort":"medium","tbot_dir":"/legacy","codex_model_discovery":false}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"from_a_newer_prism":{"level":"low"},"anthropic_max_effort":"medium","tbot_dir":"/legacy","codex_model_discovery":false,"Proxy":"old.example.com:443"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Identity, c.AnthropicMaxEffort, c.TbotDir, c.ModelDiscovery = "tsh", "", "", nil
+	// "Proxy" is a known key whatever its case: Load reads it, so unset clears it.
+	c.Identity, c.AnthropicMaxEffort, c.TbotDir, c.ModelDiscovery, c.Proxy = "tsh", "", "", nil, ""
 	if err := Save(c); err != nil {
 		t.Fatal(err)
 	}

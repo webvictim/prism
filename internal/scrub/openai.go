@@ -56,7 +56,7 @@ func OpenAIRequest(w http.ResponseWriter, r *http.Request, logger *log.Logger, d
 		return true
 	}
 
-	obj, err := decodeObject(body)
+	obj, err := DecodeObject(body)
 	if err != nil {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		return false

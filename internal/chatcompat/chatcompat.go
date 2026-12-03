@@ -65,7 +65,7 @@ type Handler struct {
 	Logger   *log.Logger
 	Debug    bool
 	// Translate turns chat/completions into Responses API calls. When
-	// false the request is relayed to /v1/chat/completions unchanged,
+	// false the request is relayed to /v1/chat/completions natively,
 	// for gateways that still serve that route natively. Either way it
 	// is only the default: a model the gateway says is served on the
 	// other route gets that route instead.
@@ -220,11 +220,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // client's original bytes, so a request refused on one route can be
 // rebuilt for the other rather than un-translated.
 func (h *Handler) prepare(raw []byte, model string, translate bool) (map[string]any, string, error) {
-	// UseNumber, or an integer above 2^53 (a seed, say) is rounded on re-encoding.
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var req map[string]any
-	if err := dec.Decode(&req); err != nil {
+	req, err := scrub.DecodeObject(raw)
+	if err != nil {
 		return nil, "", fmt.Errorf("parse request body: %w", err)
 	}
 	path := "/v1/chat/completions"

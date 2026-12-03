@@ -151,7 +151,7 @@ func AnthropicRequest(w http.ResponseWriter, r *http.Request, logger *log.Logger
 // stripping it would corrupt the caller's expectations, so these requests
 // are rejected outright; Claude Code retries without it.
 func anthropicBody(body []byte, logger *log.Logger, debug bool) (out []byte, format bool) {
-	obj, err := decodeObject(body)
+	obj, err := DecodeObject(body)
 	if err != nil {
 		return body, false
 	}
@@ -350,9 +350,9 @@ func scrubCacheControl(m map[string]any) bool {
 	return changed
 }
 
-// decodeObject is json.Unmarshal with UseNumber, so integers above 2^53
+// DecodeObject is json.Unmarshal with UseNumber, so integers above 2^53
 // (IDs in a tool call's input) aren't rounded when the body is re-encoded.
-func decodeObject(body []byte) (map[string]any, error) {
+func DecodeObject(body []byte) (map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var obj map[string]any

@@ -42,7 +42,7 @@ type Config struct {
 	Proxy        string // Teleport proxy address for usage tracking.
 	// ChatCompletionsShim translates /v1/chat/completions into Responses
 	// API calls, for gateways that only serve OpenAI models on
-	// /v1/responses. When false the path is relayed unchanged.
+	// /v1/responses. When false the path is relayed natively.
 	ChatCompletionsShim bool
 }
 

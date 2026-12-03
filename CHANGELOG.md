@@ -6,7 +6,13 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
-## [Unreleased]
+## [v0.6.2] — 2026-12-03
+
+Two fixes from @kurktchiev (#19). Upgrade with `brew upgrade prism`; a
+service installed with `prism install` restarts into it by itself once
+nothing is going through prism, otherwise run `prism down && prism up`.
+If you run a Teleport agent on the same machine, this is the release
+that makes `prism tbot label` from v0.6.1 work there.
 
 ### Fixed
 
@@ -1455,8 +1461,10 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
-[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.1...main
-[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.1...main
+[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.2...main
+[v0.6.2]: https://github.com/webvictim/prism/compare/v0.6.1...v0.6.2
+[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.2...main
+[v0.6.2]: https://github.com/webvictim/prism/compare/v0.6.1...v0.6.2
 [v0.6.1]: https://github.com/webvictim/prism/compare/v0.6.0...v0.6.1
 [v0.6.0]: https://github.com/webvictim/prism/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/webvictim/prism/compare/v0.4.1...v0.5.0

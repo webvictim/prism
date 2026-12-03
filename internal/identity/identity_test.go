@@ -69,8 +69,9 @@ func TestWatcherTransitions(t *testing.T) {
 	if err := waitFor(func() bool { return w.Snapshot().State == StateExpired }, time.Second); err != nil {
 		t.Fatalf("watcher did not detect logged-out state: %v (snap=%+v)", err, w.Snapshot())
 	}
-	if got := expired.Load(); got != 1 {
-		t.Fatalf("OnExpired fired %d times, want 1", got)
+	// The snapshot changes before the callback runs, so wait for the count.
+	if err := waitFor(func() bool { return expired.Load() == 1 }, time.Second); err != nil {
+		t.Fatalf("OnExpired fired %d times, want 1", expired.Load())
 	}
 
 	// Simulate `tsh login`: a future ValidUntil. OnRecovered must fire
@@ -83,8 +84,8 @@ func TestWatcherTransitions(t *testing.T) {
 	if err := waitFor(func() bool { return w.Snapshot().State == StateHealthy }, time.Second); err != nil {
 		t.Fatalf("watcher did not detect re-login: %v (snap=%+v)", err, w.Snapshot())
 	}
-	if got := restored.Load(); got != 1 {
-		t.Fatalf("OnRecovered fired %d times, want 1", got)
+	if err := waitFor(func() bool { return restored.Load() == 1 }, time.Second); err != nil {
+		t.Fatalf("OnRecovered fired %d times, want 1", restored.Load())
 	}
 
 	// Stay healthy across additional polls — no spurious callbacks.

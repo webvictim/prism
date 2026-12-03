@@ -6,6 +6,47 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.0.0-beta.9] — 2026-12-03
+
+**A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.2. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from an earlier beta, the next idle
+`prism claude` restarts the daemon for you. To go back, run Homebrew's
+`prism down && prism up`.
+
+### Changed
+
+- **Everything in [v0.6.2](https://github.com/webvictim/prism/releases/tag/v0.6.2).**
+  prism's tctl calls work on a machine that also runs a Teleport agent,
+  which `prism tbot label` and the quota display need, and `prism doctor`
+  reads the right logs when systemd runs prism.
+
+## [v0.6.2] — 2026-12-03
+
+Two fixes from @kurktchiev (#19). Upgrade with `brew upgrade prism`; a
+service installed with `prism install` restarts into it by itself once
+nothing is going through prism, otherwise run `prism down && prism up`.
+If you run a Teleport agent on the same machine, this is the release
+that makes `prism tbot label` from v0.6.1 work there.
+
+### Fixed
+
+- **prism's tctl calls work on a machine that also runs a Teleport
+  agent.** tctl reads `/etc/teleport.yaml` whenever it exists, and an
+  agent's copy is readable only by root, so every tctl call prism made
+  failed with `failed to open file for Teleport configuration`: the quota
+  in `prism usage`, the status line and `prism doctor`, `prism tbot
+  label`, and the cluster steps of `prism tbot reset`. prism now tells
+  tctl to read no config file, so it uses your `tsh login` for the
+  cluster prism names, as intended. A `TELEPORT_CONFIG_FILE` you set
+  yourself is left alone. Thanks to @kurktchiev (#19).
+- **`prism doctor` reads the right logs under systemd.** There the daemon
+  logs to the journal, so the newest file in prism's log directory can be
+  months old, and doctor reported the tbot version and last tbot error
+  from it. It now asks the running tbot for its version, and reads the
+  journal for its errors and names it as the log. Thanks to @kurktchiev
+  (#19).
 ## [v1.0.0-beta.8] — 2026-12-03
 
 **A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.1. To try
@@ -1655,6 +1696,8 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.0.0-beta.9]: https://github.com/webvictim/prism/compare/v1.0.0-beta.8...v1.0.0-beta.9
+[v0.6.2]: https://github.com/webvictim/prism/compare/v0.6.1...v0.6.2
 [v1.0.0-beta.8]: https://github.com/webvictim/prism/compare/v1.0.0-beta.7...v1.0.0-beta.8
 [v0.6.1]: https://github.com/webvictim/prism/compare/v0.6.0...v0.6.1
 [v1.0.0-beta.7]: https://github.com/webvictim/prism/compare/v1.0.0-beta.6...v1.0.0-beta.7

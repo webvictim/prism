@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
-	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -29,8 +29,9 @@ import (
 //     else would say so.
 //
 // Read-only and unauthenticated, as doctor must be: `tbot version`, the
-// proxy's public /webapi/find, and the daemon log.
-func checkTbotVersion(r *report, proxy, logPath string, running bool) {
+// proxy's public /webapi/find, and the running tbot's diag /metrics.
+// diagPort is 0 when no tbot is running.
+func checkTbotVersion(r *report, proxy string, diagPort int) {
 	bin, err := tshwrap.LookPathStrict("tbot") // as the daemon finds it
 	if err != nil {
 		return // the tbot binary line has already failed
@@ -45,8 +46,8 @@ func checkTbotVersion(r *report, proxy, logPath string, running bool) {
 		cluster, minClient, _ = clusterVersions(proxy)
 	}
 	ranAs := ""
-	if running {
-		ranAs = runningTbotVersion(logPath)
+	if diagPort != 0 {
+		ranAs = runningTbotVersion(diagPort)
 	}
 	status, detail, fix := judgeTbotVersion(installed, bin, cluster, minClient, ranAs)
 	switch status {
@@ -137,21 +138,28 @@ func clusterFind(proxy string) (findInfo, error) {
 	return find, err
 }
 
-var runningTbotRe = regexp.MustCompile(`Initializing tbot version\.teleport:(\S+)`)
+// \b keeps goversion="go1.26.10" from matching.
+var runningTbotRe = regexp.MustCompile(`teleport_build_info\{[^}]*\bversion="([^"]+)"`)
 
-// runningTbotVersion is the version the running tbot reported when it
-// started, from the last such line in the daemon log, or "" when the log
-// doesn't have one (the daemon started on an earlier day).
-func runningTbotVersion(logPath string) string {
-	data, err := os.ReadFile(logPath)
+// runningTbotVersion is the version the running tbot reports on its diag
+// port's /metrics, or "" when it can't be read. Not the daemon log: under
+// systemd the daemon logs to the journal, and the newest file in the log
+// directory can be months old.
+func runningTbotVersion(diagPort int) string {
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/metrics", diagPort))
 	if err != nil {
 		return ""
 	}
-	m := runningTbotRe.FindAllSubmatch(data, -1)
-	if len(m) == 0 {
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
 		return ""
 	}
-	return string(m[len(m)-1][1])
+	if m := runningTbotRe.FindSubmatch(data); m != nil {
+		return string(m[1])
+	}
+	return ""
 }
 
 // versionLess compares the numeric major.minor.patch of two Teleport

@@ -1523,7 +1523,10 @@ Three details worth knowing about:
   refuses the probe's model is a `[warn]`, not a `[FAIL]`: the request
   reached it, but no inference ran. `--no-request` skips it.
 - **`last tbot error`** quotes the most recent error tbot wrote to the
-  daemon log when a health check fails. tbot's diag endpoint only ever
+  daemon log when a health check fails. Under systemd that log is the
+  journal (`logsInJournal`, the same test `prism status` uses), and the
+  report's `logs` line says so; the log directory's newest file is then
+  left over from before the service was installed. tbot's diag endpoint only ever
   says `{"status":"initializing"}`, so the log is the only place the
   reason exists — "could not lookup signer for public key …" for a
   missing bound keypair, say. It is the line a remote helper most wants
@@ -1543,11 +1546,13 @@ Three details worth knowing about:
   the daemon finds it) and the cluster's version from the proxy's public
   `/webapi/find`. Below the cluster's `min_client_version` is a FAIL; a
   newer major than the cluster is a warning (Teleport doesn't support
-  clients past the server); and a running tbot whose startup line in the
-  daemon log (`Initializing tbot version.teleport:X`) differs from the
-  installed one is a warning — `brew upgrade teleport` doesn't touch a
-  tbot that's already running. When today's log has no startup line, the
-  running version is unknown and not judged.
+  clients past the server); and a running tbot whose version, as its
+  diag port's `/metrics` reports it (`teleport_build_info`), differs from
+  the installed one is a warning — `brew upgrade teleport` doesn't touch
+  a tbot that's already running. Not the daemon log: under systemd that
+  is the journal, and the newest file in the log directory was from July,
+  so doctor reported a tbot that had stopped months before. When the
+  metric can't be read, the running version is unknown and not judged.
 - **`tsh version`** names the tsh that actually runs prism's commands and,
   when managed client-tools updates swapped it, the installed one. Below
   18.8.3 is a warning with the fix; see
@@ -1697,6 +1702,16 @@ into. prism's configured proxy is the authority instead, so:
   on a tbot directory with no cluster recorded used to read that
   cluster's join secret. `runTctl` tees stderr for MFA prompts;
   `captureTctl` keeps stdout clean for the JSON prism parses.
+- tctl also runs with `TELEPORT_CONFIG_FILE` set but empty (`tctlEnv`),
+  unless the user set the variable, even empty. tctl reads it with
+  `LookupEnv`, so empty means no config file at all, and it uses the tsh
+  login (teleport#5483 added the variable for this; v16–v19 read it the
+  same way). A config file with `auth_service` disabled would also work,
+  but means writing one. Otherwise tctl reads
+  `/etc/teleport.yaml` whenever it exists, and on a machine that also
+  runs a Teleport agent that file is root-only, so every call failed
+  ("failed to open file for Teleport configuration"): quota reads and
+  `prism tbot label` on orion and hefestus, 2026-12-03.
 
 **Why it matters more than it looks.** Without it, `prism tbot reset`
 creates and deletes bots on whatever cluster the shell happens to be

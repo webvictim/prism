@@ -192,6 +192,7 @@ func captureTctlQuiet(ctx context.Context, proxy string, args ...string) ([]byte
 		return nil, errNoTctl
 	}
 	cmd := exec.CommandContext(ctx, bin, targs...)
+	cmd.Env = tctlEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

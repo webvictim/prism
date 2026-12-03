@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +34,23 @@ func TestWithDefaultPort(t *testing.T) {
 	} {
 		if got := withDefaultPort(in); got != want {
 			t.Errorf("withDefaultPort(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// tctl must use the tsh login, never a local agent's /etc/teleport.yaml,
+// which is root-only and stops tctl outright. An empty TELEPORT_CONFIG_FILE
+// means no config file to tctl.
+func TestTctlEnv(t *testing.T) {
+	os.Unsetenv("TELEPORT_CONFIG_FILE")
+	t.Cleanup(func() { os.Unsetenv("TELEPORT_CONFIG_FILE") })
+	if env := tctlEnv(); env[len(env)-1] != "TELEPORT_CONFIG_FILE=" {
+		t.Fatalf("last env entry = %q, want an empty TELEPORT_CONFIG_FILE", env[len(env)-1])
+	}
+	for _, theirs := range []string{"/theirs.yaml", ""} {
+		t.Setenv("TELEPORT_CONFIG_FILE", theirs)
+		if n := len(slices.DeleteFunc(tctlEnv(), func(e string) bool { return !strings.HasPrefix(e, "TELEPORT_CONFIG_FILE=") })); n != 1 {
+			t.Errorf("TELEPORT_CONFIG_FILE=%q of the user's: %d entries, want theirs alone", theirs, n)
 		}
 	}
 }

@@ -184,8 +184,10 @@ func TestSetStringsWithCommentLookalikes(t *testing.T) {
 }
 
 func TestSetRejectsInvalidDocuments(t *testing.T) {
-	for _, doc := range []string{`[1]`, `{"a": }`, `{"a": 1`, `{"a" 1}`, `{"a": 1} x`, `{"a": 1 "b": 2}`} {
-		if _, err := Set([]byte(doc), []string{"a"}, 1); err == nil {
+	for _, doc := range []string{`[1]`, `{"a": }`, `{"a": 1`, `{"a" 1}`, `{"a": 1} x`, `{"a": 1 "b": 2}`, `{"a": 1, "b`} {
+		src := []byte(doc)
+		// No spare capacity, so reading past the end panics instead of reading garbage.
+		if _, err := Set(src[:len(src):len(src)], []string{"a"}, 1); err == nil {
 			t.Errorf("Set accepted %q", doc)
 		}
 	}

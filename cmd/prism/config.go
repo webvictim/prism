@@ -15,11 +15,12 @@ import (
 
 // configKeys is the set of keys `prism config set|unset` understands,
 // used to build the usage strings.
-var configKeys = []string{"proxy", "identity", "tbot.dir", "claude_forward_proxy_mode", "claude_auth", "model_discovery", "openai_chat_completions_shim", "anthropic_strip_fields", "anthropic_strip_tool_types", "openai_strip_fields", "openai_strip_tool_types", "anthropic_max_effort", "anthropic_test_model", "openai_test_model", "beam_mode", "beam_auto_login", "beam_roles", "beam_scope", "beam_max", "skill_auto", "quota_limits", "statusline_auto", "statusline_beam", "auto_restart", "pi_route_own_models"}
+var configKeys = []string{"proxy", "identity", "tbot.dir", "claude_forward_proxy_mode", "claude_auth", "model_discovery", "openai_chat_completions_shim", "anthropic_strip_fields", "anthropic_strip_tool_types", "openai_strip_fields", "openai_strip_tool_types", "router_allowed_hosts", "anthropic_max_effort", "anthropic_test_model", "openai_test_model", "beam_mode", "beam_auto_login", "beam_roles", "beam_scope", "beam_max", "skill_auto", "quota_limits", "statusline_auto", "statusline_beam", "auto_restart", "pi_route_own_models"}
 
 // stripListField returns the config field behind a comma-separated
-// strip-list key, or nil if key isn't one. These lists are additive to
-// the built-ins in internal/scrub and are read at daemon startup.
+// comma-separated list key, or nil if key isn't one: the strip lists and
+// router_allowed_hosts. Each adds to built-ins (internal/scrub's, the
+// router's local names) and is read at daemon startup.
 func stripListField(c *config.Config, key string) *[]string {
 	switch key {
 	case "anthropic_strip_fields":
@@ -30,6 +31,8 @@ func stripListField(c *config.Config, key string) *[]string {
 		return &c.OpenAIStripFields
 	case "openai_strip_tool_types":
 		return &c.OpenAIStripToolTypes
+	case "router_allowed_hosts":
+		return &c.RouterAllowedHosts
 	}
 	return nil
 }

@@ -79,6 +79,8 @@ cmd/prism/             local CLI (up, down, claude, codex, exec, daemon, etc.)
   doctor_tbot_version.go  doctor's tbot-vs-cluster version check
   status_json.go       `prism status --json` — readiness for scripts and apps
   tbot_reset.go        `prism tbot reset` — rebuild a machine's identity
+  tbot_label.go        `prism tbot label` — label an existing bot with
+                       its machine, which doctor suggests until done
   tbot_locks.go        which cluster locks block a reset, and which it clears
   tbot_orphans.go      stops a leftover tbot before the daemon starts one
   cluster_apps.go      lists the cluster's apps (and models): tbot identity, then tsh login
@@ -137,6 +139,9 @@ internal/tshwrap/      thin wrappers around tsh apps/status commands
 `~/.config/prism/state.json` stores the daemon PID and port assignments.
 Much simpler than before — no certificates, no bearer tokens. Beam egress
 keeps its own records in `beams.json` beside it.
+`prism up` holds an exclusive lock on `state.json.lock` (`lockUp`) from
+reading the state until the router answers, so two at once take turns:
+otherwise both start a daemon and the loser's pid can be saved last.
 
 ## Listener ports
 
@@ -151,6 +156,34 @@ A running prism in tbot mode owns four 127.0.0.1 listeners:
 
 In tsh mode there's no diag port, so three listeners total. There is no
 separate control/health port — `/_prism/health` is hung off the router.
+
+The router takes no credential, so it answers an origin-form request
+with a logged 403 (`router: refused …`) when its Host, or its `Origin`
+header if it has one, names anything but `127.0.0.1`, `localhost`,
+`::1`, a host name a container or VM tool gives its guests
+(`localHosts`), or a name in `router_allowed_hosts`, on any port and in
+any case:
+
+- **Host** stops DNS rebinding, a page whose own name resolves to
+  127.0.0.1 and so reads the replies as same-origin.
+- **Origin** stops any page sending a `text/plain` POST, which needs no
+  preflight: the browser hides the reply, but the request still spends
+  the tenant's quota. SDKs and CLIs send no Origin; a local web UI sends
+  a loopback one.
+- **The guest names**, `host.docker.internal` (Docker Desktop, OrbStack),
+  `host.orb.internal`, `host.containers.internal` (Podman) and
+  `host.lima.internal`, are how an agent in a container or VM reaches the
+  host's 127.0.0.1, and a web page can't carry them. Lima is the one
+  that matters most: prism's own login flow is verified from a Lima VM
+  (see Beam egress). #17 shipped with Docker's alone.
+- **`router_allowed_hosts`** (comma-separated, read at daemon startup,
+  `router.SetAllowedHosts`) adds names for any other route, such as a
+  bare address. It is the escape hatch, so a refused client needs no
+  release; the 403 and the log line both name what was refused.
+
+CONNECT and absolute-form requests go to the forward proxy first and
+aren't checked, since their Host names the destination. Everything prism
+hands out or calls itself uses `127.0.0.1`.
 
 ## Identity backends
 
@@ -347,9 +380,6 @@ through the router with fields removed) rather than guessing.
 The scrub package (`internal/scrub/openai.go`) normalises OpenAI requests
 on the paths that are proxied directly:
 
-- **Renames `max_tokens` → `max_completion_tokens`** when the new field
-  isn't already present. Newer models reject the legacy name; older
-  models accept both.
 - **Config-supplied strip lists** (`openai_strip_fields`,
   `openai_strip_tool_types`, empty by default) apply to `/v1/responses`
   here and to `/v1/chat/completions` inside `internal/chatcompat`, which
@@ -398,6 +428,11 @@ whole tenant, and the route is learned per model:
   cache would keep stripping a parameter after the gateway started
   accepting it again. The retry runs in both modes, so legacy gateways get
   the same treatment without a model list.
+- **A native relay sends `max_tokens` as `max_completion_tokens`**,
+  unless the client sent both. Kimi K2.5 and GLM 5 ignore `max_tokens`
+  there: checked 2026-12-02, `max_tokens: 16` got 200 tokens and
+  `finish_reason: "stop"`, `max_completion_tokens: 16` got 16 and
+  `"length"`. Translation maps either onto `max_output_tokens`.
 - **Translation is text only, so tools go native.** A request carrying
   `tools` is never translated: it is relayed to `/v1/chat/completions`
   whatever the default, which is what lets Kimi and GLM work in an agent
@@ -684,7 +719,11 @@ running the agent in the beam (only the inference needs to be there).
   recording (verified in a chunk). It drives cap-time sharing and which
   beams `prism beam link --pr` and `prism beam end` pick.
 - `egress.Switch` is the `Transport` of the router's proxies, chatcompat's
-  client and the MITM tunnel proxy. It asks its `Provider` (the Manager)
+  client and the MITM tunnel proxy. Its base, what reaches the tunnels
+  directly, is `router.TunnelTransport` (main's pooled transport, with 64
+  idle connections per host). On a merge from main, that transport goes
+  *under* the Switch, never in its place: anything that bypassed the
+  Switch would never be recorded. It asks its `Provider` (the Manager)
   per request — `Acquire` may start a beam, return nil (tunnels) or a
   `*Refusal` rendered as an API error in the request's shape; `Peek` never
   starts one. `Switch.Activate` is only for `prism beam test`'s `Trial`.
@@ -1012,8 +1051,10 @@ display only:
   nothing at all with no proxy. `captureTctlQuiet` refuses an empty proxy, because
   `tctlArgs` would drop the flag. `quota.json` records its proxy, and
   `quota.Load` ignores a file written for another one.
-- **Limit order** (`quota.Resolve`): `quota_limits` (`anthropic=5M,…`,
-  output only), then the cluster's, then compiled-in defaults matching the
+- **Limit order** (`quota.Resolve`): the cluster's, else compiled-in
+  defaults, with `quota_limits` (`anthropic=5M,…`) replacing the output
+  limit only, so the input limit (`Limit.InputSource`) still applies and
+  is marked assumed when it's the default. The defaults match the
   live values (daily → 5M output / 35M input, reset at the server's
   `ends_at`; lifetime → 30M / 90M; others unknown, so no percentage). The
   defaults are the only constants besides the probe models, and are there
@@ -1199,9 +1240,11 @@ receive.
 `client canceled` line and answers 499 (nginx's "client closed request";
 net/http has no constant, so `proxyerr.StatusClientClosedRequest`).
 Every `ErrorHandler` calls it first and returns early — one in
-`internal/router`, three in `internal/mitm`. It is shared for the same
+`internal/router`, three in `internal/mitm` — and so does
+`internal/chatcompat` when its own upstream call fails, since it builds
+its requests itself. It is shared for the same
 reason `scrub` and `capture` are: both paths front the same tunnels, and
-four private copies of this check is how they drift.
+five private copies of this check is how they drift.
 
 `context.DeadlineExceeded` is deliberately **not** treated as a cancel —
 a timeout talking to the gateway is a real upstream failure and keeps its
@@ -1245,7 +1288,11 @@ finds tbots on prism's own `tbot.yaml` by command line (the same
 `isPrismTbot` doctor uses), and sends SIGTERM with a 10s grace before
 SIGKILL — SIGTERM lets tbot finish an in-flight renewal. A tbot whose
 parent is a *live* `prism __daemon` is that daemon's, and killing it would
-only get it restarted, so the new daemon refuses to start instead. On
+only get it restarted, so the new daemon refuses to start instead. Two
+daemons started at the same moment both get past that check, so the
+daemon binds its router port before it starts tbot (`Service.Listen` in
+internal/router): the one that loses the port exits without starting
+anything. On
 Windows, Job Objects
 (`internal/tunnel/job_windows.go`) tie subprocess lifetime to the daemon.
 
@@ -1273,6 +1320,15 @@ These are called from `up.go`, `down.go`, `logs.go`, and `status.go`.
 
 The plist uses `KeepAlive.SuccessfulExit=false` for crash restart and
 `RunAtLoad=true` for login persistence.
+
+`prism down` deletes the state file and leaves the unit or plist, so at
+the next login the service starts a daemon with no state. That daemon
+exits 0, never 1: either manager would restart a failure forever
+(systemd every 5 s, launchd every 10). For the same reason the launchd
+`serviceIsActive` looks for `state = running`, since `launchctl print`
+also succeeds for a job that is loaded and not running, and `prism up`
+and the launchers don't treat an active service as a session unless the
+state file exists.
 
 ### Service definitions record a path that survives upgrades
 
@@ -1389,11 +1445,14 @@ closes that from inside the daemon:
     `KeepAlive.SuccessfulExit=false` starts the new binary, after
     launchd's 10-second throttle only if the job started less than 10 s
     before. `launchctl kickstart -k` from inside the job would skip the
-    exit, but it ended a test job with SIGKILL. While the job waits,
-    `launchctl print` still finds it, so `prism down` behaves.
+    exit, but it ended a test job with SIGKILL. A `prism down` while
+    the job waits deletes the state, and the restarted daemon then finds
+    none and exits 0, which launchd doesn't restart.
 
 **What a restart still costs.** It is the same shutdown as any other:
-`run*Daemon` returns without waiting for the router. The idle wait means
+`run*Daemon` returns without waiting for the router (it does wait for
+tbot or tsh to be killed, so none outlives the daemon, and gives up after
+5 s on output a wrapper script's child still holds). The idle wait means
 no reply is streaming when it starts, except one that arrived in the
 milliseconds between the zero reading and the stop. And tbot is killed
 rather than stopped (`internal/tunnel/tunnel.go`), the open follow-up in
@@ -1507,9 +1566,41 @@ request through it. Design rules:
   affect the machine it runs on. A directory copied from another
   machine gets *this* machine its own bot and leaves the original's
   alone — the plan says so explicitly.
-- **It refuses the one case that would hurt someone else**: a copied
-  identity on a machine answering to the same hostname, where the names
-  would collide. Rename the machine or pass explicit names.
+- **It refuses the two cases that would hurt someone else**, where the
+  names collide: a copied identity on a machine answering to the same
+  hostname, and another machine whose hostname starts the same
+  (`devbox.team-a` and `devbox.team-b`, or two VMs called `ubuntu`;
+  `NamesForHost` keeps only the first label on purpose). For the second,
+  the bot prism creates carries a `prism/machine` label, a short sha256
+  of the machine id (`tbot.MachineHash`; the raw id is never published),
+  and preflight reads `tctl get bots` and refuses when the label names
+  another machine, or when this machine has no readable id to compare.
+  A bot without the label predates it and passes. So
+  does a failed read, with a warning, so that a tctl that answers
+  differently can't block every reset. Pass explicit names, or remove
+  the other bot if nothing uses it. Verified against fresh-beans
+  (2026-12-03): the cluster stores the label, `tctl get bots
+  --format=json` has the shape `botMachine` parses, and reset passes an
+  unlabelled bot, refuses a foreign one and labels the one it rebuilds.
+- **Existing bots are labelled by `prism tbot label`** (tbot_label.go),
+  never by re-applying prism's `bot.yaml`. Teleport's `UpsertBot`
+  rebuilds the bot's user and role from the spec it is sent, keeping
+  only the legacy generation label and the delegation, so a template
+  would reset anything set on the bot by hand. The command reads the bot
+  as the cluster has it (`tctl get bot/<name> --format=json`), adds the
+  label, writes it back with `tctl create --force`, and reads it back.
+  The join state lives on the token and the bot instances, which an
+  upsert doesn't touch: verified live, the running tbot carried on and
+  rejoined after a restart. It refuses a bot labelled for another
+  machine and a tbot directory recorded for another machine.
+- **Doctor knows from the sidecar** (`SidecarConfig.BotLabel`), since it
+  never asks the cluster and prism's bot can't read bots. A fresh
+  bootstrap (its `bot.yaml` carries the label), reset and `label` record
+  it; an in-place bootstrap keeps what was recorded. Doctor warns until
+  it matches this machine's hash, suggesting `prism tbot label`. A bot
+  labelled already, by an earlier build's reset for instance, is just
+  recorded by `label`, and `--mark-done` records it with no login and no
+  cluster call, for anyone who labelled a bot by hand.
 - **Preflight before anything changes.** Missing `tctl`/`tbot`, no
   login *for the target cluster*, an expired one: all reported
   together, up front, naming `tsh login --proxy=<that cluster>`. A reset
@@ -1601,7 +1692,10 @@ into. prism's configured proxy is the authority instead, so:
 - tctl calls go through `cmd/prism/tctl.go`, which prepends
   `--auth-server=<host:port>` (`withDefaultPort` fills in `:443`, since
   a bare hostname is a normal thing to find in prism's config and not
-  something tctl accepts). `runTctl` tees stderr for MFA prompts;
+  something tctl accepts). With no proxy `tctlArgs` refuses, so no tctl
+  call can fall back to the shell's last login: `prism tbot configure`
+  on a tbot directory with no cluster recorded used to read that
+  cluster's join secret. `runTctl` tees stderr for MFA prompts;
   `captureTctl` keeps stdout clean for the JSON prism parses.
 
 **Why it matters more than it looks.** Without it, `prism tbot reset`
@@ -1615,7 +1709,8 @@ worse as soon as a team shares one centralised cluster.
 `resolveProxy` therefore resolves in this order, and reports which one
 it used so a command can say so:
 
-1. `--proxy` (a one-off override),
+1. `--proxy`, which bootstrap and reset save to the config, as
+   `prism up --proxy` does,
 2. **`config.Proxy`** — the authority,
 3. the existing sidecar's proxy,
 4. `tsh status`, only when nothing is configured at all (a first
@@ -1630,7 +1725,9 @@ every beam and recording link) with a cluster none of the traffic went
 to.
 
 So **moving clusters means `prism config set proxy <addr>` first**, then
-bootstrap or reset. A machine configured for one cluster never follows
+bootstrap or reset, or passing either of them `--proxy`. Both save the
+cluster they used, so the config always names the cluster the identity
+lives on. A machine configured for one cluster never follows
 a stray `tsh login` elsewhere, and `prism tbot reset`'s plan prints a
 "this moves it from A to B" note when the target differs from the
 sidecar's, because that is a migration rather than a repair.
@@ -1672,6 +1769,14 @@ papered over.
   destructive on a clone, where the old host is alive and using them.
   Now only the same-machine rename suggests removal, and the clone path
   says to leave them alone.
+- **A rename is a `--token-name` the user passed** that differs from the
+  sidecar's. The hostname default can't count: the sidecar doesn't say
+  which hostname its names came from, so names chosen by hand (which
+  reset's clone message tells people to use) read as an old hostname,
+  and a plain bootstrap wiped that working identity. With a matching
+  recorded id the names stay. With none recorded they may be a renamed
+  clone's, so bootstrap stops and asks for `--token-name <old>` to keep
+  them or new names to replace them.
 - Flag defaults can't say what the user asked for, so bootstrap reads
   `fs.Visit` to decide whether an existing sidecar's names win. The old
   comparison against generic defaults (`"prism-bot-token"`) was dead
@@ -1810,7 +1915,9 @@ codex exec -c 'model_providers.prism={…,supports_websockets=false}' \
   0.164+ merges, and a subcommand-level override is honoured either way.
   With nothing but flags there is no subcommand to land after and the
   root list is the only one. `codexOverrideIndex` skips a `-c` value so
-  a user's own override isn't mistaken for the subcommand.
+  a user's own override isn't mistaken for the subcommand, and puts the
+  overrides before a `--`, since Codex reads everything after it as the
+  prompt.
 - **prism's overrides come first**, because Codex applies `-c` in order
   and the last value for a key wins — that's the escape hatch, e.g.
   `prism codex exec -c model_provider=openai`.
@@ -1909,7 +2016,10 @@ offers the levels whose reply carries reasoning (`piThinkingMap`: the
 others map to null, and xhigh and max are left out, which hides them).
 Verified 2026-11-29: both think only at `high`; `minimal`, `xhigh` and
 `max` are refused and `low` and `medium` accepted and ignored. A 64-token
-reply limit still shows the reasoning. Anything but a readable 200 or a
+reply limit still shows the reasoning: they ignored `max_tokens` then,
+but on 2026-12-02 `max_completion_tokens: 64` at `high`, which is what
+the probe's `max_tokens` now becomes, still returned `message.reasoning`
+from both, cut off at 64 tokens. Anything but a readable 200 or a
 400 is no answer and leaves a new model out, as with routes. A normal run
 doesn't ask about an entry already there; `--overwrite` asks only about
 entries with no recorded `reasoning`, copies the levels of the rest, and
@@ -1919,10 +2029,20 @@ keeps the old entry when asking fails.
   change — key, npm/api) are refreshed; a model gets an entry only if no
   prism provider has one, so user edits to an entry survive.
   `--overwrite` replaces every provider with prism's only, after copying
-  the file to `.bak`; other top-level settings stay.
+  the file to `.bak`, or to `.bak-<date>-<time>` when a `.bak` exists
+  (`backupFile`): a second `--overwrite` would otherwise replace the only
+  copy of the user's providers with a file that already lost them. Other
+  top-level settings stay.
 - **Launches refresh too**, additively, from the daemon's model cache only
   (`launchModelApps`) and failing open. The config commands look live,
   like `prism models`, falling back to the cache.
+- **A file that changed meanwhile is left alone.** Asking the gateway
+  about a new chat model takes several requests, so the file is read
+  again just before the write (`unchangedSince`). If it differs from what
+  prism started from, nothing is written: a launch says so in one line
+  and starts, a setup command fails, and the next run adds the models. A
+  launch that can't write the file at all (a link into a read-only
+  directory) also starts after one line.
 - **OpenCode's config is JSONC and is edited in place** with
   `internal/jsonc`, so comments and trailing commas survive. Global config
   only: `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), writing
@@ -1937,7 +2057,9 @@ keeps the old entry when asking fails.
 **`prism pi` also routes Pi's own models** (kept by decision alongside the
 "via prism" entries): it mirrors Pi's catalog for the built-in anthropic
 and openai providers and writes them back with `baseUrl` repointed and
-Prism-specific compatibility settings applied.
+Prism-specific compatibility settings applied. Only the provider entry's
+`models` is prism's: anything else the user put there (a key of their
+own, headers) stays, and their key lists the mirror.
 **The mirror has no key unless `pi_route_own_models` is set** (or the
 provider is narrowed to one id). Pi hides a provider's models without a
 key, and with one it lists the provider's whole catalog (59 models across

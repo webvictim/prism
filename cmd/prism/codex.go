@@ -99,13 +99,16 @@ func codexProviderOverrideWith(port int, workspace, beam string) string {
 // codexOverrideIndex returns where prism's overrides belong: just past
 // the first non-flag argument, or the end of the list if every argument
 // is a flag. A `-c`/`--config` value is skipped over, so a user's own
-// override doesn't get mistaken for the subcommand.
+// override doesn't get mistaken for the subcommand. A `--` comes first,
+// since everything after it is the prompt.
 func codexOverrideIndex(args []string) int {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "-c", "--config":
 			i++ // its value, which may look like anything
 			continue
+		case "--":
+			return i
 		}
 		if !strings.HasPrefix(args[i], "-") {
 			return i + 1

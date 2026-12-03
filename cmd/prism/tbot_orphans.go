@@ -90,11 +90,10 @@ func tbotsOnConfig(procs map[int]string, yamlPath string) []int {
 
 // isPrismDaemon reports whether a command line is a prism daemon:
 // a binary named prism (or a cross-built prism-<os>-<arch>) run with
-// the hidden __daemon subcommand.
+// the hidden __daemon subcommand. The binary's path may contain spaces.
 func isPrismDaemon(cmdline string) bool {
-	fields := strings.Fields(cmdline)
-	return len(fields) >= 2 && strings.HasPrefix(filepath.Base(fields[0]), "prism") &&
-		slices.Contains(fields[1:], "__daemon")
+	prog, _, ok := strings.Cut(cmdline+" ", " "+daemonArg+" ")
+	return ok && strings.HasPrefix(filepath.Base(prog), "prism")
 }
 
 // processParent returns pid's parent pid and the parent's command line.
@@ -107,11 +106,18 @@ func processParent(pid int) (int, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	out, err = exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(ppid)).Output()
+	cmdline, err := processCommand(ppid)
+	return ppid, cmdline, err
+}
+
+// processCommand returns pid's command line. -ww, or macOS's ps cuts it
+// at 79 columns when its output isn't a terminal.
+func processCommand(pid int) (string, error) {
+	out, err := exec.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
-		return ppid, "", err
+		return "", err
 	}
-	return ppid, strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(string(out)), nil
 }
 
 // stopProcess asks pid to exit and waits up to grace for it to go, then

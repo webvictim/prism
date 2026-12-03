@@ -40,10 +40,11 @@ func TestStatusJSON(t *testing.T) {
 			arrange: func(t *testing.T, e statusTestEnv) statusReport {
 				e.tshLoggedIn(t, validUntil)
 				port := healthServer(t, http.StatusOK, "ok (app=anthropic)\n")
-				saveState(t, state.State{LocalPort: port, DaemonPID: os.Getpid(), IdentitySource: state.IdentitySourceTSH})
+				pid := runningPID(t, "prism "+daemonArg)
+				saveState(t, state.State{LocalPort: port, DaemonPID: pid, IdentitySource: state.IdentitySourceTSH})
 				return notReadyReport(func(r *statusReport) {
 					r.Ready = true
-					r.Daemon = statusDaemon{Running: true, PID: new(os.Getpid())}
+					r.Daemon = statusDaemon{Running: true, PID: new(pid)}
 					r.Router = statusRouter{Port: new(port), Health: healthOK}
 					r.Identity = tshIdentity(new(validUntil.Format(time.RFC3339)))
 					r.Apps["anthropic"] = statusApp{Healthy: new(true)}
@@ -62,6 +63,20 @@ func TestStatusJSON(t *testing.T) {
 				})
 			},
 			reasonHas: "daemon is not running — run `prism down && prism up`",
+		},
+		{
+			// After a reboot without `prism down`, the pid can name any process.
+			name: "pid names another process",
+			arrange: func(t *testing.T, e statusTestEnv) statusReport {
+				e.tshLoggedIn(t, validUntil)
+				port := closedPort(t)
+				saveState(t, state.State{LocalPort: port, DaemonPID: runningPID(t, "sleep")})
+				return notReadyReport(func(r *statusReport) {
+					r.Router = statusRouter{Port: new(port), Health: healthFail}
+					r.Identity = tshIdentity(new(validUntil.Format(time.RFC3339)))
+				})
+			},
+			reasonHas: "daemon is not running",
 		},
 		{
 			// launchd reports a loaded but crash-looping job as active, so
@@ -85,9 +100,10 @@ func TestStatusJSON(t *testing.T) {
 			arrange: func(t *testing.T, e statusTestEnv) statusReport {
 				e.tshLoggedIn(t, validUntil)
 				port := closedPort(t)
-				saveState(t, state.State{LocalPort: port, DaemonPID: os.Getpid()})
+				pid := runningPID(t, "prism "+daemonArg)
+				saveState(t, state.State{LocalPort: port, DaemonPID: pid})
 				return notReadyReport(func(r *statusReport) {
-					r.Daemon = statusDaemon{Running: true, PID: new(os.Getpid())}
+					r.Daemon = statusDaemon{Running: true, PID: new(pid)}
 					r.Router = statusRouter{Port: new(port), Health: healthFail}
 					r.Identity = tshIdentity(new(validUntil.Format(time.RFC3339)))
 				})
@@ -140,9 +156,10 @@ func TestStatusJSON(t *testing.T) {
 			arrange: func(t *testing.T, e statusTestEnv) statusReport {
 				e.tshLoggedIn(t, expiredAt)
 				port := healthServer(t, http.StatusOK, "ok (app=anthropic)\n")
-				saveState(t, state.State{LocalPort: port, DaemonPID: os.Getpid()})
+				pid := runningPID(t, "prism "+daemonArg)
+				saveState(t, state.State{LocalPort: port, DaemonPID: pid})
 				return notReadyReport(func(r *statusReport) {
-					r.Daemon = statusDaemon{Running: true, PID: new(os.Getpid())}
+					r.Daemon = statusDaemon{Running: true, PID: new(pid)}
 					r.Router = statusRouter{Port: new(port), Health: healthOK}
 					r.Identity = tshIdentity(new(expiredAt.Format(time.RFC3339)))
 					r.Apps["anthropic"] = statusApp{Healthy: new(true)}
@@ -157,9 +174,10 @@ func TestStatusJSON(t *testing.T) {
 			arrange: func(t *testing.T, e statusTestEnv) statusReport {
 				e.stub(t, "tsh", "echo 'ERROR: Active profile expired.' >&2\nexit 1\n")
 				port := healthServer(t, http.StatusOK, "ok (app=anthropic)\n")
-				saveState(t, state.State{LocalPort: port, DaemonPID: os.Getpid()})
+				pid := runningPID(t, "prism "+daemonArg)
+				saveState(t, state.State{LocalPort: port, DaemonPID: pid})
 				return notReadyReport(func(r *statusReport) {
-					r.Daemon = statusDaemon{Running: true, PID: new(os.Getpid())}
+					r.Daemon = statusDaemon{Running: true, PID: new(pid)}
 					r.Router = statusRouter{Port: new(port), Health: healthOK}
 					r.Identity = tshIdentity(nil)
 					r.Apps["anthropic"] = statusApp{Healthy: new(true)}
@@ -174,9 +192,10 @@ func TestStatusJSON(t *testing.T) {
 			arrange: func(t *testing.T, e statusTestEnv) statusReport {
 				port := healthServer(t, http.StatusServiceUnavailable,
 					"unhealthy: tbot diag unreachable (lastOK=2026-11-03T12:00:00Z)\n")
-				saveState(t, state.State{LocalPort: port, DaemonPID: os.Getpid(), IdentitySource: state.IdentitySourceTbot})
+				pid := runningPID(t, "prism "+daemonArg)
+				saveState(t, state.State{LocalPort: port, DaemonPID: pid, IdentitySource: state.IdentitySourceTbot})
 				return notReadyReport(func(r *statusReport) {
-					r.Daemon = statusDaemon{Running: true, PID: new(os.Getpid())}
+					r.Daemon = statusDaemon{Running: true, PID: new(pid)}
 					r.Router = statusRouter{Port: new(port), Health: healthFail}
 					r.Identity.Backend = new(state.IdentitySourceTbot)
 					r.Apps["anthropic"] = statusApp{Healthy: new(false)}
@@ -264,7 +283,7 @@ func BenchmarkStatusJSON(b *testing.B) {
 	e := newStatusTestEnv(b)
 	e.tshLoggedIn(b, time.Now().Add(8*time.Hour))
 	port := healthServer(b, http.StatusOK, "ok (app=anthropic)\n")
-	saveState(b, state.State{LocalPort: port, DaemonPID: os.Getpid()})
+	saveState(b, state.State{LocalPort: port, DaemonPID: runningPID(b, "prism "+daemonArg)})
 	for b.Loop() {
 		if r := buildStatusReport(); !r.Ready {
 			b.Fatalf("not ready: %s", *r.Reason)
@@ -291,13 +310,21 @@ type statusTestEnv struct {
 }
 
 // newStatusTestEnv's PATH holds only the stubs a case writes, so no real
-// tsh, launchctl or systemctl can answer.
+// tsh, launchctl or systemctl can answer. ps is the exception: it is how
+// prism tells its daemon's pid from another process's.
 func newStatusTestEnv(tb testing.TB) statusTestEnv {
 	tb.Helper()
 	if runtime.GOOS == "windows" {
 		tb.Skip("shell stubs")
 	}
 	e := statusTestEnv{home: tb.TempDir(), cfg: tb.TempDir(), bin: tb.TempDir()}
+	ps, err := exec.LookPath("ps")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := os.Symlink(ps, filepath.Join(e.bin, "ps")); err != nil {
+		tb.Fatal(err)
+	}
 	tb.Setenv("HOME", e.home)
 	tb.Setenv("XDG_CONFIG_HOME", e.cfg)
 	tb.Setenv("PATH", e.bin)
@@ -385,6 +412,25 @@ func deadPID(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return cmd.Process.Pid
+}
+
+// runningPID starts a process that ps shows as argv0, such as a prism
+// daemon, and returns its pid.
+func runningPID(t testing.TB, argv0 string) int {
+	t.Helper()
+	cmd := exec.Command("/bin/bash", "-c", `exec -a "$0" /bin/sleep 60`, argv0)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if c, _ := processCommand(cmd.Process.Pid); strings.HasPrefix(c, argv0) {
+			return cmd.Process.Pid
+		}
+	}
+	t.Fatalf("no process showing as %q", argv0)
+	return 0
 }
 
 func captureStdout(t *testing.T, f func() error) string {

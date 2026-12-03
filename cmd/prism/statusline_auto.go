@@ -78,7 +78,12 @@ func claudeUsesStatusline(settingsJSON []byte, lookPath func(string) (string, er
 	if name := strings.TrimSuffix(filepath.Base(bin), ".exe"); name != "statusline" {
 		return false
 	}
-	_, err := lookPath(bin)
+	// Claude Code runs the command in a shell, which expands ~/; LookPath doesn't.
+	bin, err := expandHome(bin)
+	if err != nil {
+		return false
+	}
+	_, err = lookPath(bin)
 	return err == nil
 }
 

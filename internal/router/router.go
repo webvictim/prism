@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/webvictim/prism/internal/chatcompat"
@@ -43,7 +46,7 @@ type Config struct {
 	Proxy        string // Teleport proxy address for usage tracking.
 	// ChatCompletionsShim translates /v1/chat/completions into Responses
 	// API calls, for gateways that only serve OpenAI models on
-	// /v1/responses. When false the path is relayed unchanged.
+	// /v1/responses. When false the path is relayed natively.
 	ChatCompletionsShim bool
 	// Egress carries every upstream request to the tunnels. Nil means
 	// http.DefaultTransport; the daemon passes an *egress.Switch so that
@@ -91,9 +94,9 @@ func New(cfg Config) (*Service, error) {
 	// reacts to per-model parameter rejections instead of prism carrying
 	// a list of which models reject what.
 	chatHandler := chatcompat.New(cfg.OpenAIPort, cfg.Logger, cfg.Debug, cfg.ChatCompletionsShim)
-	if cfg.Egress != nil {
-		chatHandler.Client.Transport = cfg.Egress
-	}
+	// The Switch when the daemon passes one (beams), else the tunnels
+	// directly, through the shared transport either way.
+	chatHandler.Client.Transport = tunnelRoute(cfg.Egress)
 	if cfg.ChatCompletionsShim {
 		cfg.Logger.Printf("router: /v1/chat/completions → Responses API translation enabled")
 	}
@@ -128,6 +131,26 @@ func New(cfg Config) (*Service, error) {
 	// out ANTHROPIC_BASE_URL without the /v1 for exactly that reason.
 	handler = canonicalizePath(handler, cfg.Logger, cfg.Debug)
 
+	// A DNS-rebinding page arrives with its own Host, and any page can send a
+	// text/plain POST without a preflight, so only local hosts and origins are served.
+	local := handler
+	handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refused := ""
+		if !isLocalHost(r.Host) {
+			refused = fmt.Sprintf("Host %q", r.Host)
+		} else if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || !isLocalHost(u.Host) {
+				refused = fmt.Sprintf("Origin %q", o)
+			}
+		}
+		if refused != "" {
+			cfg.Logger.Printf("router: refused %s %s: %s is not local", r.Method, r.URL.Path, refused)
+			http.Error(w, "prism: refused "+refused, http.StatusForbidden)
+			return
+		}
+		local.ServeHTTP(w, r)
+	})
+
 	// Wrap with forward-proxy dispatch: CONNECT requests and
 	// absolute-form proxy requests go to the proxy handler; ordinary
 	// origin-form requests fall through to path dispatch.
@@ -154,12 +177,17 @@ func New(cfg Config) (*Service, error) {
 	return s, nil
 }
 
-// Serve starts the HTTP listener and blocks until ctx is cancelled.
-func (s *Service) Serve(ctx context.Context) error {
+// Listen binds the router's port, for Serve.
+func (s *Service) Listen() (net.Listener, error) {
+	return net.Listen("tcp", s.server.Addr)
+}
+
+// Serve serves on ln, from Listen, and blocks until ctx is cancelled.
+func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	errCh := make(chan error, 1)
 	go func() {
 		s.cfg.Logger.Printf("router: listening on http://127.0.0.1:%d", s.cfg.ListenPort)
-		err := s.server.ListenAndServe()
+		err := s.server.Serve(ln)
 		if !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -198,6 +226,44 @@ func answerHello(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotFound)
 	io.WriteString(w, helloReply)
+}
+
+// localHosts are the names that reach this machine's 127.0.0.1: loopback,
+// and the names container and VM tools give the host, which a web page
+// can't carry: Docker Desktop's (also OrbStack's), OrbStack's own,
+// Podman's, and Lima's, whose guests reach the Mac's loopback through it.
+var localHosts = []string{"127.0.0.1", "localhost", "::1",
+	"host.docker.internal", "host.orb.internal", "host.containers.internal", "host.lima.internal"}
+
+// allowedHosts are the extra names router_allowed_hosts adds; see
+// SetAllowedHosts.
+var allowedHosts atomic.Pointer[[]string]
+
+// SetAllowedHosts adds names the router serves on top of localHosts, for
+// a way of reaching it prism doesn't know (router_allowed_hosts). Each is
+// a host name or address, without a port. The daemon calls it once at
+// startup.
+func SetAllowedHosts(hosts []string) {
+	var norm []string
+	for _, h := range hosts {
+		if h = strings.ToLower(strings.Trim(strings.TrimSpace(h), "[]")); h != "" {
+			norm = append(norm, h)
+		}
+	}
+	allowedHosts.Store(&norm)
+}
+
+// isLocalHost reports whether a Host or Origin host names this machine.
+func isLocalHost(hostport string) bool {
+	h := strings.ToLower((&url.URL{Host: hostport}).Hostname())
+	if h == "" {
+		return false
+	}
+	if slices.Contains(localHosts, h) {
+		return true
+	}
+	extra := allowedHosts.Load()
+	return extra != nil && slices.Contains(*extra, h)
 }
 
 // isInternalPath returns true for prism's own endpoints, which are
@@ -281,6 +347,23 @@ func isOpenAIPath(path string) bool {
 	}
 }
 
+// TunnelTransport keeps more idle connections than the default 2 per
+// host, so concurrent agents don't open a new tunnel connection per request.
+var TunnelTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = 64
+	return t
+}()
+
+// tunnelRoute is egress, the daemon's Switch, or the tunnels directly
+// when there is none (tests, and callers that want no beam).
+func tunnelRoute(egress http.RoundTripper) http.RoundTripper {
+	if egress != nil {
+		return egress
+	}
+	return TunnelTransport
+}
+
 func newProxy(port int, logger *log.Logger, name string, transport http.RoundTripper) *httputil.ReverseProxy {
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	rp := &httputil.ReverseProxy{
@@ -289,7 +372,7 @@ func newProxy(port int, logger *log.Logger, name string, transport http.RoundTri
 			pr.Out.Host = target.Host
 		},
 		FlushInterval: -1,
-		Transport:     transport, // nil = http.DefaultTransport
+		Transport:     tunnelRoute(transport),
 	}
 	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		// A client that aborts its own request (Claude Code canceling a

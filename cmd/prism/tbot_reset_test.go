@@ -2,13 +2,19 @@ package main
 
 import (
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/machineid"
+	"github.com/webvictim/prism/internal/state"
 	"github.com/webvictim/prism/internal/tbot"
+	"github.com/webvictim/prism/internal/tshwrap"
 )
 
 // The safety property of `prism tbot reset`: the resources it deletes
@@ -182,5 +188,193 @@ func TestResetPreflightRefusesSameHostnameClone(t *testing.T) {
 	problems = resetPreflight("cluster.example.com:443", want, &own)
 	if joined := strings.Join(problems, "\n"); strings.Contains(joined, "another machine") {
 		t.Errorf("preflight blocked a reset on the machine that owns the identity:\n%s", joined)
+	}
+}
+
+// fakeTeleport isolates HOME and prism's config, and puts tsh, tctl and
+// tbot on PATH, each appending "<name> <args>" to the returned log. tsh
+// reports a live login; tctl runs tctlCases, shell case branches matched
+// against its arguments.
+func fakeTeleport(t *testing.T, tctlCases string) (root, log string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell fixtures")
+	}
+	root = t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log = filepath.Join(root, "calls.log")
+	for name, body := range map[string]string{
+		"tsh":  `printf '%s' '{"active":{"cluster":"c","valid_until":"2999-01-01T00:00:00Z"}}'`,
+		"tbot": "",
+		"tctl": "case \"$*\" in\n" + tctlCases + "\nesac",
+	} {
+		script := "#!/bin/sh\necho \"" + name + " $*\" >> " + log + "\n" + body + "\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "cfg"))
+	t.Cleanup(func() { tshwrap.SetProxy("") })
+	return root, log
+}
+
+// tctlAnswersReset is what fakeTeleport's tctl answers for a reset of
+// names: a generation-mismatch lock on its token, and a join secret.
+func tctlAnswersReset(names tbot.Names) string {
+	genLock := `[{"kind":"lock","metadata":{"name":"gen"},"spec":{"target":{"join_token":"` + names.Token +
+		`"},"message":"Bot joins via the token \"` + names.Token + `\" have been locked due to a certificate generation mismatch by x/y"}}]`
+	return `  *"get locks"*) printf '%s' '` + genLock + `' ;;
+  *"get token/"*) printf '%s' '[{"status":{"bound_keypair":{"registration_secret":"s"}}}]' ;;`
+}
+
+// runResetToStep7 runs `prism tbot reset --yes` with args, and holds the
+// router port busy so it stops at step 7, before it would start a daemon.
+func runResetToStep7(t *testing.T, args ...string) {
+	t.Helper()
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	if err := state.Save(&state.State{LocalPort: busy.Addr().(*net.TCPAddr).Port}); err != nil {
+		t.Fatal(err)
+	}
+	err = cmdTbotReset(append([]string{"--yes"}, args...))
+	if err == nil || !strings.Contains(err.Error(), "step 7/8") {
+		t.Fatalf("reset = %v, want it stopped at step 7 by the busy port", err)
+	}
+}
+
+// The whole reset against fake tsh, tctl and tbot: every call, in order,
+// each naming the cluster.
+func TestResetRunsItsStepsInOrder(t *testing.T) {
+	want := tbot.NamesForHost("laptop")
+	root, log := fakeTeleport(t, tctlAnswersReset(want))
+	dir := filepath.Join(root, "tbot")
+	runResetToStep7(t, "--dir", dir, "--proxy", "cluster.example.com:443",
+		"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token)
+
+	tsh, tctl := "tsh --proxy=cluster.example.com:443 ", "tctl --auth-server=cluster.example.com:443 "
+	wantCalls := []string{
+		tsh + "status --format=json",
+		tctl + "get locks --format=json",
+		tctl + "get bots --format=json",
+		tsh + "app logout anthropic",
+		tsh + "app logout openai",
+		tctl + "rm lock/gen",
+		tctl + "bots rm " + want.Bot,
+		tctl + "rm token/" + want.Token,
+		tctl + "rm role/" + want.Role,
+		tctl + "create -f " + filepath.Join(dir, "role.yaml"),
+		tctl + "create -f " + filepath.Join(dir, "bot.yaml"),
+		tctl + "create -f " + filepath.Join(dir, "token.yaml"),
+		tctl + "get token/" + want.Token + " --format=json",
+	}
+	b, _ := os.ReadFile(log)
+	if got := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Equal(got, wantCalls) {
+		t.Errorf("calls:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantCalls, "\n"))
+	}
+	// The rebuilt bot names this machine, so the next reset can tell, and
+	// the sidecar records that for doctor.
+	if id, _ := machineid.Current(); id != "" {
+		if b, _ := os.ReadFile(filepath.Join(dir, "bot.yaml")); !strings.Contains(string(b), tbot.MachineHash(id)) {
+			t.Errorf("bot.yaml carries no machine label:\n%s", b)
+		}
+		if sc, _ := tbot.LoadSidecar(dir); sc == nil || sc.BotLabel != tbot.MachineHash(id) {
+			t.Errorf("sidecar doesn't record the bot's label: %+v", sc)
+		}
+	}
+}
+
+// `prism tbot reset --proxy B` on a machine set for A rebuilds the
+// identity on B, so prism's config has to move to B with it.
+func TestResetSavesTheClusterItRebuiltOn(t *testing.T) {
+	want := tbot.NamesForHost("laptop")
+	root, _ := fakeTeleport(t, tctlAnswersReset(want))
+	if err := config.Save(&config.Config{Proxy: "a.example.com:443"}); err != nil {
+		t.Fatal(err)
+	}
+	runResetToStep7(t, "--dir", filepath.Join(root, "tbot"), "--proxy", "b.example.com:443",
+		"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxy != "b.example.com:443" {
+		t.Errorf("config proxy = %q after a reset on b.example.com:443", cfg.Proxy)
+	}
+}
+
+// `--proxy host` on a config holding host:443 is the same cluster: the
+// config keeps its spelling, which quota.json is matched against, and
+// the next reset's plan doesn't call the sidecar's spelling a move.
+func TestResetKeepsTheProxySpelling(t *testing.T) {
+	want := tbot.NamesForHost("laptop")
+	root, _ := fakeTeleport(t, tctlAnswersReset(want))
+	dir := filepath.Join(root, "tbot")
+	if err := config.Save(&config.Config{Proxy: "a.example.com:443"}); err != nil {
+		t.Fatal(err)
+	}
+	runResetToStep7(t, "--dir", dir, "--proxy", "a.example.com",
+		"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token)
+	cfg, _ := config.Load()
+	if cfg == nil || cfg.Proxy != "a.example.com:443" {
+		t.Fatalf("config now %+v, want proxy a.example.com:443 kept", cfg)
+	}
+	sc, _ := tbot.LoadSidecar(dir)
+	if plan := resetPlan(dir, cfg.Proxy, proxyFromConfig, want, sc, nil); strings.Contains(plan, "moves it to") {
+		t.Errorf("the next reset's plan claims a cluster move:\n%s", plan)
+	}
+}
+
+// Two machines with the same short hostname get the same names, so a
+// reset on one would delete the bot the other is using. The bot's
+// machine label tells them apart; a bot without one predates the label
+// and passes, as does a bot that isn't there.
+func TestResetRefusesAnotherMachinesBot(t *testing.T) {
+	current, err := machineid.Current()
+	if err != nil {
+		t.Skipf("no machine id on this platform: %v", err)
+	}
+	want := tbot.NamesForHost("devbox")
+	labelled := func(id string) string {
+		return `,"labels":{"` + tbot.MachineLabel + `":"` + tbot.MachineHash(id) + `"}`
+	}
+	for name, tc := range map[string]struct {
+		bots    string
+		refused bool
+	}{
+		"another machine's": {`[{"kind":"bot","metadata":{"name":"` + want.Bot + `"` + labelled(current+"-other") + `}}]`, true},
+		"this machine's":    {`[{"kind":"bot","metadata":{"name":"` + want.Bot + `"` + labelled(current) + `}}]`, false},
+		"unlabelled":        {`[{"kind":"bot","metadata":{"name":"` + want.Bot + `"}}]`, false},
+		"missing":           {`[{"kind":"bot","metadata":{"name":"prism-bot-other"` + labelled(current+"-other") + `}}]`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, _ := fakeTeleport(t, `  *"get bots"*) printf '%s' '`+tc.bots+`' ;;`)
+			err := cmdTbotReset([]string{"--dry-run", "--dir", filepath.Join(root, "tbot"), "--proxy", "c.example.com:443",
+				"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token})
+			switch {
+			case !tc.refused && err != nil:
+				t.Errorf("reset refused: %v", err)
+			case tc.refused && (err == nil || !strings.Contains(err.Error(), "another machine") || !strings.Contains(err.Error(), "--bot-name")):
+				t.Errorf("reset = %v, want a refusal naming explicit names as the way out", err)
+			}
+		})
+	}
+}
+
+// A machine with no readable id can't show a labelled bot is its own.
+func TestForeignBotWithoutAMachineID(t *testing.T) {
+	want := tbot.NamesForHost("devbox")
+	if foreignBot(want, tbot.MachineHash("MACHINE-A"), "") == "" {
+		t.Error("a labelled bot passed on a machine with no readable id")
+	}
+	if p := foreignBot(want, "", ""); p != "" {
+		t.Errorf("an unlabelled bot was refused: %s", p)
 	}
 }

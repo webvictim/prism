@@ -127,7 +127,7 @@ func cmdDoctor(args []string) error {
 	s, _ := state.Load()
 
 	fmt.Fprintln(out, "prism doctor")
-	fmt.Fprintln(out, repeat("─", 60))
+	fmt.Fprintln(out, strings.Repeat("─", 60))
 	self, _ := os.Executable()
 	fmt.Fprintf(out, "prism %s · %s/%s · host %s · %s\n", version, runtime.GOOS, runtime.GOARCH,
 		hostname, time.Now().Format(time.RFC3339))
@@ -174,7 +174,7 @@ func cmdDoctor(args []string) error {
 		checkGateway(r, s, cmp.Or(*model, anthropicProbeModel(cfg)))
 	}
 
-	fmt.Fprintln(out, repeat("─", 60))
+	fmt.Fprintln(out, strings.Repeat("─", 60))
 	failed, warned := r.count(statusFail), r.count(statusWarn)
 	switch {
 	case failed == 0 && warned == 0:
@@ -229,7 +229,7 @@ func checkDaemon(r *report, s *state.State) {
 	detail := fmt.Sprintf("router 127.0.0.1:%d", s.LocalPort)
 	if s.DaemonPID != 0 {
 		detail += fmt.Sprintf(", pid %d", s.DaemonPID)
-		if !processAlive(s.DaemonPID) {
+		if !daemonAlive(s.DaemonPID) {
 			detail += " (not running)"
 		}
 	}
@@ -329,6 +329,24 @@ func checkTbot(r *report, dir string, s *state.State) {
 		} else {
 			r.ok("machine binding", "issued to this machine")
 		}
+	}
+
+	// The bot's label is what stops a reset on another machine with the
+	// same short hostname deleting this machine's bot. Bots made before
+	// prism labelled them have none; doctor can't ask the cluster, so it
+	// goes by what the sidecar records. Skipped for a copied identity,
+	// which fails above, and where this machine's id can't be read.
+	if idErr == nil && current != "" && (sidecar.MachineID == "" || sidecar.MachineID == current) &&
+		sidecar.BotLabel != tbot.MachineHash(current) {
+		bot := sidecar.BotName
+		if bot == "" {
+			bot = "this machine's bot"
+		} else {
+			bot = "bot/" + bot
+		}
+		r.warn("bot label", bot+" isn't labelled with this machine, so a `prism tbot reset` on another machine with the same short hostname could delete it",
+			"run `prism tbot label` once (it needs a tsh login with rights to update bots, and changes nothing else); "+
+				"if the bot is labelled already, that just records it, and `prism tbot label --mark-done` records it without asking the cluster")
 	}
 
 	// Names are hostname-scoped, so a name that doesn't match this host
@@ -675,10 +693,7 @@ func routerHealth(port int) error {
 }
 
 func dialProxy(addr string) error {
-	if !strings.Contains(addr, ":") {
-		addr += ":443"
-	}
-	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	c, err := net.DialTimeout("tcp", withDefaultPort(addr), 5*time.Second)
 	if err != nil {
 		return err
 	}
@@ -704,7 +719,7 @@ func tbotProcesses() (map[int]string, error) {
 	if len(pids) == 0 {
 		return nil, nil
 	}
-	out, err = exec.Command("ps", "-o", "pid=,command=", "-p", strings.Join(pids, ",")).Output()
+	out, err = exec.Command("ps", "-ww", "-o", "pid=,command=", "-p", strings.Join(pids, ",")).Output()
 	if err != nil {
 		return nil, err
 	}

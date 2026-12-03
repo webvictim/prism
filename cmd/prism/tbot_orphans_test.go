@@ -31,6 +31,7 @@ func TestTbotsOnConfig(t *testing.T) {
 func TestIsPrismDaemon(t *testing.T) {
 	for cmd, want := range map[string]bool{
 		"/opt/homebrew/opt/prism/bin/prism __daemon": true,
+		"/Users/x/my tools/bin/prism __daemon":       true,
 		"/home/u/bin/prism-linux-amd64 __daemon":     true,
 		"prism __daemon --debug":                     true,
 		"/opt/homebrew/opt/prism/bin/prism up":       false,

@@ -66,7 +66,11 @@ type LimitInterval struct {
 type Limit struct {
 	OutputTokens uint64
 	InputTokens  uint64
-	Source       string
+	// Source is where the output limit came from; InputSource the input
+	// limit's. They differ when quota_limits replaces the output limit
+	// only.
+	Source      string
+	InputSource string
 }
 
 // Known reports whether there is a limit at all: an interval prism has no
@@ -88,21 +92,30 @@ func ClusterLimit(cluster []AppLimits, app, interval string) (LimitInterval, boo
 	return LimitInterval{}, false
 }
 
-// Resolve picks the limit for app's window: the configured override (of
-// the output limit, which is what it has always meant), else what the
-// cluster says, else the default for the window's interval.
+// Resolve picks the limit for app's window: what the cluster says, else
+// the default for the window's interval, with the output limit replaced
+// by the app's configured override, if any. The override sets the output
+// limit only, which is what it has always meant, so the input limit
+// still applies.
 func Resolve(app string, w Window, overrides map[string]uint64, cluster []AppLimits) Limit {
+	l := resolveBase(app, w, cluster)
 	if n, ok := overrides[app]; ok && n > 0 {
-		return Limit{OutputTokens: n, Source: SourceConfig}
+		l.OutputTokens, l.Source = n, SourceConfig
 	}
+	return l
+}
+
+// resolveBase is the limit before quota_limits: the cluster's, else the
+// interval's default.
+func resolveBase(app string, w Window, cluster []AppLimits) Limit {
 	if iv, ok := ClusterLimit(cluster, app, w.Interval); ok {
-		return Limit{OutputTokens: iv.OutputTokens, InputTokens: iv.InputTokens, Source: SourceCluster}
+		return Limit{OutputTokens: iv.OutputTokens, InputTokens: iv.InputTokens, Source: SourceCluster, InputSource: SourceCluster}
 	}
 	switch w.Interval {
 	case IntervalDaily:
-		return Limit{OutputTokens: DefaultDailyOutput, InputTokens: DefaultDailyInput, Source: SourceDefault}
+		return Limit{OutputTokens: DefaultDailyOutput, InputTokens: DefaultDailyInput, Source: SourceDefault, InputSource: SourceDefault}
 	case IntervalLifetime:
-		return Limit{OutputTokens: DefaultLifetimeOutput, InputTokens: DefaultLifetimeInput, Source: SourceDefault}
+		return Limit{OutputTokens: DefaultLifetimeOutput, InputTokens: DefaultLifetimeInput, Source: SourceDefault, InputSource: SourceDefault}
 	}
 	return Limit{}
 }

@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/webvictim/prism/internal/proxyerr"
 	"github.com/webvictim/prism/internal/scrub"
 )
 
@@ -64,7 +65,7 @@ type Handler struct {
 	Logger   *log.Logger
 	Debug    bool
 	// Translate turns chat/completions into Responses API calls. When
-	// false the request is relayed to /v1/chat/completions unchanged,
+	// false the request is relayed to /v1/chat/completions natively,
 	// for gateways that still serve that route natively. Either way it
 	// is only the default: a model the gateway says is served on the
 	// other route gets that route instead.
@@ -144,6 +145,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for attempt := 0; ; attempt++ {
 		resp, err := h.post(r.Context(), path, req, streaming, r.Header)
 		if err != nil {
+			if proxyerr.HandleClientCanceled(w, r, err, h.Logger, "chatcompat") {
+				return
+			}
 			h.Logger.Printf("chatcompat: upstream error: %v", err)
 			writeError(w, http.StatusBadGateway, "prism: openai gateway unavailable: "+err.Error())
 			return
@@ -216,8 +220,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // client's original bytes, so a request refused on one route can be
 // rebuilt for the other rather than un-translated.
 func (h *Handler) prepare(raw []byte, model string, translate bool) (map[string]any, string, error) {
-	var req map[string]any
-	if err := json.Unmarshal(raw, &req); err != nil {
+	req, err := scrub.DecodeObject(raw)
+	if err != nil {
 		return nil, "", fmt.Errorf("parse request body: %w", err)
 	}
 	path := "/v1/chat/completions"
@@ -226,6 +230,12 @@ func (h *Handler) prepare(raw []byte, model string, translate bool) (map[string]
 		var err error
 		if req, err = translateRequest(req, h.Logger, h.Debug); err != nil {
 			return nil, "", err
+		}
+	} else if mt, ok := req["max_tokens"]; ok {
+		// Kimi and GLM ignore max_tokens on this route (checked 2026-12-02).
+		if _, ok := req["max_completion_tokens"]; !ok {
+			req["max_completion_tokens"] = mt
+			delete(req, "max_tokens")
 		}
 	}
 	h.dropKnownRejected(model, req)

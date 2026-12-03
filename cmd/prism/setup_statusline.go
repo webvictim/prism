@@ -284,12 +284,7 @@ func writeStatuslineSettings(path string, orig []byte, settings map[string]any, 
 			return err
 		}
 	}
-	tmp := path + ".prism.tmp"
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	if err := writeFileAtomic(path, buf.Bytes()); err != nil {
 		return err
 	}
 	backup := ""

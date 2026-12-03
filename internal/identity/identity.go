@@ -89,6 +89,9 @@ type Watcher struct {
 
 	mu       sync.Mutex
 	snapshot Snapshot
+	// known is the last state a poll could tell, so a failed poll between
+	// two others doesn't hide the transition across it.
+	known State
 }
 
 // New constructs a Watcher. Does not start polling — call Run.
@@ -163,11 +166,14 @@ func (w *Watcher) poll() {
 	}
 
 	w.mu.Lock()
-	prev := w.snapshot
+	prev := w.known
+	if next.State != StateError {
+		w.known = next.State
+	}
 	w.snapshot = next
 	w.mu.Unlock()
 
-	w.fireTransitions(prev.State, next.State)
+	w.fireTransitions(prev, next.State)
 }
 
 // fireTransitions invokes the expired/recovered callbacks on edge

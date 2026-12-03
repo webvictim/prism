@@ -37,6 +37,7 @@ func cmdUp(args []string) error {
 			return err
 		}
 		_ = os.Setenv("TELEPORT_PROXY", *proxy)
+		tshwrap.SetProxy(*proxy)
 		fmt.Fprintf(os.Stderr, "prism: saved proxy=%s to config\n", *proxy)
 	}
 	if os.Getenv("TELEPORT_PROXY") == "" {
@@ -50,12 +51,17 @@ func cmdUp(args []string) error {
 	_ = healServiceDefinition(false)
 
 	// If already running, just reprint env.
+	unlock, err := lockUp()
+	if err != nil {
+		return fmt.Errorf("lock state: %w", err)
+	}
+	defer unlock()
 	existing, _ := state.Load()
-	if isServiceManaged() && serviceIsActive() {
+	if existing != nil && isServiceManaged() && serviceIsActive() {
 		fmt.Fprintln(os.Stderr, "prism: already running (service-managed); reprinting env")
 		return printEnv(envOut())
 	}
-	if existing != nil && existing.DaemonPID != 0 && processAlive(existing.DaemonPID) {
+	if existing != nil && existing.DaemonPID != 0 && daemonAlive(existing.DaemonPID) {
 		fmt.Fprintln(os.Stderr, "prism: already running; reprinting env (use `prism down` first to restart)")
 		return printEnv(envOut())
 	}
@@ -268,6 +274,27 @@ func pickPortNear(preferred int, avoid []int, prevPick int) int {
 	return 0
 }
 
+// lockUp makes two `prism up` take turns. Run together, both started a
+// daemon, and the one that lost the router port could save its pid last.
+func lockUp() (unlock func(), err error) {
+	p, err := state.Path()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(p+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
+}
+
 func portFree(p int) bool {
 	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
 	if err != nil {
@@ -293,11 +320,11 @@ func waitForPort(p int, timeout time.Duration) bool {
 // migrateLegacyState kills any running legacy daemon and deletes the
 // old state file so a fresh `prism up` can proceed.
 func migrateLegacyState(existing *state.State) {
-	if existing != nil && existing.DaemonPID != 0 && processAlive(existing.DaemonPID) {
+	if existing != nil && existing.DaemonPID != 0 && daemonAlive(existing.DaemonPID) {
 		if p, err := os.FindProcess(existing.DaemonPID); err == nil {
 			_ = signalShutdown(p)
 			time.Sleep(2 * time.Second)
-			if processAlive(existing.DaemonPID) {
+			if daemonAlive(existing.DaemonPID) {
 				_ = signalKill(p)
 			}
 		}

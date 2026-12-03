@@ -6,6 +6,284 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.0.0-beta.8] — 2026-12-03
+
+**A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.1. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from an earlier beta, the next idle
+`prism claude` restarts the daemon for you. To go back, run Homebrew's
+`prism down && prism up`.
+
+### Changed
+
+- **Everything in [v0.6.1](https://github.com/webvictim/prism/releases/tag/v0.6.1).**
+  Fixes from an audit of prism, and `prism tbot label`: on a machine set
+  up for tbot, run it once so that a `prism tbot reset` on another machine
+  with the same short hostname can't delete this one's bot; `prism doctor`
+  reminds you until it's done. The router also refuses requests addressed
+  to a name that isn't this machine's, so a web page can't use it, or
+  start a beam billed to you; agents in Docker, OrbStack, Podman or a
+  Lima VM still reach it by their usual host names, and
+  `router_allowed_hosts` allows another.
+- **The quota uses the cluster's input limit beside a configured output
+  limit.** `quota_limits` replaces the output limit only. With v0.6.1's
+  fix the input limit beside it is the assumed default; in this line,
+  where the cluster's own limits are read, it's the cluster's when the
+  cluster says, and marked assumed only when it doesn't.
+
+## [v0.6.1] — 2026-12-03
+
+Fixes from an audit of prism by @kurktchiev (#14 to #18), and one
+command. Upgrade with `brew upgrade prism`. A service installed with
+`prism install` on v0.6.0 restarts into it by itself once nothing is
+going through prism; otherwise run `prism down && prism up`.
+
+Two things to know:
+
+- **On a machine set up for tbot, run `prism tbot label` once.** It
+  protects this machine's bot from a `prism tbot reset` on another
+  machine with the same short hostname. `prism doctor` suggests it until
+  it's done.
+- **The router now refuses requests addressed to a name that isn't
+  this machine's**, so a web page can't use it. Every base URL prism
+  writes is `127.0.0.1`, and agents in Docker, OrbStack, Podman or a Lima
+  VM still reach it by their usual host names. If something you run gets
+  a 403 naming its Host, `prism config set router_allowed_hosts <name>`
+  allows it.
+
+### Added
+
+- **`prism tbot label`** labels an existing bot with the machine it was
+  made for, so that `prism tbot reset` on another machine with the same
+  short hostname refuses to delete it (below). It reads the bot from the
+  cluster and writes it back with only the label added, so nothing set
+  on the bot by hand is lost; `--dry-run` says what it would do. Verified
+  against a live cluster: the bot was otherwise unchanged, and the
+  running tbot carried on and rejoined after a restart.
+
+### Fixed
+
+- **`prism tbot bootstrap` asked you to re-apply `role.yaml` every
+  time**, saying it had been updated to include OpenAI access even when
+  nothing had changed, and with a `tctl create -f` that fails on a role
+  that already exists. It now asks only when the role changed, and says
+  `tctl create -f --force`.
+
+- **Long numbers in a conversation reach the model as sent.** prism
+  rewrites most Claude requests on their way to the gateway, and it
+  rounded every number with more than about 16 digits as it did. An ID
+  such as `1790000000000000123` in an earlier tool call reached the model
+  as `1790000000000000000`, so the next call could name the wrong thing.
+  The same happened to OpenAI requests that prism rewrites. prism now
+  keeps the digits as they were.
+- **`prism logs` shows the requests prism refuses in forward-proxy
+  mode.** With `claude_forward_proxy_mode` on, a Claude request that
+  prism answered itself, such as the 400 for structured output, left no
+  line in the log. It now gets the same line as any other request, as it
+  already did without forward-proxy mode.
+- **A chat/completions client that hangs up is no longer logged as a
+  gateway failure.** When a client gave up on a `/v1/chat/completions`
+  request, prism logged `chatcompat: upstream error ... context canceled`
+  and answered 502, which read as the gateway being down. It now logs
+  `client canceled` and answers 499, as it already did on every other
+  path.
+- **`max_tokens` limits Kimi and GLM replies again.** These models
+  ignore `max_tokens` on `/v1/chat/completions` and only honour
+  `max_completion_tokens`, and prism no longer renamed it there, so a
+  client asking for 16 tokens got 200. prism now sends it as
+  `max_completion_tokens` when the client didn't send that too.
+- **A web page can no longer use prism behind your back.** prism's
+  router at 127.0.0.1:7331 needs no key, and it answered any request
+  that reached it. A page in your browser could point its own domain at
+  127.0.0.1 (DNS rebinding) and send requests through prism on your
+  tenant's quota, reading the replies, and any page could send it a
+  plain-text POST without asking first. The router now refuses, with a
+  403 and a line in `prism logs`, a request addressed to a name other
+  than `127.0.0.1`, `localhost`, `::1` or one of the names container and
+  VM tools give the host (`host.docker.internal`, `host.orb.internal`,
+  `host.containers.internal`, `host.lima.internal`), or sent by a web
+  page from anywhere else. Every base URL prism writes uses `127.0.0.1`,
+  so nothing you set up through prism changes, and an agent in a Docker,
+  OrbStack or Podman container or a Lima VM still reaches prism by those
+  names. If you reach the router some other way, such as by an address,
+  `prism config set router_allowed_hosts 192.168.5.2,myvm.local` adds
+  it; restart the daemon to apply.
+- **Two prism commands started at once no longer start two tbots.**
+  Without `prism install`, two `prism up` or `prism claude` started
+  within a fraction of a second each started a daemon, and both daemons
+  started tbot on the same identity. The second daemon then exited and
+  left its tbot running. Two tbots renewing one identity get its join
+  token locked, and prism stops working until `prism tbot reset`. The
+  second `prism up` now waits for the first and uses its daemon, and a
+  second daemon that starts anyway finds the router port taken and exits
+  before it starts tbot.
+- **tbot no longer outlives the daemon.** On shutdown the daemon exited
+  without waiting for tbot to be stopped, so for a moment tbot could
+  still be running after `prism down` returned. `prism tbot reset`
+  deletes tbot's files right after that step. The daemon now exits only
+  after its tbot, or its two `tsh` processes, have stopped.
+- **`prism down` no longer stops a process that isn't prism.** After a
+  reboot without `prism down`, the daemon's process id saved in prism's
+  state could belong to another program. `prism up` and `prism claude`
+  then said prism was already running, and `prism down` sent that
+  program the signal to quit. prism now checks that the process is a
+  prism daemon first, and `prism status`, `prism status --json` and
+  `prism doctor` no longer report that program as the daemon.
+- **An installed service no longer restarts forever after `prism
+  down`.** `prism down` stops the daemon and keeps the service that
+  `prism install` set up, so at the next login the service started a
+  daemon with nothing to run. It failed, and systemd started it again
+  every 5 seconds, launchd every 10, for as long as you were logged in.
+  On macOS, `prism up` then said prism was already running, and `prism
+  claude` crashed. The same crash could happen on Linux when prism's
+  state file couldn't be read. That daemon now exits without an error,
+  so it isn't restarted, and `prism up`, `prism claude` and the other
+  launchers start prism as usual.
+- **The daemon log is written again when prism runs inside tmux or a
+  terminal started by systemd.** Without `prism install`, a daemon
+  started from such a shell took it for the systemd service and wrote
+  its log, without timestamps, to `crash.log`. `prism logs` and `prism
+  doctor` then found no log. It now writes the usual dated daemon log
+  unless it really is prism's service.
+- **prism picks up a new `tsh login` even if one check failed first.**
+  With the tsh identity, prism checks the login every few seconds once
+  it has expired, and restarts its tunnels when you log in again. If
+  one of those checks failed in between, prism missed the change and
+  kept the tunnels on the expired login until `prism down && prism up`.
+  It now compares each check with the last one that worked, so the
+  tunnels restart.
+- **`prism codex -- "<prompt>"` keeps prism's Codex settings.** prism
+  put them after the `--`, where Codex reads everything as the prompt, so
+  they ended up in the prompt and Codex ran without prism's provider. They
+  now go before the `--`.
+- **`prism claude` finds statusline at a path starting with `~/`.** A
+  `statusLine` command such as `~/.cargo/bin/statusline` wasn't
+  recognised, so the token quota never appeared in the status line. prism
+  now expands the `~` the way Claude Code's shell does.
+- **`model_discovery false` also stops `prism setup pi` and `prism setup
+  opencode` using the cached model list.** When they couldn't ask the
+  cluster, they fell back to the daemon's old copy, which with discovery
+  off nothing keeps current. Now they don't use it, and launches already
+  didn't.
+- **A config file that is a symlink stays one.** When Pi's `models.json`
+  or OpenCode's config was a link into a dotfiles repo (stow, chezmoi),
+  `prism pi`, `prism opencode` and `prism setup` replaced the link with a
+  plain file, cutting the tool off from the copy in the repo. prism now
+  writes to the file the link points at. When that file can't be written,
+  `prism pi` says so in one line and starts Pi, as `prism opencode`
+  already did.
+- **Two `prism claude` sessions started together both get the quota in
+  statusline.** The first launch adds prism's segments to statusline's
+  settings, and two at once wrote through the same temporary file: one
+  failed with "rename … no such file or directory" and started without
+  the quota. Each write now uses a temporary file of its own.
+- **A second `--overwrite` keeps the first backup.** `prism setup pi
+  --overwrite` and `prism setup opencode --overwrite` always backed the
+  file up to `<file>.bak`. Run a second time, they replaced that backup
+  with a copy of a file that had already lost your own providers, so
+  nothing held them any more. When a `.bak` exists, the new backup now
+  goes to `<file>.bak-<date>-<time>`, and prism prints which name it used.
+- **`prism pi` keeps your own settings on Pi's `anthropic` and `openai`
+  providers.** Each launch rewrote those two entries in `models.json`
+  with only prism's copy of their models, so an `apiKey`, `headers` or
+  anything else you had put there was gone after one launch, with no
+  backup. prism now changes only `models` there, and removes a key only
+  when it is prism's own `teleport`.
+- **An edit saved while prism checks new models is kept.** The first time
+  prism sees a new model it asks the gateway about it, which for a
+  chat/completions-only model takes several requests. Anything saved to
+  Pi's `models.json` or OpenCode's config in that time, by you or by another `prism pi` or `prism setup`, was overwritten.
+  prism now reads the file again before writing, and if it changed, leaves
+  it alone with a one-line note. The next run adds the new models.
+- **`prism down` logs out of prism's own cluster.** With prism set to one
+  cluster and your shell last logged in to another, `prism down` (and
+  `prism tbot reset`, which runs it) logged out of the other cluster's
+  `anthropic` and `openai` apps. It now names prism's cluster, as every
+  other tsh call does.
+- **`prism up --proxy` logs in to the cluster it names.** On a machine set
+  to one cluster, `prism up --proxy <other>` saved the new cluster but
+  still ran `tsh app login` against the old one, so the daemon started
+  on the new cluster without its app logins. The login now goes to the
+  cluster `--proxy` names.
+- **`prism tbot bootstrap` and `prism tbot reset` save the cluster they
+  use.** Following bootstrap's printed steps left prism's config with no
+  proxy, so every `prism up` warned about it, the quota display stayed
+  off, and tsh calls went to whichever cluster your shell last logged in
+  to. `prism tbot reset --proxy <other>` rebuilt the identity on the
+  other cluster but left the config on the old one. Both now save the
+  cluster to the config, and reset's plan says so.
+- **A plain `prism tbot bootstrap` keeps an identity with names of its
+  own.** With names other than the hostname's, such as the ones `prism
+  tbot reset` suggests for a copied machine, bootstrap took them for a
+  changed hostname: it deleted the joined identity, dropped the join
+  secret, switched to the hostname's names, and told you to remove the
+  bot that was working. It now updates such an identity in place, and
+  starts a new one only when you pass a different `--token-name`. If the
+  directory records no machine id, so prism can't tell your own names
+  from a copied machine's, bootstrap stops and asks you to pass
+  `--token-name` either way.
+- **`prism tbot configure` won't read a join secret from the wrong
+  cluster.** On a tbot directory with no cluster recorded, it ran tctl
+  without naming one, so tctl used whichever cluster your shell last
+  logged in to, and prism saved that cluster's secret. prism now refuses
+  to run tctl without a cluster to name.
+- **`prism tbot reset` no longer deletes another machine's bot that has
+  the same name.** prism names a machine's bot after the first part of
+  its hostname, so `devbox.team-a` and `devbox.team-b`, or two VMs called
+  `ubuntu`, both got `prism-bot-devbox` (or `prism-bot-ubuntu`). A reset
+  on one deleted the bot, role and token the other was using, while
+  saying no other machine was touched. Bots that bootstrap or reset
+  create now carry a label made from a hash of the machine's id, and a
+  reset refuses to go ahead when the bot belongs to another machine,
+  telling you to pass names of your own. A machine whose own id can't
+  be read is refused for any labelled bot. On a cluster that asks for
+  MFA on admin actions, reading the bots asks for it too, `--dry-run`
+  included. A bot made before this has no label, so a reset can't tell
+  whose it is and goes ahead as before: **on a machine set up for tbot,
+  run `prism tbot label` once** to label its existing bot. It changes
+  nothing else about the bot, tbot carries on, and it needs a tsh login
+  with rights to update bots, as `prism tbot reset` does. `prism doctor`
+  suggests it until it's done. A bot already labelled, by a reset with
+  this version, say, is just recorded; `prism tbot label --mark-done`
+  records it without asking the cluster.
+- **Setting `quota_limits` no longer hides the input limit.** The setting
+  replaces the output limit, but prism also dropped the assumed input
+  limit, which is usually the one OpenAI runs into. A daily window at 14M
+  input and 0.5M output showed 40% with no setting and 10% after `prism
+  config set quota_limits openai=5M`, the same output limit, and `prism
+  doctor` stopped warning near the limit. The input limit now stays,
+  marked `*` as assumed, since the setting only sets the output one.
+- **The quota counts the end of last month east of UTC.** prism keeps
+  usage in one file per month, named by the UTC month, but picked the
+  files to read by the month in your time zone. Early on the 1st, ahead of
+  UTC, it skipped the previous month's file, so a quota reading that had
+  gone stale was topped up with almost nothing: 5 tokens shown where this
+  machine had sent a million. prism now picks the files by UTC month.
+- **`prism usage` counts from your midnight.** "Today" started at midnight
+  UTC, which in California is 4 pm the day before, and `--week` covered
+  seven days plus part of an eighth. Both now start at midnight in your
+  time zone: today, and today plus the six days before it.
+- **The status line answers fast when the quota reading is old.** Once the
+  last reading was more than 35 minutes old, `prism usage --statusline`
+  and `prism status --json` read and decoded every request this month,
+  twice: 1.6 seconds with 200,000 requests in the month. They now pass
+  over older requests without decoding them and read the month once,
+  which took 70 ms on the same data.
+- **`prism status --json` always prints `limit_source`.** For a quota
+  window with no known limit, the key was left out, though `status --json`
+  promises every key on every run. It is now `null`, like `output_limit`
+  and `used_percent` beside it.
+- **Settings from a newer prism survive an older one.** prism rewrote
+  `config.json` with only the keys it knew, so with two versions on one
+  machine, `prism config set identity tsh` from the older one removed a
+  newer key such as `anthropic_max_effort`. prism now keeps the keys it
+  doesn't know when it saves the config, so from this version on an
+  older build leaves a newer one's settings alone. The file's keys are
+  now in alphabetical order.
+- **`prism usage --statusline` prints its error once.** A request it
+  couldn't answer, such as one for protocol version 2, printed the same
+  error line twice.
 ## [v1.0.0-beta.7] — 2026-12-02
 
 **A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.0. To try
@@ -1377,6 +1655,8 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.0.0-beta.8]: https://github.com/webvictim/prism/compare/v1.0.0-beta.7...v1.0.0-beta.8
+[v0.6.1]: https://github.com/webvictim/prism/compare/v0.6.0...v0.6.1
 [v1.0.0-beta.7]: https://github.com/webvictim/prism/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [v0.6.0]: https://github.com/webvictim/prism/compare/v0.5.0...v0.6.0
 [v1.0.0-beta.6]: https://github.com/webvictim/prism/compare/v1.0.0-beta.5...v1.0.0-beta.6

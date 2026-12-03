@@ -5,11 +5,14 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
-// Windows process-creation flags (from the Win32 API). Defined here to
-// avoid pulling in golang.org/x/sys/windows just for two constants.
+// Windows process-creation flags (from the Win32 API).
 const (
 	detachedProcess        = 0x00000008
 	createNewProcessGroup  = 0x00000200
@@ -48,6 +51,31 @@ func processAlive(pid int) bool {
 		return false
 	}
 	return code == stillActive
+}
+
+// daemonAlive reports whether pid is a running prism. The pid in
+// state.json survives a reboot, and Windows hands pids out again quickly.
+// The image name is all a handle gives, so any prism binary counts.
+func daemonAlive(pid int) bool {
+	if !processAlive(pid) {
+		return false
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n]))), "prism")
+}
+
+// lockFile waits for an exclusive lock on f. Closing f releases it.
+func lockFile(f *os.File) error {
+	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, new(windows.Overlapped))
 }
 
 // signalShutdown asks the process to terminate cleanly. Windows has no

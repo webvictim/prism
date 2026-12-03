@@ -268,13 +268,15 @@ func writeOpencodeConfig(path string, port int, src viaPrismSource, overwrite bo
 	if string(out) == string(orig) {
 		return res, nil
 	}
+	if err := unchangedSince(path, orig); err != nil {
+		return res, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return res, err
 	}
 	if overwrite && len(orig) > 0 {
-		res.Backup = path + ".bak"
-		if err := os.WriteFile(res.Backup, orig, 0o600); err != nil {
-			return res, fmt.Errorf("back up %s: %w", path, err)
+		if res.Backup, err = backupFile(path, orig); err != nil {
+			return res, err
 		}
 	}
 	if err := writeFileAtomic(path, out); err != nil {

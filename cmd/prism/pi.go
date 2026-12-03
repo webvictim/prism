@@ -248,7 +248,12 @@ func preparePiForLaunch(piDir string, port int, routeOwn, offline bool, marker s
 		}
 	}
 
-	return writePiModelsConfig(piDir, port, routeOwn, "", "", via, false)
+	res, err := writePiModelsConfig(piDir, port, routeOwn, "", "", via, false)
+	if errors.Is(err, errChangedMeanwhile) || errors.Is(err, errNotWritten) {
+		fmt.Fprintf(os.Stderr, "prism: not refreshing Pi's models: %v\n", err)
+		return res, nil
+	}
+	return res, err
 }
 
 // piCatalogMaxAge is how often at most a launch refreshes Pi's catalog for
@@ -451,7 +456,7 @@ type piResult struct {
 	Path     string
 	Backup   string
 	Hijacked map[string]int      // Pi's own provider → models repointed
-	Keyed    map[string]bool     // Pi's own provider → its mirror carries prism's key
+	Keyed    map[string]bool     // Pi's own provider → its mirror carries a key, prism's or the user's
 	Added    map[string][]string // prism provider → models added
 	ViaPrism int                 // models under prism's providers afterwards
 }
@@ -460,8 +465,9 @@ type piResult struct {
 // models repointed at prism (narrowed to one id by anthropicModel or
 // openaiModel), plus prism's "via prism" providers when via is set. The
 // mirror of Pi's own models gets prism's dummy key when routeOwn is set
-// or the provider was narrowed to one id, and none otherwise. Its
-// Messages entries also get sendSessionAffinityHeaders, so each Pi
+// or the provider was narrowed to one id, and none otherwise; the rest of
+// the user's entry for the provider, a key of their own included, stays.
+// Its Messages entries also get sendSessionAffinityHeaders, so each Pi
 // session gets a beam of its own (piSetMessagesAffinity).
 //
 // The "via prism" part only adds: each provider's baseUrl, api and apiKey
@@ -506,7 +512,12 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 				// A catalog entry without an api is Pi's built-in Messages.
 				piSetMessagesAffinity(models, piAnthropicMessagesAPI, modelBaseURL, base, piAffinityChoices(previous))
 			}
-			entry := map[string]any{"models": models}
+			// Only models is prism's: the user's own settings there (a key, headers) stay.
+			entry, _ := existing[provider].(map[string]any)
+			if entry == nil {
+				entry = map[string]any{}
+			}
+			entry["models"] = models
 			// Pi hides a provider's models when it has no key, and with
 			// one it lists the provider's whole catalog, most of which the
 			// cluster doesn't serve. So the mirror gets prism's dummy key
@@ -515,8 +526,16 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 			// lists these models, and they then go through prism instead
 			// of to the vendor. The router strips the key — the tunnel uses
 			// mTLS.
+			// Pi skips a key that isn't a string or expands to nothing.
+			usable := func() bool { k, _ := entry["apiKey"].(string); return os.ExpandEnv(k) != "" }
 			if routeOwn || only[provider] != "" {
-				entry["apiKey"] = "teleport"
+				if !usable() { // a key of the user's stays theirs
+					entry["apiKey"] = "teleport"
+				}
+			} else if entry["apiKey"] == "teleport" {
+				delete(entry, "apiKey") // an earlier prism's
+			}
+			if usable() {
 				res.Keyed[provider] = true
 			}
 			providers[provider] = entry
@@ -554,17 +573,19 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 	if string(data) == string(orig) {
 		return res, nil
 	}
+	if err := unchangedSince(res.Path, orig); err != nil {
+		return res, err
+	}
 	if err := os.MkdirAll(piDir, 0o755); err != nil {
 		return res, err
 	}
 	if overwrite && len(orig) > 0 {
-		res.Backup = res.Path + ".bak"
-		if err := os.WriteFile(res.Backup, orig, 0o600); err != nil {
-			return res, fmt.Errorf("back up %s: %w", res.Path, err)
+		if res.Backup, err = backupFile(res.Path, orig); err != nil {
+			return res, err
 		}
 	}
 	if err := writeFileAtomic(res.Path, data); err != nil {
-		return res, err
+		return res, fmt.Errorf("%w %s: %w", errNotWritten, res.Path, err)
 	}
 	return res, nil
 }
@@ -855,8 +876,12 @@ func piSetCompatBool(entry map[string]any, key string, value bool) {
 
 // writeFileAtomic replaces a tool's config file atomically, keeping its
 // permissions, so an interrupted launch can't leave the tool's whole
-// configuration truncated.
+// configuration truncated. A symlinked file is written through the link.
 func writeFileAtomic(path string, data []byte) error {
+	// Renaming onto the link would replace it, detaching a dotfiles-managed config.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
@@ -888,6 +913,49 @@ func writeFileAtomic(path string, data []byte) error {
 // piAnthropicMessagesAPI is Pi's models.json API identifier for Anthropic
 // Messages. It selects the request format, not a provider or a model.
 const piAnthropicMessagesAPI = "anthropic-messages"
+
+// backupFile saves orig beside path, as path.bak or, when that is taken, a
+// timestamped name: an earlier backup may be the only copy of what an
+// --overwrite removed.
+func backupFile(path string, orig []byte) (string, error) {
+	backup := path + ".bak"
+	f, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		backup = path + ".bak-" + time.Now().Format("20060102-150405")
+		f, err = os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	}
+	if err == nil {
+		_, err = f.Write(orig)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("back up %s: %w", path, err)
+	}
+	return backup, nil
+}
+
+// errChangedMeanwhile means a config file changed after prism read it.
+// Asking the gateway about new models can take minutes, and writing then
+// would throw the change away.
+var errChangedMeanwhile = errors.New("changed while prism was asking the gateway about new models, so prism left it alone; the next run adds them")
+
+// errNotWritten is a config file prism couldn't write, such as one linked
+// into a read-only directory.
+var errNotWritten = errors.New("couldn't write")
+
+// unchangedSince returns errChangedMeanwhile unless path still holds orig.
+func unchangedSince(path string, orig []byte) error {
+	now, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if !bytes.Equal(now, orig) {
+		return fmt.Errorf("%s %w", path, errChangedMeanwhile)
+	}
+	return nil
+}
 
 // Pi's provider keys. Only these two are tunnelled; any other provider in
 // Pi's registry is left pointing at its own endpoint.

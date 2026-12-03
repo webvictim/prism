@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -80,7 +83,7 @@ func TestRouting(t *testing.T) {
 
 	for _, tt := range tests {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", tt.path, nil)
+		req := localRequest("GET", tt.path, nil)
 		svc.server.Handler.ServeHTTP(rec, req)
 
 		got := rec.Header().Get("X-Backend")
@@ -127,7 +130,7 @@ func TestChatCompletionsRouting(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			req := httptest.NewRequest("POST", "/v1/chat/completions",
+			req := localRequest("POST", "/v1/chat/completions",
 				strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
 			req.Header.Set("Content-Type", "application/json")
 			svc.server.Handler.ServeHTTP(httptest.NewRecorder(), req)
@@ -157,7 +160,7 @@ func TestHelloAnsweredLocally(t *testing.T) {
 	}
 	for _, method := range []string{"HEAD", "GET"} {
 		rec := httptest.NewRecorder()
-		svc.server.Handler.ServeHTTP(rec, httptest.NewRequest(method, "/api/hello", nil))
+		svc.server.Handler.ServeHTTP(rec, httptest.NewRequest(method, "http://127.0.0.1:9999/api/hello", nil))
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("%s status = %d, want 404 (what the gateway answers)", method, rec.Code)
 		}
@@ -185,7 +188,7 @@ func TestChatCompletionsRejectsGET(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	svc.server.Handler.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/chat/completions", nil))
+	svc.server.Handler.ServeHTTP(rec, localRequest("GET", "/v1/chat/completions", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want 405", rec.Code)
 	}
@@ -224,7 +227,7 @@ func TestProxyHandlerDispatch(t *testing.T) {
 
 	// CONNECT goes to the proxy handler.
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodConnect, "//example.com:443", nil)
+	req = localRequest(http.MethodConnect, "//example.com:443", nil)
 	req.URL = &url.URL{Host: "example.com:443"}
 	req.Host = "example.com:443"
 	svc.server.Handler.ServeHTTP(rec, req)
@@ -234,7 +237,7 @@ func TestProxyHandlerDispatch(t *testing.T) {
 
 	// Ordinary origin-form request still path-dispatches.
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest("POST", "/v1/messages", nil)
+	req = localRequest("POST", "/v1/messages", nil)
 	svc.server.Handler.ServeHTTP(rec, req)
 	if got := rec.Header().Get("X-Backend"); got != "path-dispatch" {
 		t.Errorf("origin-form request routed to %q, want path-dispatch", got)
@@ -242,6 +245,129 @@ func TestProxyHandlerDispatch(t *testing.T) {
 
 	if len(proxied) != 2 {
 		t.Errorf("proxy handler saw %d requests, want 2: %v", len(proxied), proxied)
+	}
+}
+
+// A burst of concurrent requests reuses tunnel connections instead of
+// opening most of them anew (2 idle per host kept 60 requests at ~52).
+func TestTunnelConnectionsAreReused(t *testing.T) {
+	var conns atomic.Int64
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	backend.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	backend.Start()
+	defer backend.Close()
+	port := portFromURL(t, backend.URL)
+	svc, err := New(Config{ListenPort: 9999, AnthropicPort: port, OpenAIPort: port, Logger: log.New(io.Discard, "", 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(svc.server.Handler)
+	defer front.Close()
+	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 100}}
+	for wave := 0; wave < 3; wave++ {
+		var wg sync.WaitGroup
+		for i := 0; i < 20; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if resp, err := client.Get(front.URL + "/v1/messages"); err == nil {
+					_, _ = io.Copy(io.Discard, resp.Body)
+					resp.Body.Close()
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	if n := conns.Load(); n > 35 {
+		t.Errorf("60 requests in 3 waves of 20 opened %d tunnel connections, want at most 35", n)
+	}
+}
+
+// localRequest is httptest.NewRequest with the Host a local client sends.
+func localRequest(method, target string, body io.Reader) *http.Request {
+	r := httptest.NewRequest(method, target, body)
+	r.Host = "127.0.0.1:7331"
+	return r
+}
+
+// A DNS-rebound web page arrives with its own Host, and a cross-origin
+// page's text/plain POST carries its Origin; neither may reach the
+// gateway, and each refusal is logged. Local names in any spelling, and
+// requests with no Origin (SDKs, CLIs), still pass.
+func TestForeignHostIsRefused(t *testing.T) {
+	var hits atomic.Int64
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer backend.Close()
+	port := portFromURL(t, backend.URL)
+	var logs bytes.Buffer
+	svc, err := New(Config{ListenPort: 9999, AnthropicPort: port, OpenAIPort: port, Logger: log.New(&logs, "", 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		host, origin string
+		want         int
+	}{
+		{"evil.example:7331", "", http.StatusForbidden},
+		{"127.0.0.1:7331", "http://evil.example", http.StatusForbidden},
+		{"127.0.0.1:7331", "null", http.StatusForbidden},
+		{"127.0.0.1:7331", "", http.StatusOK},
+		{"localhost:7331", "", http.StatusOK},
+		{"LOCALHOST:7331", "", http.StatusOK},
+		{"[::1]:7331", "", http.StatusOK},
+		{"localhost", "", http.StatusOK},
+		{"host.docker.internal:7331", "", http.StatusOK},
+		{"host.lima.internal:7331", "", http.StatusOK},
+		{"host.containers.internal:7331", "", http.StatusOK},
+		{"host.orb.internal:7331", "", http.StatusOK},
+		{"127.0.0.1:7331", "http://localhost:3000", http.StatusOK},
+	} {
+		logs.Reset()
+		req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{}`))
+		req.Host = tt.host
+		if tt.origin != "" {
+			req.Header.Set("Origin", tt.origin)
+		}
+		rec := httptest.NewRecorder()
+		svc.server.Handler.ServeHTTP(rec, req)
+		if rec.Code != tt.want {
+			t.Errorf("Host %s Origin %q: status %d, want %d", tt.host, tt.origin, rec.Code, tt.want)
+		}
+		if refused := strings.Contains(logs.String(), "router: refused POST /v1/messages"); refused != (tt.want == http.StatusForbidden) {
+			t.Errorf("Host %s Origin %q: log = %q", tt.host, tt.origin, logs.String())
+		}
+	}
+	if hits.Load() != 10 {
+		t.Errorf("gateway saw %d requests, want 10", hits.Load())
+	}
+}
+
+// router_allowed_hosts adds names on top of the built-in ones, in any
+// case and on any port, and nothing else gets through with them.
+func TestAllowedHostsAddToLocalHosts(t *testing.T) {
+	SetAllowedHosts([]string{" MyVM.local ", "192.168.5.2", "[fd00::1]", ""})
+	t.Cleanup(func() { SetAllowedHosts(nil) })
+	for host, want := range map[string]bool{
+		"myvm.local:7331":   true,
+		"MYVM.LOCAL":        true,
+		"192.168.5.2:7331":  true,
+		"[fd00::1]:7331":    true,
+		"127.0.0.1:7331":    true,
+		"other.local:7331":  false,
+		"evil.example:7331": false,
+		":7331":             false,
+	} {
+		if got := isLocalHost(host); got != want {
+			t.Errorf("isLocalHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+	SetAllowedHosts(nil)
+	if isLocalHost("myvm.local:7331") {
+		t.Error("myvm.local still allowed after the list was cleared")
 	}
 }
 
@@ -288,7 +414,7 @@ func TestRequestLogAnnotatesTranslatedPath(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req := httptest.NewRequest("POST", "/v1/chat/completions",
+			req := localRequest("POST", "/v1/chat/completions",
 				strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
 			req.Header.Set("Content-Type", "application/json")
 			svc.server.Handler.ServeHTTP(httptest.NewRecorder(), req)
@@ -313,7 +439,7 @@ func TestNewProxyErrorHandler(t *testing.T) {
 	t.Run("client canceled", func(t *testing.T) {
 		buf.Reset()
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		r := localRequest(http.MethodPost, "/v1/messages", nil)
 
 		rp.ErrorHandler(w, r, context.Canceled)
 
@@ -330,7 +456,7 @@ func TestNewProxyErrorHandler(t *testing.T) {
 	t.Run("wrapped context.Canceled", func(t *testing.T) {
 		buf.Reset()
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		r := localRequest(http.MethodPost, "/v1/messages", nil)
 
 		rp.ErrorHandler(w, r, fmt.Errorf("dial: %w", context.Canceled))
 
@@ -342,7 +468,7 @@ func TestNewProxyErrorHandler(t *testing.T) {
 	t.Run("real upstream failure still 502s", func(t *testing.T) {
 		buf.Reset()
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		r := localRequest(http.MethodPost, "/v1/messages", nil)
 
 		rp.ErrorHandler(w, r, errors.New("connection refused"))
 

@@ -62,17 +62,21 @@ func TestResolve(t *testing.T) {
 		app    string
 		w      Window
 		want   uint64
+		wantIn uint64
 		source string
 	}{
-		{"daily default", "anthropic", daily, DefaultDailyOutput, SourceDefault},
-		{"lifetime default", "anthropic", life, DefaultLifetimeOutput, SourceDefault},
-		{"no default for weekly", "anthropic", weekly, 0, ""},
-		{"config wins over default", "openai", daily, 1_000_000, SourceConfig},
-		{"config covers any interval", "openai", weekly, 1_000_000, SourceConfig},
+		{"daily default", "anthropic", daily, DefaultDailyOutput, DefaultDailyInput, SourceDefault},
+		{"lifetime default", "anthropic", life, DefaultLifetimeOutput, DefaultLifetimeInput, SourceDefault},
+		{"no default for weekly", "anthropic", weekly, 0, 0, ""},
+		// The override is an output limit: input, which usually binds for
+		// OpenAI, keeps its default.
+		{"config wins over default", "openai", daily, 1_000_000, DefaultDailyInput, SourceConfig},
+		{"config keeps lifetime input", "openai", life, 1_000_000, DefaultLifetimeInput, SourceConfig},
+		{"config covers any interval", "openai", weekly, 1_000_000, 0, SourceConfig},
 	} {
 		got := Resolve(tc.app, tc.w, over, nil)
-		if got.OutputTokens != tc.want || got.Source != tc.source {
-			t.Errorf("%s: got %+v, want %d from %q", tc.name, got, tc.want, tc.source)
+		if got.OutputTokens != tc.want || got.InputTokens != tc.wantIn || got.Source != tc.source {
+			t.Errorf("%s: got %+v, want %d output, %d input from %q", tc.name, got, tc.want, tc.wantIn, tc.source)
 		}
 	}
 }
@@ -94,7 +98,7 @@ func TestResolveClusterLimits(t *testing.T) {
 	if got := Resolve("anthropic", daily, nil, cluster); got.OutputTokens != 4e6 || got.InputTokens != 35e6 || got.Source != SourceCluster {
 		t.Errorf("cluster limit not used: %+v", got)
 	}
-	if got := Resolve("anthropic", daily, map[string]uint64{"anthropic": 1e6}, cluster); got.OutputTokens != 1e6 || got.Source != SourceConfig {
+	if got := Resolve("anthropic", daily, map[string]uint64{"anthropic": 1e6}, cluster); got.OutputTokens != 1e6 || got.Source != SourceConfig || got.InputTokens != 35e6 || got.InputSource != SourceCluster {
 		t.Errorf("the config override must win: %+v", got)
 	}
 	// Another interval, or another app, falls back to the defaults.

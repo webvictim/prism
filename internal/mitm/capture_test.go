@@ -219,6 +219,43 @@ func TestForwardProxyLogsOneCombinedLine(t *testing.T) {
 	}
 }
 
+// A request the scrubbing answers itself still gets its log line, as it
+// does on the router.
+func TestForwardProxyLogsItsOwnRejection(t *testing.T) {
+	lw := &logWriter{}
+	send, _ := mitmUsageHarness(t, lw, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("request reached the tunnel")
+	})
+	send(`{"model":"m","messages":[],"output_config":{"format":{"type":"json_schema"}}}`)
+
+	if got := lw.String(); !strings.Contains(got, "POST /v1/messages 400") {
+		t.Errorf("no request line for the 400; log was:\n%s", got)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The forward proxy reaches the tunnel through the Transport it is given,
+// which the daemon shares with the router so idle connections are reused.
+func TestForwardProxyUsesItsTransport(t *testing.T) {
+	tunnel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer tunnel.Close()
+	var port int
+	fmt.Sscanf(tunnel.URL, "http://127.0.0.1:%d", &port)
+	var used atomic.Bool
+	h := &Handler{AnthropicPort: port, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		used.Store(true)
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "https://api.anthropic.com/v1/messages", strings.NewReader("{}")))
+	if rec.Code != http.StatusOK || !used.Load() {
+		t.Errorf("status %d, transport used %v; want 200 through the given transport", rec.Code, used.Load())
+	}
+}
+
 // A request the forward proxy sends to the tunnel counts as in flight
 // while it is served, so an upgrade restart waits for it too.
 func TestForwardProxyCountsInFlight(t *testing.T) {

@@ -23,6 +23,22 @@ func processAlive(pid int) bool {
 	return p.Signal(syscall.Signal(0)) == nil
 }
 
+// daemonAlive reports whether pid is a running prism daemon. The pid in
+// state.json survives a reboot, when it can belong to any process.
+func daemonAlive(pid int) bool {
+	if !processAlive(pid) {
+		return false
+	}
+	cmdline, err := processCommand(pid)
+	// Without ps there is no telling, so trust the pid as prism always did.
+	return err != nil || isPrismDaemon(cmdline)
+}
+
+// lockFile waits for an exclusive lock on f. Closing f releases it.
+func lockFile(f *os.File) error {
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+}
+
 // signalShutdown asks the process to terminate cleanly (SIGTERM on Unix).
 func signalShutdown(p *os.Process) error {
 	return p.Signal(syscall.SIGTERM)

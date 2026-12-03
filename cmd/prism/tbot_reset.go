@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -44,7 +45,7 @@ func cmdTbotReset(args []string) error {
 
 	fs := flag.NewFlagSet("tbot reset", flag.ExitOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot, or the configured tbot.dir)")
-	proxy := fs.String("proxy", "", "Teleport proxy host:port (default from `tsh status`, else the current sidecar)")
+	proxy := fs.String("proxy", "", "Teleport proxy host:port (default: prism's config, then the tbot directory's saved config, then `tsh status`)")
 	tokenName := fs.String("token-name", names.Token, "name for the join token resource")
 	roleName := fs.String("role-name", names.Role, "name for the bot's role resource")
 	botName := fs.String("bot-name", names.Bot, "name for the bot resource")
@@ -105,6 +106,15 @@ func cmdTbotReset(args []string) error {
 
 	currentMachine, machineErr := machineid.Current()
 
+	// The names come from the first part of the hostname, so two machines
+	// can share them. The bot's label says which machine it was made for.
+	owner, err := botMachine(resolvedProxy, want.Bot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "prism tbot reset: could not read the cluster's bots (%v), so it can't check which machine bot/%s was made for.\n", err, want.Bot)
+	} else if problem := foreignBot(want, owner, currentMachine); problem != "" {
+		return fmt.Errorf("cannot reset tbot yet:\n%s", problem)
+	}
+
 	fmt.Fprintln(os.Stderr, "prism tbot reset: tctl, tbot and your Teleport login all check out.")
 	fmt.Fprint(os.Stderr, resetPlan(resolvedDir, resolvedProxy, proxyFrom, want, existing, clearLocks))
 	if *dryRun {
@@ -112,7 +122,7 @@ func cmdTbotReset(args []string) error {
 		return nil
 	}
 	if !*yes {
-		if err := confirmReset(os.Stdin, os.Stderr, interactive(os.Stdin)); err != nil {
+		if err := confirmReset(os.Stdin, os.Stderr, isTerminal(os.Stdin)); err != nil {
 			return err
 		}
 	}
@@ -163,7 +173,7 @@ func cmdTbotReset(args []string) error {
 		{"rm", "token/" + want.Token},
 		{"rm", "role/" + want.Role},
 	} {
-		label := strings.Join(rm[len(rm)-1:], "")
+		label := rm[len(rm)-1]
 		if _, err := runTctl(resolvedProxy, rm...); err != nil {
 			fmt.Fprintf(os.Stderr, "      %s: not removed (%v) — carrying on\n", label, err)
 			continue
@@ -184,7 +194,7 @@ func cmdTbotReset(args []string) error {
 
 	// 4. Recreate the cluster resources from prism's own templates.
 	step.begin("creating role, bot and token in the cluster")
-	paths, err := writeResourceYAML(resolvedDir, want)
+	paths, err := writeResourceYAML(resolvedDir, want, currentMachine)
 	if err != nil {
 		return step.fail(err)
 	}
@@ -214,6 +224,7 @@ func cmdTbotReset(args []string) error {
 		BotName:            want.Bot,
 		RegistrationSecret: secret,
 		MachineID:          currentMachine,
+		BotLabel:           tbot.MachineHash(currentMachine),
 	}
 	if err := tbot.SaveSidecar(resolvedDir, sidecar); err != nil {
 		return step.fail(err)
@@ -227,11 +238,11 @@ func cmdTbotReset(args []string) error {
 	}
 	cfg.Identity = state.IdentitySourceTbot
 	cfg.TbotDir = resolvedDir
-	if cfg.Proxy == "" {
-		// Without this `prism up` warns that no proxy is configured,
-		// and a later switch to tsh mode has nothing to log in to. The
-		// address is already in hand, so leaving it unset is just a
-		// loose end for the user to trip over.
+	// The cluster the identity now lives on. It differs from the config
+	// only when --proxy named another one, and then the config follows,
+	// keeping its spelling when it names the same cluster (quota.json
+	// matches it exactly).
+	if withDefaultPort(cfg.Proxy) != withDefaultPort(resolvedProxy) {
 		cfg.Proxy = resolvedProxy
 	}
 	if err := config.Save(cfg); err != nil {
@@ -342,6 +353,50 @@ func resetPreflight(proxy string, want tbot.Names, existing *tbot.SidecarConfig)
 	return problems
 }
 
+// foreignBot explains why a reset on the machine whose id is current
+// mustn't delete want.Bot, labelled owner, or returns "". With no
+// readable id, a labelled bot can't be shown to be this machine's.
+func foreignBot(want tbot.Names, owner, current string) string {
+	mine := tbot.MachineHash(current)
+	if owner == "" || owner == mine {
+		return ""
+	}
+	why := "was made for another machine with the same names"
+	if mine == "" {
+		why = "was made for a machine, and this one has no readable machine id to compare"
+	}
+	return fmt.Sprintf("  - bot/%s %s, so a reset could delete the bot\n"+
+		"    another machine is using. Machines get the same names when their hostnames start the same (%s).\n"+
+		"    Give this machine names of its own:\n\n"+
+		"      prism tbot reset --bot-name prism-bot-<something> --role-name prism-bot-role-<something> --token-name prism-bot-token-<something>\n\n"+
+		"    If no other machine uses that bot any more, remove it first (`tctl bots rm %s`) and run this again.",
+		want.Bot, why, want.Host(), want.Bot)
+}
+
+// botMachine reads the tbot.MachineLabel of bot/name in the cluster: ""
+// when there is no such bot, or it was made before prism labelled bots.
+func botMachine(proxy, name string) (string, error) {
+	out, err := captureTctl(proxy, "get", "bots", "--format=json")
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return "", err
+	}
+	var bots []struct {
+		Metadata struct {
+			Name   string            `json:"name"`
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(out, &bots); err != nil {
+		return "", fmt.Errorf("parse tctl's bot list: %w", err)
+	}
+	for _, b := range bots {
+		if b.Metadata.Name == name {
+			return b.Metadata.Labels[tbot.MachineLabel], nil
+		}
+	}
+	return "", nil
+}
+
 // resetPlan is the "here is what I am about to do" block. It is spelled
 // out in full because the destructive half of a reset happens in
 // someone else's cluster, and they should be able to read it back to
@@ -364,10 +419,10 @@ explicitly — your current login context is not consulted:
 On this machine, in %s:
   delete  storage/ (the joined identity), tsh-identity/, .prism-tbot.json,
           tbot.yaml, role.yaml, bot.yaml, token.yaml
-  write   a fresh set, and set identity=tbot
+  write   a fresh set, and set identity=tbot and proxy=%s
 
 Then it restarts prism and sends one request through it to check.
-`, proxy, from, lockLines.String(), want.Bot, want.Role, want.Token, dir)
+`, proxy, from, lockLines.String(), want.Bot, want.Role, want.Token, dir, proxy)
 
 	if len(locks) > 0 {
 		fmt.Fprintf(&b, `
@@ -380,7 +435,7 @@ Note: Teleport locked token/%s after a certificate generation
 
 	// Changing clusters is a different operation from repairing one,
 	// and the only visible difference is this line.
-	if existing != nil && existing.ProxyServer != "" && existing.ProxyServer != proxy {
+	if existing != nil && existing.ProxyServer != "" && withDefaultPort(existing.ProxyServer) != withDefaultPort(proxy) {
 		fmt.Fprintf(&b, `
 Note: this machine's tbot currently uses
           %s
@@ -400,10 +455,6 @@ above and will be left alone. Only %s is touched.
 	b.WriteString("\nAny other machine's resources are untouched — everything above is scoped to this hostname.\n")
 	return b.String()
 }
-
-// interactive reports whether stdin is a terminal, i.e. whether there
-// is anybody there to answer a prompt.
-func interactive(in *os.File) bool { return isTerminal(in) }
 
 // isTerminal reports whether f is a terminal rather than a pipe or file.
 func isTerminal(f *os.File) bool {

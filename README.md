@@ -774,8 +774,9 @@ your edits, except that Pi entries get the two `compat` flags described
 below (and an explicit `sendSessionAffinityHeaders` of yours is kept).
 OpenCode's config is edited in place, so your comments and the rest
 of the file survive. `--overwrite` instead replaces every provider in the
-file with prism's alone, after copying the file to `<file>.bak`; settings
-outside the provider block are kept.
+file with prism's alone, after copying the file to `<file>.bak` (or to
+`<file>.bak-<date>-<time>` if a `.bak` is already there, so an earlier
+backup is never replaced); settings outside the provider block are kept.
 
 `prism opencode` and `prism pi` do the additive refresh on every launch,
 from the daemon's cached model list so a launch never waits on the
@@ -951,10 +952,11 @@ Two limitations worth knowing:
 | `prism beam status\|link [--pr]\|end\|test\|start` | The beams recording your sessions in Beams: what's running, the PR section, ending them, proving the path works; see [Recording sessions in Teleport Beams](#recording-sessions-in-teleport-beams). |
 | `prism login [--ttl <min>]` | `tsh login` to prism's cluster for as long as your roles allow — the login beams need. |
 | `prism setup beams [--auto-login]` | The one-time switch to recording every session in Beams, for a machine set up for tbot. |
-| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_max_effort, anthropic_test_model, openai_test_model, beam_mode, beam_scope, beam_max, beam_auto_login, beam_roles, quota_limits, statusline_auto, statusline_beam, auto_restart, pi_route_own_models). |
+| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_max_effort, anthropic_test_model, openai_test_model, beam_mode, beam_scope, beam_max, beam_auto_login, beam_roles, quota_limits, statusline_auto, statusline_beam, auto_restart, pi_route_own_models, router_allowed_hosts). |
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |
 | `prism tbot status` | Validate the tbot working directory. |
+| `prism tbot label [--dry-run\|--mark-done]` | Label this machine's existing bot in the cluster with the machine it was made for, so a reset on another machine with the same short hostname won't delete it. Once per machine; bots made by bootstrap or reset are labelled already. `--mark-done` records a bot labelled already without asking the cluster. |
 | `prism tbot reset [--yes\|--dry-run]` | Rebuild this machine's Machine ID identity from scratch: delete and recreate its bot, role and token in the cluster, clear the local tbot state, restart prism and check that inference works. |
 | `prism install` | Install as a system service (Linux systemd / macOS LaunchAgent). |
 | `prism uninstall` | Remove the system service. |
@@ -1168,6 +1170,22 @@ The bot's role doesn't grant access to the cluster's LLM apps. Re-run
 
 ```bash
 tctl create -f ~/.config/prism/tbot/role.yaml
+```
+
+### `prism: refused Host "…"` (403)
+
+The router takes no key, so it serves only requests addressed to this
+machine: `127.0.0.1`, `localhost`, `::1`, and the names Docker,
+OrbStack, Podman and Lima give their guests for the host
+(`host.docker.internal`, `host.orb.internal`,
+`host.containers.internal`, `host.lima.internal`). That keeps web
+pages from using it. A request sent by a web page from another origin,
+including `Origin: null`, is refused too. If you reach the router by
+another name or an address, allow it, then restart the daemon:
+
+```bash
+prism config set router_allowed_hosts 192.168.5.2,myvm.local
+prism down && prism up
 ```
 
 ### `tbot: too many levels of symbolic links`

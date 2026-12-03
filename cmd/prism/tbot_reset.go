@@ -434,7 +434,7 @@ Note: Teleport locked token/%s after a certificate generation
 
 	// Changing clusters is a different operation from repairing one,
 	// and the only visible difference is this line.
-	if existing != nil && existing.ProxyServer != "" && existing.ProxyServer != proxy {
+	if existing != nil && existing.ProxyServer != "" && withDefaultPort(existing.ProxyServer) != withDefaultPort(proxy) {
 		fmt.Fprintf(&b, `
 Note: this machine's tbot currently uses
           %s

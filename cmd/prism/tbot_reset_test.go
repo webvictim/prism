@@ -306,6 +306,28 @@ func TestResetSavesTheClusterItRebuiltOn(t *testing.T) {
 	}
 }
 
+// `--proxy host` on a config holding host:443 is the same cluster: the
+// config keeps its spelling, which quota.json is matched against, and
+// the next reset's plan doesn't call the sidecar's spelling a move.
+func TestResetKeepsTheProxySpelling(t *testing.T) {
+	want := tbot.NamesForHost("laptop")
+	root, _ := fakeTeleport(t, tctlAnswersReset(want))
+	dir := filepath.Join(root, "tbot")
+	if err := config.Save(&config.Config{Proxy: "a.example.com:443"}); err != nil {
+		t.Fatal(err)
+	}
+	runResetToStep7(t, "--dir", dir, "--proxy", "a.example.com",
+		"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token)
+	cfg, _ := config.Load()
+	if cfg == nil || cfg.Proxy != "a.example.com:443" {
+		t.Fatalf("config now %+v, want proxy a.example.com:443 kept", cfg)
+	}
+	sc, _ := tbot.LoadSidecar(dir)
+	if plan := resetPlan(dir, cfg.Proxy, proxyFromConfig, want, sc, nil); strings.Contains(plan, "moves it to") {
+		t.Errorf("the next reset's plan claims a cluster move:\n%s", plan)
+	}
+}
+
 // Two machines with the same short hostname get the same names, so a
 // reset on one would delete the bot the other is using. The bot's
 // machine label tells them apart; a bot without one predates the label

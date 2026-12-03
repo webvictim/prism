@@ -6,6 +6,48 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [Unreleased]
+
+### Fixed
+
+- **Setting `quota_limits` no longer hides the input limit.** The setting
+  replaces the output limit, but prism also dropped the assumed input
+  limit, which is usually the one OpenAI runs into. A daily window at 14M
+  input and 0.5M output showed 40% with no setting and 10% after `prism
+  config set quota_limits openai=5M`, the same output limit, and `prism
+  doctor` stopped warning near the limit. The input limit now stays,
+  marked `*` as assumed, since the setting only sets the output one.
+- **The quota counts the end of last month east of UTC.** prism keeps
+  usage in one file per month, named by the UTC month, but picked the
+  files to read by the month in your time zone. Early on the 1st, ahead of
+  UTC, it skipped the previous month's file, so a quota reading that had
+  gone stale was topped up with almost nothing: 5 tokens shown where this
+  machine had sent a million. prism now picks the files by UTC month.
+- **`prism usage` counts from your midnight.** "Today" started at midnight
+  UTC, which in California is 4 pm the day before, and `--week` covered
+  seven days plus part of an eighth. Both now start at midnight in your
+  time zone: today, and today plus the six days before it.
+- **The status line answers fast when the quota reading is old.** Once the
+  last reading was more than 35 minutes old, `prism usage --statusline`
+  and `prism status --json` read and decoded every request this month,
+  twice: 1.6 seconds with 200,000 requests in the month. They now pass
+  over older requests without decoding them and read the month once,
+  which took 70 ms on the same data.
+- **`prism status --json` always prints `limit_source`.** For a quota
+  window with no known limit, the key was left out, though `status --json`
+  promises every key on every run. It is now `null`, like `output_limit`
+  and `used_percent` beside it.
+- **Settings from a newer prism survive an older one.** prism rewrote
+  `config.json` with only the keys it knew, so with two versions on one
+  machine, `prism config set identity tsh` from the older one removed a
+  newer key such as `anthropic_max_effort`. prism now keeps the keys it
+  doesn't know when it saves the config, so from this version on an
+  older build leaves a newer one's settings alone. The file's keys are
+  now in alphabetical order.
+- **`prism usage --statusline` prints its error once.** A request it
+  couldn't answer, such as one for protocol version 2, printed the same
+  error line twice.
+
 ## [v0.6.0] — 2026-12-02
 
 Upgrade with `brew upgrade prism`, then `prism down && prism up` once.
@@ -166,43 +208,6 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
-- **Setting `quota_limits` no longer hides the input limit.** The setting
-  replaces the output limit, but prism also dropped the assumed input
-  limit, which is usually the one OpenAI runs into. A daily window at 14M
-  input and 0.5M output showed 40% with no setting and 10% after `prism
-  config set quota_limits openai=5M`, the same output limit, and `prism
-  doctor` stopped warning near the limit. The input limit now stays,
-  marked `*` as assumed, since the setting only sets the output one.
-- **The quota counts the end of last month east of UTC.** prism keeps
-  usage in one file per month, named by the UTC month, but picked the
-  files to read by the month in your time zone. Early on the 1st, ahead of
-  UTC, it skipped the previous month's file, so a quota reading that had
-  gone stale was topped up with almost nothing: 5 tokens shown where this
-  machine had sent a million. prism now picks the files by UTC month.
-- **`prism usage` counts from your midnight.** "Today" started at midnight
-  UTC, which in California is 4 pm the day before, and `--week` covered
-  seven days plus part of an eighth. Both now start at midnight in your
-  time zone: today, and today plus the six days before it.
-- **The status line answers fast when the quota reading is old.** Once the
-  last reading was more than 35 minutes old, `prism usage --statusline`
-  and `prism status --json` read and decoded every request this month,
-  twice: 1.6 seconds with 200,000 requests in the month. They now pass
-  over older requests without decoding them and read the month once,
-  which took 70 ms on the same data.
-- **`prism status --json` always prints `limit_source`.** For a quota
-  window with no known limit, the key was left out, though `status --json`
-  promises every key on every run. It is now `null`, like `output_limit`
-  and `used_percent` beside it.
-- **Settings from a newer prism survive an older one.** prism rewrote
-  `config.json` with only the keys it knew, so with two versions on one
-  machine, `prism config set identity tsh` from the older one removed a
-  newer key such as `anthropic_max_effort`. prism now keeps the keys it
-  doesn't know when it saves the config, so from this version on an
-  older build leaves a newer one's settings alone. The file's keys are
-  now in alphabetical order.
-- **`prism usage --statusline` prints its error once.** A request it
-  couldn't answer, such as one for protocol version 2, printed the same
-  error line twice.
 
 ## [v0.5.0] — 2026-11-23
 

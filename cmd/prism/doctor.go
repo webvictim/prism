@@ -698,7 +698,7 @@ func tbotProcesses() (map[int]string, error) {
 	if len(pids) == 0 {
 		return nil, nil
 	}
-	out, err = exec.Command("ps", "-o", "pid=,command=", "-p", strings.Join(pids, ",")).Output()
+	out, err = exec.Command("ps", "-ww", "-o", "pid=,command=", "-p", strings.Join(pids, ",")).Output()
 	if err != nil {
 		return nil, err
 	}

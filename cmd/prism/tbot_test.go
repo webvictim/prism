@@ -33,10 +33,13 @@ func TestBootstrapKeepsAWorkingIdentityWithCustomNames(t *testing.T) {
 	root, _ := fakeTeleport(t, "")
 	dir := filepath.Join(root, "tbot")
 	bkpState := filepath.Join(tbot.StorageDirPath(dir), "bkp_state")
-	id, _ := machineid.Current()
+	id, err := machineid.Current()
+	if err != nil {
+		t.Skipf("no machine id on this platform: %v", err)
+	}
 	custom := tbot.SidecarConfig{ProxyServer: "a.example.com:443", TokenName: "prism-bot-token-custom",
 		RoleName: "prism-bot-role-custom", BotName: "prism-bot-custom", RegistrationSecret: "s3cret", MachineID: id}
-	seed := func() {
+	seed := func(machineID string) {
 		t.Helper()
 		if err := os.MkdirAll(tbot.StorageDirPath(dir), 0o700); err != nil {
 			t.Fatal(err)
@@ -45,12 +48,13 @@ func TestBootstrapKeepsAWorkingIdentityWithCustomNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		sc := custom
+		sc.MachineID = machineID
 		if err := tbot.SaveSidecar(dir, &sc); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	seed()
+	seed(id)
 	if err := cmdTbotBootstrap([]string{"--dir", dir}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +65,17 @@ func TestBootstrapKeepsAWorkingIdentityWithCustomNames(t *testing.T) {
 		t.Errorf("sidecar now %+v, want the custom identity kept", sc)
 	}
 
-	seed()
+	// With no machine id recorded it may be a renamed clone, which needs
+	// a bot of its own.
+	seed("")
+	if err := cmdTbotBootstrap([]string{"--dir", dir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(bkpState); err == nil {
+		t.Error("an unbound identity kept another hostname's names")
+	}
+
+	seed(id)
 	if err := cmdTbotBootstrap([]string{"--dir", dir, "--token-name", "prism-bot-token-new"}); err != nil {
 		t.Fatal(err)
 	}

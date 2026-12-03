@@ -131,11 +131,11 @@ func cmdTbotBootstrap(args []string) error {
 	currentMachine, _ := machineid.Current()
 	cloned := isUpdate && currentMachine != "" &&
 		existingSidecar.MachineID != "" && existingSidecar.MachineID != currentMachine
-	// Only names the user passed count: the sidecar doesn't record which
-	// hostname its names came from, so a default that differs may just
-	// mean the names were chosen by hand.
-	renamed := isUpdate && !cloned && chosen["token-name"] && existingSidecar.TokenName != "" &&
-		existingSidecar.TokenName != *tokenName
+	// A passed name counts, and so does a hostname default when no machine
+	// id is recorded: that may be a renamed clone. A recorded id that
+	// matches means this machine chose its names, so they stay.
+	renamed := isUpdate && !cloned && existingSidecar.TokenName != "" &&
+		existingSidecar.TokenName != *tokenName && (chosen["token-name"] || existingSidecar.MachineID == "")
 
 	if cloned {
 		if existingSidecar.TokenName == *tokenName {

@@ -1410,7 +1410,9 @@ papered over.
   Now only the same-machine rename suggests removal, and the clone path
   says to leave them alone.
 - **A rename is a `--token-name` the user passed** that differs from the
-  sidecar's. The hostname default can't count: the sidecar doesn't say
+  sidecar's, or a hostname default that differs when the sidecar records
+  no machine id (it may be a renamed clone, which needs its own bot). With
+  a matching recorded id the default can't count: the sidecar doesn't say
   which hostname its names came from, so names chosen by hand (which
   reset's clone message tells people to use) read as an old hostname,
   and a plain bootstrap wiped that working identity. A machine that

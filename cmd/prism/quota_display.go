@@ -266,7 +266,14 @@ func printQuotaSection(w io.Writer, cfg *config.Config, now time.Time) {
 			// say so when it's the input that is closer.
 			if r.Limit.InputTokens > 0 && (r.Limit.OutputTokens == 0 ||
 				r.Window.InputTokens*r.Limit.OutputTokens > r.Window.OutputTokens*r.Limit.InputTokens) {
-				pct += fmt.Sprintf(" (input %s%s / %s)", approx(rows), usagepkg.FormatTokens(int64(r.Window.InputTokens)), usagepkg.FormatTokens(int64(r.Limit.InputTokens)))
+				inLimit := usagepkg.FormatTokens(int64(r.Limit.InputTokens))
+				// quota_limits sets the output limit only, so the input one
+				// is still the assumed default.
+				if r.Limit.Source == quota.SourceConfig {
+					inLimit += "*"
+					defaulted = true
+				}
+				pct += fmt.Sprintf(" (input %s%s / %s)", approx(rows), usagepkg.FormatTokens(int64(r.Window.InputTokens)), inLimit)
 			}
 		}
 		fmt.Fprintf(w, "%-10s %-30s %8s / %-6s%s\n", r.App, describeWindow(r.Window, now), used, limit, pct)

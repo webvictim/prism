@@ -458,3 +458,22 @@ func TestThisMachineLineSkipsUnreadableUsage(t *testing.T) {
 		t.Errorf("unreadable usage still printed a count:\n%s", buf.String())
 	}
 }
+
+// quota_limits sets the output limit only, so the input limit shown
+// beside it is still the assumed one and carries the mark.
+func TestConfiguredLimitMarksTheAssumedInputLimit(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const proxy = "fresh-beans.beams.sh:443"
+	now := time.Now().UTC()
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	dir, _ := config.Dir()
+	if err := quota.Save(dir, &quota.Cache{Proxy: proxy, FetchedAt: now,
+		Endpoints: []quota.Endpoint{{Name: "openai", Windows: []quota.Window{{Interval: "daily", StartsAt: &start, EndsAt: &end, InputTokens: 14_000_000, OutputTokens: 500_000}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	printQuotaSection(&buf, &config.Config{Proxy: proxy, QuotaLimits: "openai=5M"}, now)
+	if out := buf.String(); !strings.Contains(out, "/ 35.0M*)") || !strings.Contains(out, "* assumed") {
+		t.Errorf("the assumed input limit isn't marked:\n%s", out)
+	}
+}

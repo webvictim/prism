@@ -107,6 +107,18 @@ func TestOpenAIResponsesStripsConfigured(t *testing.T) {
 	}
 }
 
+// A configured strip list makes prism re-encode the body, which must not
+// round an integer above 2^53.
+func TestOpenAIKeepsLargeIntegers(t *testing.T) {
+	SetExtra(Extra{OpenAIFields: []string{"speed"}})
+	t.Cleanup(func() { SetExtra(Extra{}) })
+
+	raw := responsesPOST(t, `{"model":"m","input":"hi","speed":"fast","seed":1790000000000000123}`)
+	if bytes.Contains(raw, []byte("speed")) || !bytes.Contains(raw, []byte(`"seed":1790000000000000123`)) {
+		t.Errorf("body = %s, want speed stripped and seed intact", raw)
+	}
+}
+
 func TestOpenAIChatStripsConfiguredFields(t *testing.T) {
 	SetExtra(Extra{OpenAIFields: []string{"speed"}})
 	t.Cleanup(func() { SetExtra(Extra{}) })

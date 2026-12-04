@@ -117,43 +117,43 @@ func TestCaptureTctlQuietRefusesWithoutAProxy(t *testing.T) {
 func TestQuotaRefresherSchedule(t *testing.T) {
 	t0 := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	r := newQuotaRefresher(t0)
-	if r.due(t0.Add(10*time.Second), time.Time{}, false) {
+	if r.due(t0.Add(10*time.Second), false) {
 		t.Fatal("due before the first try")
 	}
 	now := t0.Add(quotaFirstTry)
-	if !r.due(now, time.Time{}, false) {
+	if !r.due(now, false) {
 		t.Fatal("first try not due")
 	}
 	r.done(now, nil)
 
-	// Idle: nothing until quotaIdleEvery.
-	tick := func(d time.Duration, traffic time.Time, nudged bool) bool {
+	// Every quotaEvery whether or not this machine sent anything: not on
+	// the next tick, due on the one after.
+	tick := func(d time.Duration, nudged bool) bool {
 		now = now.Add(d)
-		return r.due(now, traffic, nudged)
+		return r.due(now, nudged)
 	}
-	if tick(time.Minute, time.Time{}, false) || tick(time.Minute, time.Time{}, false) {
-		t.Fatal("idle refresh after 2 minutes")
+	if tick(time.Minute, false) {
+		t.Fatal("refresh after 1 minute")
 	}
-	// Traffic since the last read: due once quotaBusyEvery has passed.
-	if !tick(time.Minute, now, false) {
-		t.Fatal("busy refresh not due after 3 minutes")
+	if !tick(time.Minute, false) {
+		t.Fatal("refresh not due after 2 minutes")
 	}
 	r.done(now, nil)
 
 	// A nudge right away is ignored, a few seconds later honoured.
-	if tick(time.Second, time.Time{}, true) {
+	if tick(time.Second, true) {
 		t.Fatal("nudge inside the gap honoured")
 	}
-	if !tick(quotaNudgeGap, time.Time{}, true) {
+	if !tick(quotaNudgeGap, true) {
 		t.Fatal("nudge ignored")
 	}
 	r.done(now, nil)
 
 	// A night's sleep: the first tick after waking waits out the grace.
-	if tick(8*time.Hour, time.Time{}, false) {
+	if tick(8*time.Hour, false) {
 		t.Fatal("due straight after a wake")
 	}
-	if !tick(quotaWakeGrace, time.Time{}, false) {
+	if !tick(quotaWakeGrace, false) {
 		t.Fatal("not due after the wake grace")
 	}
 
@@ -169,6 +169,35 @@ func TestQuotaRefresherSchedule(t *testing.T) {
 	}
 	if w := r.done(now, errors.New("boom")); w != quotaRetryMax {
 		t.Fatalf("retry capped at %s", w)
+	}
+}
+
+// The daemon's own loop: a tick a minute, delivered a little late as
+// tickers are, and done() once the read is over. Reads land every
+// quotaEvery rather than slipping to the tick after, which is what they
+// did when done() scheduled the next read a full quotaEvery out.
+func TestQuotaRefresherKeepsItsCadence(t *testing.T) {
+	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	r := newQuotaRefresher(t0)
+	var reads []time.Time
+	tick := func(now time.Time) {
+		if r.due(now, false) {
+			reads = append(reads, now)
+			r.done(now.Add(800*time.Millisecond), nil)
+		}
+	}
+	tick(t0.Add(quotaFirstTry))
+	for k := 1; k <= 30; k++ {
+		tick(t0.Add(time.Duration(k)*time.Minute + 3*time.Millisecond))
+	}
+	// The first read is the 20s one; from the second on, the ticks decide.
+	for i := 2; i < len(reads); i++ {
+		if gap := reads[i].Sub(reads[i-1]).Round(time.Second); gap != quotaEvery {
+			t.Fatalf("read %d came %s after the one before, want %s", i, gap, quotaEvery)
+		}
+	}
+	if len(reads) != 16 {
+		t.Fatalf("%d reads in 30 minutes, want 16", len(reads))
 	}
 }
 

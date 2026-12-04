@@ -167,8 +167,9 @@ func prismUsageSource(self string) map[string]any {
 	return map[string]any{
 		"command":          []any{self, "usage", "--statusline"},
 		"refresh_interval": "60s",
-		// The daemon reads every 2 minutes while busy and every 30 when
-		// idle; older than this and statusline dims it as stale.
+		// The daemon reads every 2 minutes, so a reading older than this
+		// means reads have stopped (a lapsed login, say), and statusline
+		// dims it as stale.
 		"max_age": "35m",
 		"timeout": "2s",
 	}

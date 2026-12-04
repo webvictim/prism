@@ -2326,11 +2326,21 @@ rather than paraphrased from commit subjects:
    marks them pre-release and never latest, uploading to a draft first
    because the repo's releases are immutable once published (v1.0.0-beta.1
    was published empty that way, and its tag can't be reused). Their CHANGELOG section is
-   titled with the full tag, and they skip step 3: Homebrew gets only
-   stable releases.
-3. Update `Formula/prism.rb` in the homebrew-tap repo: `url`, `sha256` of
+   titled with the full tag, and in step 3 they update `prism-rc` only.
+3. Update the homebrew-tap repo: `url`, `sha256` of
    `https://github.com/webvictim/prism/archive/refs/tags/vX.Y.Z.tar.gz`, and
    the `caveats` summary. Commit as `prism X.Y.Z: <summary>`.
+   - **`Formula/prism-rc.rb` gets every release**, stable ones included,
+     so it is never behind `prism`: it is the channel for anyone who
+     doesn't mind the bleeding edge, and testers can stay on it. It
+     `conflicts_with "prism"`, so trying it is `brew unlink prism && brew
+     install webvictim/tap/prism-rc && prism down && prism up`, and going
+     back is `brew uninstall prism-rc && brew link prism && prism down &&
+     prism up`. The `down && up` is needed once per switch, because the
+     service definition records `opt/prism-rc/bin/prism`; after that, a
+     `brew upgrade` brings each new release and the daemon restarts into
+     it by itself.
+   - **`Formula/prism.rb` gets stable releases only.**
 
 ## What not to do
 

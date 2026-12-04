@@ -68,6 +68,53 @@ It found its first bug on its first run: translated chat/completions
 replies recorded no cache reads, because `internal/capture` read chat
 usage without `prompt_tokens_details`.
 
+### Live tests
+
+`live/` (build tag `live`, so `go test ./...` never runs it) runs the
+real prism and the real tsh against a real cluster: `prism up` in tsh
+mode, waiting for both tunnels, then `prism test`, one request each to
+Messages, chat/completions and Responses. It spends real tokens. It
+skips unless given `PRISM_LIVE_PROXY` and an identity:
+`TELEPORT_IDENTITY_FILE` (a bot's tbot identity output; CI) or
+`PRISM_LIVE_TELEPORT_HOME` (a scratch login of its own, never `~/.tsh`,
+which it refuses).
+
+```bash
+PRISM_LIVE_PROXY=fresh-beans.beams.sh:443 TELEPORT_IDENTITY_FILE=… \
+  go test -tags live -count=1 -v ./live/
+```
+
+**prism needs nothing special to run as a bot**: tsh reads
+`TELEPORT_IDENTITY_FILE`, so every tsh call prism makes, `tsh proxy app`
+included, uses it. Verified 2026-12-04 on fresh-beans with the stock
+18.11 tsh.
+
+**`prism up` returns before the tunnels listen**: it waits for the
+router, and `tsh proxy app` binds its port a moment later, so a request
+sent at once gets a 502. Both harnesses wait for the tunnel ports after
+`up`; the first live run failed without it.
+
+**CI** (`.github/workflows/live.yml`) joins as the `prism-ci` bot on
+fresh-beans with GitHub's OIDC token. The bot has `beam-user` (the two
+LLM apps, and beams it owns) and `direct_unscoped_role_assignment: true`,
+which a bot needs to start beams: without it `tsh beams add` is refused.
+The field is immutable and needs v19 tctl and tbot (18.x rejects it, or
+can't issue its certificates), `allow_reissue: true` on the identity
+output, and a join that isn't renewable (bound keypair or GitHub, not
+`token`); published 19.0.2 works. Its join token `prism-ci-github`
+accepts `webvictim/prism`, ref `refs/heads/main`, environment `live` or
+`live-external` only. The workflow runs on `pull_request_target` (the
+only way a fork's PR gets an OIDC token, and the workflow file always
+comes from main), picking `live` for the owner, members and
+collaborators, and `live-external`, which has a required reviewer, for
+anyone else: their code can join as the bot, so nothing runs until a
+maintainer has read it. Merged code doesn't make someone a collaborator
+(that's `CONTRIBUTOR`); being invited to the repository does. Both
+environments accept main only, so a `workflow_dispatch` from a branch
+with an edited workflow can't use them. It runs only when the repository
+variables `PRISM_LIVE_ENABLED=true` and `PRISM_LIVE_TELEPORT_VERSION`
+(`19.0.2` or later, for tbot) are set.
+
 ## Architecture: direct cluster app tunnels
 
 Prism tunnels traffic to two cluster-wide Teleport apps (`anthropic` and
@@ -167,6 +214,7 @@ internal/tshwrap/      thin wrappers around tsh apps/status commands
 integration/           the real binary against a fake cluster
   faketsh/             a tsh whose tunnels lead to the test's gateway
   gateway_test.go      the fake gateway, strict where the real one is
+live/                  the real binary against a real cluster (`-tags live`)
 ```
 
 ## State file

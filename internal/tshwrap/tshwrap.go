@@ -301,6 +301,12 @@ func ClientVersions() (ClientVersion, error) {
 	return ClientVersion{Ran: ran, Installed: installed}, nil
 }
 
+// Login runs `tsh login` for prism's LoginTTLMinutes, with the same
+// stdio as AppLogin, so a quiet launch keeps tsh's output off its stdout.
+func Login() error {
+	return runStream("login", fmt.Sprintf("--ttl=%d", LoginTTLMinutes))
+}
+
 // AppLogin runs `tsh app login <name>`.
 func AppLogin(name string) error {
 	return runStream("app", "login", name)

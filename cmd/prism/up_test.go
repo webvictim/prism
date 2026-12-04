@@ -38,9 +38,16 @@ func TestUpProxyFlagReachesAppLogin(t *testing.T) {
 	if err := cmdUp([]string{"--proxy", "cluster-b.example.com:443", "--tsh", "--port", "17999"}); err == nil {
 		t.Fatal("cmdUp succeeded with a tsh that refuses every login")
 	}
+	// With no login there, the first thing it does is log in there.
 	b, _ := os.ReadFile(log)
-	if got := strings.TrimSpace(string(b)); !strings.HasPrefix(got, "--proxy=cluster-b.example.com:443 app login") {
-		t.Errorf("tsh ran as `tsh %s`, want the app login aimed at cluster-b", got)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if last := lines[len(lines)-1]; last != "--proxy=cluster-b.example.com:443 login --ttl=1800" {
+		t.Errorf("tsh ran as `tsh %s`, want a login to cluster-b for prism's 30 hours", last)
+	}
+	for _, l := range lines {
+		if !strings.HasPrefix(l, "--proxy=cluster-b.example.com:443 ") {
+			t.Errorf("tsh %s isn't aimed at cluster-b", l)
+		}
 	}
 }
 
@@ -62,7 +69,7 @@ func TestUpWaitsForAnotherUp(t *testing.T) {
 	if d := time.Since(start); d < held {
 		t.Errorf("prism up finished in %s while another held the lock for %s", d, held)
 	}
-	if !strings.Contains(run.stderr, "prism: logging into anthropic app") {
+	if !strings.Contains(run.stderr, "prism: logging in to Teleport") {
 		t.Errorf("prism up did not carry on once the lock was free; stderr:\n%s", run.stderr)
 	}
 }

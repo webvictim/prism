@@ -52,7 +52,7 @@ func TestLaunchWithAnActiveServiceAndNoState(t *testing.T) {
 	if strings.Contains(run.stderr, "panic") || strings.Contains(run.stderr, "already running") {
 		t.Fatalf("exit %d; stderr:\n%s", run.code, run.stderr)
 	}
-	if !strings.Contains(run.stderr, "prism: logging into anthropic app") {
+	if !strings.Contains(run.stderr, "prism: logging in to Teleport") {
 		t.Errorf("prism did not go on to bring itself up; stderr:\n%s", run.stderr)
 	}
 }

@@ -429,6 +429,8 @@ func (g gatewayConfig) tsh(args []string) tshReply {
 			"valid_until": time.Now().Add(12 * time.Hour).UTC().Format(time.RFC3339),
 		}})
 		return tshReply{Stdout: string(b)}
+	case has(cmd, "login"):
+		return tshReply{Stdout: "> Profile URL: https://" + cmp.Or(proxyOf(args), fakeProxy) + "\n"}
 	case has(cmd, "app", "login"):
 		return tshReply{Stdout: "Logged into app " + cmd[len(cmd)-1] + ".\n"}
 	case has(cmd, "app", "logout"):

@@ -71,7 +71,7 @@ func readSettings(t *testing.T, path string) map[string]any {
 func TestStatuslineAutoAddsSegmentsButNoSource(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
-	if err != nil || !added {
+	if err != nil || added != statuslineAdded {
 		t.Fatalf("first launch: %v %v", added, err)
 	}
 	var src map[string]any
@@ -92,7 +92,7 @@ func TestStatuslineAutoAddsSegmentsButNoSource(t *testing.T) {
 	}
 
 	before, _ := os.ReadFile(path)
-	if _, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism"); err != nil || added {
+	if _, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism"); err != nil || added != statuslineUnchanged {
 		t.Fatalf("second launch rewrote it: %v %v", added, err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -122,15 +122,20 @@ func TestStatuslineAutoConcurrentLaunches(t *testing.T) {
 }
 
 func TestStatuslineAutoLeavesSourcesAndBadFilesAlone(t *testing.T) {
+	// Another prism that still runs is the user's choice.
+	other := filepath.Join(t.TempDir(), "prism")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for name, body := range map[string]string{
 		"foreign source": `{"usage_source":{"command":["beast","usage"]},"segments":["model"]}`,
-		"prism's source": `{"usage_source":{"command":["/x/prism","usage","--statusline"]},"segments":["model"]}`,
+		"prism's source": `{"usage_source":{"command":["` + other + `","usage","--statusline"]},"segments":["model"]}`,
 		"invalid json":   `{"segments":[`,
 	} {
 		path := filepath.Join(t.TempDir(), "settings.json")
 		os.WriteFile(path, []byte(body), 0o644)
 		value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
-		if value != "" || added || err != nil {
+		if value != "" || added != statuslineUnchanged || err != nil {
 			t.Errorf("%s: %q %v %v", name, value, added, err)
 		}
 		if b, _ := os.ReadFile(path); string(b) != body {
@@ -217,5 +222,33 @@ func TestStatuslineAutoKeepsPrismsOwnInstallCurrent(t *testing.T) {
 	applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatal("a second launch changed the file")
+	}
+}
+
+// A prism setup statusline from a binary that has since gone (a beta
+// copied into /usr/local/bin, then removed for Homebrew's) left statusline
+// failing every call and showing its last answer as stale. The next
+// `prism claude` points it at this prism, and changes nothing else.
+func TestStatuslineAutoRepairsAMissingPrism(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	body := `{"usage_source":{"command":["/nonexistent/bin/prism","usage","--statusline"],"max_age":"35m"},"segments":["model"]}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	value, change, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
+	if value != "" || change != statuslineRepaired || err != nil {
+		t.Fatalf("got %q %v %v", value, change, err)
+	}
+	s := readSettings(t, path)
+	src, _ := s["usage_source"].(map[string]any)
+	cmd, _ := src["command"].([]any)
+	if len(cmd) != 3 || cmd[0] != "/opt/homebrew/bin/prism" || src["max_age"] != "35m" {
+		t.Errorf("usage_source after repair: %v", src)
+	}
+	if segs, _ := s["segments"].([]any); len(segs) != 1 {
+		t.Errorf("segments changed: %v", segs)
+	}
+	if _, change, _ := applyStatuslineAuto(path, "/opt/homebrew/bin/prism"); change != statuslineUnchanged {
+		t.Errorf("second launch: %v", change)
 	}
 }

@@ -1357,7 +1357,14 @@ display only:
   a divider that statusline drops when nothing follows it. Left alone: an
   inherited `STATUSLINE_USAGE_SOURCE`, a file with any `usage_source`
   (someone else's is theirs; prism's own already covers every session) or
-  invalid JSON. Any failure leaves the launch untouched. `prism setup
+  invalid JSON. **Except a broken path in prism's own source**: when it
+  names a prism that no longer runs (`programPathStale`'s Breaks, the
+  service definitions' rule), the launch points it at this prism
+  (`repairPrismUsageSource`). statusline otherwise fails every call
+  quietly and shows its last answer, marked (stale), for good: seen
+  2026-12-04, a source naming a beta copied into `/usr/local/bin` that
+  was removed for Homebrew's prism-rc. Any failure leaves the launch
+  untouched. `prism setup
   statusline --remove` sets `statusline_auto false` so the segments stay
   gone, and `prism setup statusline` clears it. **Plugin mode works the
   same way** (verified 2026-11-23, statusline 2.5.0, Claude Code

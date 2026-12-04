@@ -6,6 +6,30 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.0.0-rc.2] — 2026-12-04
+
+**A release candidate for 1.0, on Homebrew as `prism-rc`.** On rc.1,
+`brew upgrade` brings it, and a service installed with `prism install`
+restarts into it by itself once nothing is going through prism. To try
+it from v0.6.x, see
+[v1.0.0-rc.1](https://github.com/webvictim/prism/releases/tag/v1.0.0-rc.1),
+which also describes everything new in 1.0.
+
+### Fixed
+
+- **`prism up` logs you in for 30 hours, not 12.** With no Teleport
+  login, `prism up` (and `prism claude` or another launcher bringing
+  prism up) let `tsh app login` sign you in, for tsh's default 12 hours.
+  It now logs in the way `prism login` does, asking for 30 hours (your
+  roles may allow less).
+- **statusline recovers when the prism it runs is gone.** `prism setup
+  statusline` records the path of the prism that ran it. When that binary
+  was removed, for instance a beta copied into `/usr/local/bin` before
+  switching to Homebrew's `prism-rc`, statusline kept showing its last
+  quota reading, marked `(stale)`, for good. The next `prism claude` now
+  points statusline at the current prism and says so. To fix it at once,
+  run `prism setup statusline`.
+
 ## [v1.0.0-rc.1] — 2026-12-04
 
 **A release candidate for 1.0, on Homebrew as `prism-rc`.** `brew upgrade
@@ -1800,6 +1824,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.0.0-rc.2]: https://github.com/webvictim/prism/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [v1.0.0-rc.1]: https://github.com/webvictim/prism/compare/v0.6.3...v1.0.0-rc.1
 [v0.6.3]: https://github.com/webvictim/prism/compare/v0.6.2...v0.6.3
 [v1.0.0-beta.9]: https://github.com/webvictim/prism/compare/v1.0.0-beta.8...v1.0.0-beta.9

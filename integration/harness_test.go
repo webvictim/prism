@@ -106,6 +106,9 @@ func newEnv(t *testing.T) *env {
 		"TMPDIR=" + os.TempDir(),
 		"PRISM_FAKE_GATEWAY=" + e.gw.URL(),
 		"PRISM_FAKE_TSH_PIDS=" + e.pids,
+		// The daemons run in the developer's login session, so a
+		// notification would reach their desktop.
+		"PRISM_NO_DESKTOP_NOTIFY=1",
 	}
 	if v := os.Getenv("GORACE"); v != "" {
 		e.vars = append(e.vars, "GORACE="+v)

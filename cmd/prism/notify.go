@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -17,7 +18,16 @@ import (
 // The daemon runs in the user's session (a LaunchAgent, a systemd user
 // unit, or a process forked from their shell), which is what lets it
 // reach the notification centre at all.
+//
+// PRISM_NO_DESKTOP_NOTIFY (any non-empty value) turns it off. The
+// integration suite sets it: its daemons run in the developer's session
+// too, and a scratch HOME and PATH don't stop osascript, which is called
+// by absolute path, from reaching their notification centre.
 func desktopNotify(logger *log.Logger, msg string) {
+	if os.Getenv("PRISM_NO_DESKTOP_NOTIFY") != "" {
+		logger.Printf("daemon: desktop notification skipped (PRISM_NO_DESKTOP_NOTIFY): %s", msg)
+		return
+	}
 	var cmd []string
 	switch runtime.GOOS {
 	case "darwin":

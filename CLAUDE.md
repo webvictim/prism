@@ -67,6 +67,12 @@ Nothing reaches a real cluster, a real tsh or the developer's own prism.
   the suite covers the direct path to the tunnels. Covering beams needs
   faketsh to answer `tsh beams add`/`ls`/`rm` and to turn `tsh ssh -N
   -L` into a forward to the gateway.
+- **The daemons post no desktop notifications**: `newEnv` sets
+  `PRISM_NO_DESKTOP_NOTIFY=1`, which `desktopNotify` honours by logging
+  the message instead. A scratch `HOME` and `PATH` don't stop it, since
+  the daemons run in the developer's login session and osascript is
+  called by absolute path; before this, a test run that hit a beam
+  refusal put "Inference is paused" on the developer's desktop.
 
 It found its first bug on its first run: translated chat/completions
 replies recorded no cache reads, because `internal/capture` read chat

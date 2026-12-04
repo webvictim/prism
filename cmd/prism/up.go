@@ -89,6 +89,16 @@ func cmdUp(args []string) error {
 
 	// In tsh mode, login to both cluster apps.
 	if identitySrc == state.IdentitySourceTSH {
+		// With no login, `tsh app login` logs in by itself, for tsh's
+		// default 12 hours. prism's own login asks for 30 (as `prism
+		// login` does; the roles cap it), so the tunnels and beams last a
+		// working day and more.
+		if _, ok := loginUsable(); !ok {
+			logf("logging in to Teleport…")
+			if err := tshwrap.Login(); err != nil {
+				return fmt.Errorf("tsh login: %w", err)
+			}
+		}
 		logf("logging into %s app…", router.AnthropicAppName)
 		if err := tshwrap.AppLogin(router.AnthropicAppName); err != nil {
 			return fmt.Errorf("app login %s: %w", router.AnthropicAppName, err)

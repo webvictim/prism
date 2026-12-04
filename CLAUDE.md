@@ -333,7 +333,11 @@ hands out or calls itself uses `127.0.0.1`.
 
 - **tsh** (default): uses the user's interactive `tsh login`. Subject to
   12-24h SSO expiry. The identity watcher detects expiry and restarts the
-  subprocess when the user re-logs-in.
+  subprocess when the user re-logs-in. With no login, `prism up` logs in
+  first with prism's own `--ttl` (`tshwrap.Login`: `LoginTTLMinutes`, 30
+  hours, as `prism login`): otherwise `tsh app login` logs in by itself for
+  tsh's default 12 hours. It goes through tshwrap's stdio like the app
+  logins, so a quiet launch keeps tsh's output off the tool's stdout.
 - **tbot** (recommended for unattended use): Machine ID with bound-keypair
   join. Self-refreshing. Configure via `prism tbot bootstrap` +
   `prism tbot configure`. Resource names include the hostname

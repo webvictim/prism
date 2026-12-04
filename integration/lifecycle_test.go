@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,5 +107,34 @@ func portFreed(port int, d time.Duration) bool {
 			return false
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// TestUpLogsInForPrismsTTL: with no login, `prism up` logs in itself,
+// asking for prism's 30 hours, before `tsh app login` can log in for
+// tsh's default 12. With a login it doesn't log in again.
+func TestUpLogsInForPrismsTTL(t *testing.T) {
+	logins := func(e *env) (n int, ttl bool) {
+		for _, call := range e.gw.TshCalls() {
+			words := commandWords(call)
+			if len(words) > 0 && words[0] == "login" {
+				n++
+				ttl = ttl || slices.Contains(call, "--ttl=1800")
+			}
+		}
+		return n, ttl
+	}
+
+	e := newEnv(t)
+	e.gw.configure(func(c *gatewayConfig) { c.loggedOutOf = []string{fakeProxy} })
+	e.up()
+	if n, ttl := logins(e); n != 1 || !ttl {
+		t.Errorf("with no login: %d tsh logins, --ttl=1800 %v; want one, asking for 30 hours\ntsh calls: %q", n, ttl, e.gw.TshCalls())
+	}
+
+	e2 := newEnv(t)
+	e2.up()
+	if n, _ := logins(e2); n != 0 {
+		t.Errorf("with a login, prism up logged in again %d times", n)
 	}
 }

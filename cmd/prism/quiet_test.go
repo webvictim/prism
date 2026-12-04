@@ -109,8 +109,8 @@ func TestQuietColdStartTshLogin(t *testing.T) {
 		wantStdout string
 		wantStderr string
 	}{
-		{quiet: false, wantStdout: "tsh app login anthropic stdin=[from-caller]\n"},
-		{quiet: true, wantStderr: "tsh app login anthropic stdin=[]\n"},
+		{quiet: false, wantStdout: "tsh login --ttl=1800 stdin=[from-caller]\n"},
+		{quiet: true, wantStderr: "tsh login --ttl=1800 stdin=[]\n"},
 	} {
 		t.Run(fmt.Sprintf("quiet=%v", tt.quiet), func(t *testing.T) {
 			sb := newSandbox(t)
@@ -132,7 +132,7 @@ exit 1
 			if !strings.Contains(run.stderr, tt.wantStderr) {
 				t.Errorf("stderr does not contain %q:\n%s", tt.wantStderr, run.stderr)
 			}
-			if !strings.Contains(run.stderr, "prism: app login anthropic: exit status 1\n") {
+			if !strings.Contains(run.stderr, "prism: tsh login: exit status 1\n") {
 				t.Errorf("stderr does not report the failed login:\n%s", run.stderr)
 			}
 		})

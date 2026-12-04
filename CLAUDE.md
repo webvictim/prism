@@ -801,8 +801,9 @@ running the agent in the beam (only the inference needs to be there).
   code. No version is recorded anywhere, so that file is the evidence. It
   runs once per machine (marker `.beam-mode-upgrade-checked` in the config
   directory), so a later `prism config unset beam_mode` means off, and
-  never creates the config directory. `prism setup beams` (this cluster) and `prism move` (another one)
-  are the two switches, and both write `beam_mode required`. In
+  never creates the config directory. `prism setup beams` (this cluster)
+  and `prism move central.beams.run` are the two switches, and both write
+  `beam_mode required`; a move to any other cluster keeps the mode. In
   `required` a request no beam can be had for is *refused*, never sent
   unrecorded; `preferred` falls back to the tunnels with a warning; `off`
   is unrecorded unless `prism beam start` (then that one `manual` beam
@@ -811,8 +812,13 @@ running the agent in the beam (only the inference needs to be there).
   refusal): someone in required mode chose it, usually for policy.
 - **`prism move <cluster>`** (cmd/prism/move.go) is the migration to the
   shared staff tenant (central.beams.run), where nobody can create a bot,
-  so it always ends on the user's own login with `beam_mode required`,
-  whatever the machine used before. Guide: docs/moving-to-central.md.
+  so it always ends on the user's own login. **Only the central tenant
+  forces `beam_mode required`** (and clears `beam_roles`), by decision
+  (2026-12-04): policy there requires recording. Any other cluster (a
+  tenant of one's own) keeps the machine's `beam_mode` and `beam_roles`;
+  with recording off the Beams check and test beam are skipped, and a move
+  to the cluster it's already on is a no-op. `centralCluster` matches by
+  host. Guide: docs/moving-to-central.md.
   - **Nothing changes until the cluster is proven**: a login there
     (`tsh --proxy=<new> status` reports that cluster's profile, from
     `FullProfileStatus(c.Proxy)`), the `anthropic` app visible, `tsh beams
@@ -821,9 +827,9 @@ running the agent in the beam (only the inference needs to be there).
     "nothing was changed"; `TestMove` checks config and daemon pid after
     each refusal.
   - **Then**: config backed up (`backupFile`), `proxy`, `identity tsh`,
-    `beam_mode required`, `beam_roles` cleared when the cluster changes
-    (narrowed roles would keep beams from the tenant's MCP servers, the
-    reason to move), the models cache rewritten from the new cluster's
+    and on central only `beam_mode required` and `beam_roles` cleared when
+    the cluster changes (narrowed roles would keep beams from the tenant's
+    MCP servers, the reason to move), the models cache rewritten from the new cluster's
     list (it records no cluster, so probes and Codex would keep the old
     one's), the skill kept current, and the daemon restarted on its port
     once `Status.Busy` is zero (at most 5 minutes).

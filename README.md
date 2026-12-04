@@ -284,8 +284,9 @@ cluster prism already uses, switching is one command:
 prism setup beams
 ```
 
-To move to another cluster and record there, such as the company's central
-Beams tenant, `prism move <cluster>` does both: see
+To move to the company's central Beams tenant and record there,
+`prism move central.beams.run` does both (moving to any other cluster
+keeps your recording settings): see
 [Moving to the central Beams tenant](docs/moving-to-central.md).
 
 Once it's on, prism sends inference only through a beam, so every session
@@ -331,8 +332,8 @@ to you.
 
 Upgrading never changes where your inference goes: whether prism uses your
 `tsh login` or tbot, it carries on unrecorded until you run `prism setup
-beams` or `prism move`. A machine that already chose (`beam_mode` set) keeps
-its choice. On a 1.0 beta with your `tsh login`, recording was on without
+beams` or `prism move central.beams.run`. A machine that already chose
+(`beam_mode` set) keeps its choice. On a 1.0 beta with your `tsh login`, recording was on without
 a setting, so the first run after upgrading saves `beam_mode required` for
 you and says so: those sessions carry on being recorded.
 
@@ -944,7 +945,7 @@ Two limitations worth knowing:
 | `prism beam status\|link [--pr]\|end\|test\|start` | The beams recording your sessions in Beams: what's running, the PR section, ending them, proving the path works; see [Recording sessions in Teleport Beams](#recording-sessions-in-teleport-beams). |
 | `prism login [--ttl <min>]` | `tsh login` to prism's cluster for as long as your roles allow — the login beams need. |
 | `prism setup beams [--auto-login]` | The one-time switch to recording every session in Beams, on the cluster prism uses. |
-| `prism move <cluster> [--dry-run] [--yes] [--no-test]` | Move this machine to another cluster and record every session there. See [Moving to the central Beams tenant](docs/moving-to-central.md). |
+| `prism move <cluster> [--dry-run] [--yes] [--no-test]` | Move this machine to another cluster, on your own login. Moving to central.beams.run also records every session there; any other cluster keeps your recording settings. See [Moving to the central Beams tenant](docs/moving-to-central.md). |
 | `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_max_effort, anthropic_test_model, openai_test_model, beam_mode, beam_scope, beam_max, beam_auto_login, beam_roles, quota_limits, statusline_auto, statusline_beam, auto_restart, pi_route_own_models, router_allowed_hosts). |
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |

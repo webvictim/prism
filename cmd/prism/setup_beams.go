@@ -15,8 +15,8 @@ import (
 // setupBeams implements `prism setup beams`: the one-time switch to
 // recording every session in Beams on the cluster prism already uses.
 // Recording is opt-in (an unset beam_mode is off), so nothing switches a
-// machine over but this and `prism move`, which does the same while
-// moving to another cluster.
+// machine over but this and `prism move central.beams.run`, which does the
+// same while moving to the central tenant (a move elsewhere keeps the mode).
 //
 // It checks before it switches: once beam_mode is required, inference
 // stops without a beam, so a user who can't start one — no login, no

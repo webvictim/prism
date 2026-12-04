@@ -90,6 +90,51 @@ func TestMovePlan(t *testing.T) {
 			t.Errorf("plan = %+v, want nothing to do", p)
 		}
 	})
+	// Only the central tenant switches recording on. Another cluster, such
+	// as a tenant of one's own, keeps the machine's beam_mode and roles.
+	t.Run("elsewhere, unrecorded, keeps it off", func(t *testing.T) {
+		cfg := &config.Config{Proxy: "fresh-beans.beams.sh", Identity: "tbot", BeamRoles: []string{"beam-user"}}
+		p := newMovePlan(cfg, nil, "my-tenant.beams.sh:443")
+		if p.noop() || p.Central() || p.ToMode != config.BeamOff || len(p.ToRoles) != 1 {
+			t.Fatalf("plan = %+v", p)
+		}
+		out := p.render()
+		for _, want := range []string{"off (unchanged)", "beam-user (unchanged)", "tbot → your own Teleport login", "your login there and its LLM apps."} {
+			if !strings.Contains(out, want) {
+				t.Errorf("plan doesn't say %q:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "→ required") {
+			t.Errorf("plan switches recording on:\n%s", out)
+		}
+		after := p.afterword(cfg, nil, "")
+		if !strings.Contains(after, "aren't recorded") || !strings.Contains(after, "prism tbot bootstrap --proxy\n    my-tenant.beams.sh:443") {
+			t.Errorf("afterword:\n%s", after)
+		}
+	})
+	t.Run("elsewhere, preferred, stays preferred", func(t *testing.T) {
+		cfg := &config.Config{Proxy: "fresh-beans.beams.sh", BeamMode: config.BeamPreferred}
+		p := newMovePlan(cfg, nil, "my-tenant.beams.sh")
+		if p.ToMode != config.BeamPreferred || !strings.Contains(p.render(), "preferred (unchanged)") {
+			t.Errorf("plan = %+v", p)
+		}
+	})
+	t.Run("same cluster elsewhere is a no-op", func(t *testing.T) {
+		cfg := &config.Config{Proxy: "my-tenant.beams.sh", Identity: "tbot"}
+		if p := newMovePlan(cfg, nil, "my-tenant.beams.sh:443"); !p.noop() {
+			t.Errorf("plan = %+v, want nothing to do", p)
+		}
+	})
+	t.Run("central is recognised by host", func(t *testing.T) {
+		for _, to := range []string{"central.beams.run:443", "CENTRAL.beams.run:443", "central.beams.run:3080"} {
+			if p := (movePlan{To: to}); !p.Central() {
+				t.Errorf("%s isn't central", to)
+			}
+		}
+		if p := (movePlan{To: "central.beams.run.example.com:443"}); p.Central() {
+			t.Error("a lookalike is central")
+		}
+	})
 }
 
 // A probe model set for the old cluster is named when the new one doesn't

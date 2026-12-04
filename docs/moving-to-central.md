@@ -77,5 +77,13 @@ the old cluster: the move prints the `tctl` command.
 | `--yes` | Don't ask before switching. Needed when there's no terminal to ask on. |
 | `--no-test` | Skip the test beam (step 4). The checks before it still run. |
 
-`prism move` works for any cluster, not only the central tenant: it
-always ends on your own login, with every session recorded in Beams.
+## Moving to another cluster
+
+`prism move` works for any cluster, not only the central tenant, and
+always ends on your own login. Only the central tenant switches recording
+on, because policy there requires it. Anywhere else, such as a Beams
+tenant of your own, prism keeps your `beam_mode` and `beam_roles` as they
+are: with recording off, the move skips the Beams checks and the test
+beam (steps 3 and 4), and `prism setup beams` switches it on later. To
+use tbot on the new cluster instead of your login, set it up there as
+usual (`prism tbot bootstrap --proxy <cluster>`).

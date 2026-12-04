@@ -25,10 +25,15 @@ import (
 )
 
 // cmdMove implements `prism move <cluster>`: the one command that moves a
-// machine to another cluster and records every session there in Beams.
-// It is written for the move to a shared staff tenant, where nobody can
-// create a bot, so it always ends on the user's own tsh login with
-// beam_mode required, whatever the machine used before.
+// machine to another cluster. It always ends on the user's own tsh login,
+// since prism's bot belongs to the old cluster.
+//
+// The company's central Beams tenant (centralCluster) is the exception
+// for recording: policy there requires every AI session to be recorded,
+// and nobody can create a bot, so a move there also switches on beam_mode
+// required and clears beam_roles. A move to any other cluster, such as a
+// tenant of one's own, keeps this machine's recording settings as they
+// are.
 //
 // Nothing changes until the new cluster has been proven: the user logged
 // in there, it serves the LLM apps, the login can use Beams and (unless
@@ -46,11 +51,15 @@ func cmdMove(args []string) error {
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), `prism move <cluster> [--dry-run] [--yes] [--no-test]
 
-Moves this machine to another Teleport cluster and records every session
-there in Beams: logs you in to the cluster, checks it serves the LLM apps
-and that you can use Beams, proves inference works through a test beam,
-then switches prism to it (your own login, beam_mode required) and
-restarts the daemon on the same port. Nothing changes if a check fails.
+Moves this machine to another Teleport cluster: logs you in to the
+cluster, checks it serves the LLM apps and, when sessions are recorded,
+that you can use Beams and that inference works through a test beam, then
+switches prism to it (your own login) and restarts the daemon on the same
+port. Nothing changes if a check fails.
+
+Moving to the central Beams tenant (central.beams.run) also switches on
+recording every session (beam_mode required), as policy there requires.
+Any other cluster keeps this machine's beam_mode and beam_roles.
 
   prism move central.beams.run
 
@@ -69,7 +78,11 @@ Flags:
 	s, _ := state.Load()
 	plan := newMovePlan(cfg, s, target)
 	if plan.noop() {
-		fmt.Fprintf(os.Stderr, "prism move: this machine is already on %s with your own login, recording every session in Beams. Nothing to do.\n", target)
+		if plan.Central() {
+			fmt.Fprintf(os.Stderr, "prism move: this machine is already on %s with your own login, recording every session in Beams. Nothing to do.\n", target)
+		} else {
+			fmt.Fprintf(os.Stderr, "prism move: this machine is already on %s. Nothing to do.\n", target)
+		}
 		return nil
 	}
 	fmt.Fprint(os.Stderr, plan.render())
@@ -93,8 +106,8 @@ Flags:
 	// Every tsh call from here on is aimed at the new cluster.
 	tshwrap.SetProxy(target)
 
-	// 1. A login there: beams belong to a person, and the central tenant
-	// offers no bot.
+	// 1. A login there: prism's bot, if any, is the old cluster's, beams
+	// belong to a person, and the central tenant offers no bot.
 	if _, ok := loginUsable(); !ok {
 		if !isTerminal(os.Stdin) {
 			return fail(1, fmt.Errorf("no Teleport login for %s: run `tsh login --proxy=%s`, then this again", target, target))
@@ -117,27 +130,36 @@ Flags:
 	}
 	step(2, "%s serves %s", target, describeServed(served))
 
-	// 3. Beams, as the login that will start them.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	_, err = tshwrap.BeamsList(ctx)
-	cancel()
-	if err != nil {
-		return fail(3, fmt.Errorf("can't use Beams on %s: %w\nprism: an account needs a Beams role (beam-user)", target, err))
+	// 3. Beams, as the login that will start them. Only when the machine
+	// will record: a move that keeps recording off needs no Beams there.
+	recording := plan.ToMode != config.BeamOff
+	if recording {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_, err = tshwrap.BeamsList(ctx)
+		cancel()
+		if err != nil {
+			return fail(3, fmt.Errorf("can't use Beams on %s: %w\nprism: an account needs a Beams role (beam-user)", target, err))
+		}
+		step(3, "Beams available on %s", target)
+	} else {
+		step(3, "Beams not checked: this machine doesn't record sessions (beam_mode off)")
 	}
-	step(3, "Beams available on %s", target)
 
 	// 4. One request through a test beam, started as the daemon will start
-	// them: with all the user's roles, since beam_roles is cleared.
+	// them: with the beam_roles the move leaves (none means all the user's
+	// roles).
 	a := fromCluster(served[router.AnthropicAppName], defaultAnthropicTestModel)
 	o := fromCluster(served[router.OpenAIAppName], defaultOpenAITestModel)
-	if *noTest {
+	if !recording {
+		step(4, "test beam skipped: nothing will go through a beam")
+	} else if *noTest {
 		step(4, "test beam skipped (--no-test)")
 	} else {
 		fmt.Fprintln(os.Stderr, "prism: [4/7] starting a test beam (about 30 seconds)…")
 		sub := func(n int, format string, a ...any) {
 			fmt.Fprintf(os.Stderr, "prism:       test %d/6: %s\n", n, fmt.Sprintf(format, a...))
 		}
-		if err := runBeamTrial(beamTrialSpec{Proxy: target, AnthropicModel: a.Model, OpenAIModel: o.Model}, sub); err != nil {
+		if err := runBeamTrial(beamTrialSpec{Roles: plan.ToRoles, Proxy: target, AnthropicModel: a.Model, OpenAIModel: o.Model}, sub); err != nil {
 			return fail(4, fmt.Errorf("test beam: %w", err))
 		}
 		step(4, "inference works through a beam on %s", target)
@@ -150,10 +172,10 @@ Flags:
 	}
 	cfg.Proxy = target
 	cfg.Identity = state.IdentitySourceTSH
-	cfg.BeamMode = config.BeamRequired
-	if plan.ClusterChanges() {
-		cfg.BeamRoles = nil
+	if plan.Central() {
+		cfg.BeamMode = config.BeamRequired
 	}
+	cfg.BeamRoles = plan.ToRoles
 	if err := config.Save(cfg); err != nil {
 		return fail(5, err)
 	}
@@ -166,8 +188,11 @@ Flags:
 	// The skill that teaches agents to link recordings in PRs, as the
 	// launchers keep it (and not if `prism setup skill --remove` said no).
 	keepSkillCurrent(cfg)
-	note := "proxy=" + target + ", identity=tsh, beam_mode=required"
-	if plan.ClusterChanges() && len(plan.BeamRoles) > 0 {
+	note := "proxy=" + target + ", identity=tsh, beam_mode=" + plan.ToMode
+	if plan.ToMode == plan.FromMode {
+		note += " (unchanged)"
+	}
+	if plan.rolesCleared() {
 		note += ", beam_roles unset"
 	}
 	if backup != "" {
@@ -191,7 +216,7 @@ Flags:
 
 	// 7. The daemon says it is recording.
 	if plan.Port != 0 {
-		if mode, err := waitForBeamMode(config.BeamRequired, 30*time.Second); err != nil {
+		if mode, err := waitForBeamMode(plan.ToMode, 30*time.Second); err != nil {
 			fmt.Fprintf(os.Stderr, "prism: [7/%d] warning: %v — `prism doctor` explains\n", moveSteps, err)
 		} else {
 			step(7, "the daemon is back, with beam_mode %s", mode)
@@ -250,14 +275,21 @@ func normalizeCluster(s string) string {
 	return withDefaultPort(s)
 }
 
+// centralCluster is the company's shared Beams tenant. Policy there
+// requires every AI session to be recorded, so a move there switches
+// recording on; a move anywhere else leaves it as the machine had it.
+const centralCluster = "central.beams.run:443"
+
 // movePlan is what a move changes, read before anything is touched.
 type movePlan struct {
 	From, To     string // proxies as host:port; From may be ""
 	FromIdentity string // state.IdentitySourceTSH or ...Tbot
 	FromMode     string // the effective beam mode
+	ToMode       string // the effective beam mode after the move
 	BeamRoles    []string
-	Port         int    // the running daemon's router port, or 0
-	Bot          string // prism's bot on the old cluster, when leaving tbot
+	ToRoles      []string // beam_roles after the move
+	Port         int      // the running daemon's router port, or 0
+	Bot          string   // prism's bot on the old cluster, when leaving tbot
 }
 
 func newMovePlan(cfg *config.Config, s *state.State, target string) movePlan {
@@ -266,7 +298,17 @@ func newMovePlan(cfg *config.Config, s *state.State, target string) movePlan {
 		To:           target,
 		FromIdentity: state.IdentitySourceTSH,
 		FromMode:     cfg.Beam(),
+		ToMode:       cfg.Beam(),
 		BeamRoles:    cfg.BeamRoles,
+		ToRoles:      cfg.BeamRoles,
+	}
+	if p.Central() {
+		p.ToMode = config.BeamRequired
+		// Roles narrowed for another cluster would keep beams from the
+		// tenant's MCP servers, a reason to move there.
+		if p.ClusterChanges() {
+			p.ToRoles = nil
+		}
 	}
 	if cfg.Identity != "" {
 		p.FromIdentity = cfg.Identity
@@ -291,8 +333,23 @@ func newMovePlan(cfg *config.Config, s *state.State, target string) movePlan {
 // only switching an existing one over.
 func (p movePlan) ClusterChanges() bool { return !strings.EqualFold(p.From, p.To) }
 
+// Central reports whether the move is to the central Beams tenant.
+func (p movePlan) Central() bool {
+	host, _, _ := strings.Cut(p.To, ":")
+	want, _, _ := strings.Cut(centralCluster, ":")
+	return strings.EqualFold(host, want)
+}
+
+func (p movePlan) rolesCleared() bool { return len(p.BeamRoles) > 0 && len(p.ToRoles) == 0 }
+
+// noop: already on the cluster. Only the central tenant has more to
+// change on the same cluster, the login and recording, and only when the
+// machine doesn't already have them.
 func (p movePlan) noop() bool {
-	return !p.ClusterChanges() && p.FromIdentity == state.IdentitySourceTSH && p.FromMode == config.BeamRequired
+	if p.ClusterChanges() {
+		return false
+	}
+	return !p.Central() || (p.FromIdentity == state.IdentitySourceTSH && p.FromMode == config.BeamRequired)
 }
 
 func (p movePlan) from() string {
@@ -316,20 +373,29 @@ func (p movePlan) render() string {
 	} else {
 		row("identity", "your own Teleport login (unchanged)")
 	}
-	if p.FromMode == config.BeamRequired {
-		row("Beams", "required (unchanged)")
-	} else {
-		row("Beams", p.FromMode+" → required: every session is recorded, and inference pauses when your login runs out")
+	switch {
+	case p.FromMode == p.ToMode && p.ToMode == config.BeamOff:
+		row("Beams", "off (unchanged): sessions aren't recorded; `prism setup beams` switches it on")
+	case p.FromMode == p.ToMode:
+		row("Beams", p.ToMode+" (unchanged)")
+	default:
+		row("Beams", p.FromMode+" → required: every session is recorded, as policy on this tenant requires, and inference pauses when your login runs out")
 	}
-	if p.ClusterChanges() && len(p.BeamRoles) > 0 {
+	if p.rolesCleared() {
 		row("beam_roles", strings.Join(p.BeamRoles, ",")+" → unset, so beams carry your roles there (and reach its MCP servers)")
+	} else if p.ClusterChanges() && len(p.ToRoles) > 0 {
+		row("beam_roles", strings.Join(p.ToRoles, ",")+" (unchanged), so those roles must exist there")
 	}
 	if p.Port != 0 {
 		row("daemon", fmt.Sprintf("restarts on 127.0.0.1:%d once nothing is in flight; agent sessions using prism lose their connection, this one included", p.Port))
 	} else {
 		row("daemon", "not running; it starts on the new cluster with `prism up`")
 	}
-	fmt.Fprintf(&b, "\nNothing changes until %s is proven: your login there, its LLM apps,\nBeams, and one request through a test beam.\n", p.To)
+	if p.ToMode == config.BeamOff {
+		fmt.Fprintf(&b, "\nNothing changes until %s is proven: your login there and its LLM apps.\n", p.To)
+	} else {
+		fmt.Fprintf(&b, "\nNothing changes until %s is proven: your login there, its LLM apps,\nBeams, and one request through a test beam.\n", p.To)
+	}
 	if p.FromIdentity == state.IdentitySourceTbot && p.ClusterChanges() {
 		fmt.Fprintf(&b, "Left alone: prism's bot on %s and the tbot directory, so you can move back.\n", p.from())
 	}
@@ -342,10 +408,18 @@ func (p movePlan) render() string {
 // models.
 func (p movePlan) afterword(cfg *config.Config, served map[string][]string, backup string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\nprism move: done. prism is on %s and records every session in Beams.\n", p.To)
-	b.WriteString("  - The first request of a session starts its beam (about 15 seconds; the\n" +
-		"    launchers start one ahead). `prism beam link --pr` puts the recordings in a PR.\n")
-	b.WriteString("  - When your login runs out, prism pauses inference and says so: `prism login`.\n")
+	switch p.ToMode {
+	case config.BeamOff:
+		fmt.Fprintf(&b, "\nprism move: done. prism is on %s, with your own login.\n", p.To)
+		b.WriteString("  - Sessions aren't recorded in Beams, as before: `prism setup beams` switches it on.\n")
+	default:
+		fmt.Fprintf(&b, "\nprism move: done. prism is on %s and records sessions in Beams (beam_mode %s).\n", p.To, p.ToMode)
+		b.WriteString("  - The first request of a session starts its beam (about 15 seconds; the\n" +
+			"    launchers start one ahead). `prism beam link --pr` puts the recordings in a PR.\n")
+		if p.ToMode == config.BeamRequired {
+			b.WriteString("  - When your login runs out, prism pauses inference and says so: `prism login`.\n")
+		}
+	}
 	for _, k := range []struct{ key, app, model string }{
 		{"anthropic_test_model", router.AnthropicAppName, cfg.AnthropicTestModel},
 		{"openai_test_model", router.OpenAIAppName, cfg.OpenAITestModel},
@@ -359,6 +433,10 @@ func (p movePlan) afterword(cfg *config.Config, served map[string][]string, back
 	if p.FromIdentity == state.IdentitySourceTbot && p.ClusterChanges() {
 		fmt.Fprintf(&b, "  - prism's bot %s is still on %s. Once you won't move back, remove it there\n"+
 			"    with `tctl --auth-server=%s bots rm %s` (and its role and token).\n", p.Bot, p.from(), p.from(), p.Bot)
+		if !p.Central() {
+			b.WriteString("  - To use a bot (tbot) here instead of your login, `prism tbot bootstrap --proxy\n" +
+				"    " + p.To + "` prints the steps.\n")
+		}
 	}
 	if backup != "" {
 		path, _ := config.Path()

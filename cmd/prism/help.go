@@ -30,8 +30,8 @@ even when tbot carries prism's tunnels.`,
   prism beam start             warm a beam for the next session (with
                                beam_mode off: start the one beam)
 
-Once switched on (` + "`prism setup beams`" + `, or ` + "`prism move <cluster>`" + ` to
-a new cluster), prism sends inference only through a beam (beam_mode
+Once switched on (` + "`prism setup beams`" + `, or ` + "`prism move central.beams.run`" + `,
+which switches it on as policy there requires), prism sends inference only through a beam (beam_mode
 required), so every agent session is recorded, summarised and classified
 in Beams as if it had run there. Recording is off until then. The agent, the code and the tools stay on
 this machine; only the LLM traffic passes through the beam.

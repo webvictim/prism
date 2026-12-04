@@ -157,6 +157,21 @@ func (e *env) daemonLog() string {
 	return b.String()
 }
 
+// TestLiveTunnels is prism's everyday path: `prism up` in tsh mode, the
+// two tunnels, and `prism test` sending one request to each app through
+// the router.
+func TestLiveTunnels(t *testing.T) {
+	e := newEnv(t)
+	e.up()
+	_, errOut, err := e.prism("test",
+		"--anthropic-model", cmp.Or(os.Getenv("PRISM_LIVE_ANTHROPIC_MODEL"), "claude-sonnet-5"),
+		"--openai-model", cmp.Or(os.Getenv("PRISM_LIVE_OPENAI_MODEL"), "gpt-6-luna"))
+	t.Log(errOut)
+	if err != nil {
+		t.Fatalf("prism test: %v\ndaemon log:\n%s", err, e.daemonLog())
+	}
+}
+
 type laneStatus struct {
 	Beam struct {
 		UUID     string `json:"uuid"`
@@ -200,7 +215,7 @@ func TestLiveBeamTrial(t *testing.T) {
 func TestLiveRecordedSession(t *testing.T) {
 	e := newEnv(t)
 	e.must("config", "set", "beam_mode", "required")
-	e.must("up", "--tsh", "--port", fmt.Sprint(e.port))
+	e.up()
 
 	session := fmt.Sprintf("prism-live-%d", time.Now().UnixNano())
 	anthropic := cmp.Or(os.Getenv("PRISM_LIVE_ANTHROPIC_MODEL"), "claude-sonnet-5")
@@ -233,6 +248,38 @@ func TestLiveRecordedSession(t *testing.T) {
 	}
 }
 
+// up starts prism in tsh mode and waits for both tunnels: `prism up`
+// returns once the router answers, a moment before tsh is listening.
+func (e *env) up() {
+	e.t.Helper()
+	e.must("up", "--tsh", "--port", fmt.Sprint(e.port))
+	b, err := os.ReadFile(filepath.Join(e.cfg, "prism", "state.json"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var st struct {
+		Anthropic int `json:"anthropic_port"`
+		OpenAI    int `json:"openai_port"`
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		e.t.Fatal(err)
+	}
+	for _, p := range []int{st.Anthropic, st.OpenAI} {
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p), time.Second)
+			if err == nil {
+				_ = c.Close()
+				break
+			}
+			if time.Now().After(deadline) {
+				e.t.Fatalf("tunnel on %d never came up\ndaemon log:\n%s", p, e.daemonLog())
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+}
+
 func (e *env) post(path string, headers map[string]string, body string) {
 	e.t.Helper()
 	req, err := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d%s", e.port, path), strings.NewReader(body))
@@ -243,7 +290,7 @@ func (e *env) post(path string, headers map[string]string, body string) {
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	// The first request waits for its beam to start.
+	// Generous: a beam start, a cold tunnel and a slow model all take time.
 	resp, err := (&http.Client{Timeout: 3 * time.Minute}).Do(req)
 	if err != nil {
 		e.t.Fatalf("POST %s: %v\ndaemon log:\n%s", path, err, e.daemonLog())

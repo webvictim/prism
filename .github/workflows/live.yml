@@ -2,8 +2,9 @@ name: Live
 
 # prism against a real cluster: real beams and real inference, billed to
 # the tenant's token quota. The fake cluster in integration/ covers
-# everything else on every push; this proves the part only a cluster can,
-# that a beam starts and carries both APIs (live/live_test.go).
+# prism's own behaviour on every push; this proves what only a cluster
+# can, that the real tsh, tunnels, beams and gateway carry both APIs
+# (live/live_test.go).
 #
 # Who it runs as: the `prism-ci` bot on fresh-beans, which joins with
 # GitHub's OIDC token. The bot has only `beam-user` (beams it owns, and

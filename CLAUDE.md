@@ -86,10 +86,12 @@ usage without `prompt_tokens_details`.
 ### Live tests
 
 `live/` (build tag `live`, so `go test ./...` never runs it) runs the
-real prism and the real tsh against a real cluster: `prism beam test`,
-then a `beam_mode required` daemon that starts beams for a Claude Code
-and a Codex session, carries a request each, and ends them. It spends
-real tokens. It skips unless given `PRISM_LIVE_PROXY` and an identity:
+real prism and the real tsh against a real cluster: `prism up` in tsh
+mode, waiting for both tunnels, then `prism test`, one request each to
+Messages, chat/completions and Responses; `prism beam test`; and a
+`beam_mode required` daemon that starts beams for a Claude Code and a
+Codex session, carries a request each, and ends them. It spends real
+tokens. It skips unless given `PRISM_LIVE_PROXY` and an identity:
 `TELEPORT_IDENTITY_FILE` (a bot's tbot identity output; CI) or
 `PRISM_LIVE_TELEPORT_HOME` (a scratch login of its own, never `~/.tsh`,
 which it refuses). Cleanup removes every beam the test saw.
@@ -100,11 +102,17 @@ PRISM_LIVE_PROXY=fresh-beans.beams.sh:443 TELEPORT_IDENTITY_FILE=… \
 ```
 
 **prism needs nothing special to run as a bot**: tsh reads
-`TELEPORT_IDENTITY_FILE`, so every tsh call prism makes (status, beams
-add/rm, `ssh -L`, apps ls) uses it. Verified 2026-12-04 on fresh-beans
-with the stock 18.11 tsh: both tests pass, and the bot's beams record
-`beam_id` chunks as `bot-beam-<uuid>` like anyone's. What a bot needs
-from the cluster, all found live:
+`TELEPORT_IDENTITY_FILE`, so every tsh call prism makes (status, `proxy
+app`, beams add/rm, `ssh -L`, apps ls) uses it. Verified 2026-12-04 on
+fresh-beans with the stock 18.11 tsh: every test passes, and the bot's
+beams record `beam_id` chunks as `bot-beam-<uuid>` like anyone's.
+
+**`prism up` returns before the tunnels listen**: it waits for the
+router, and `tsh proxy app` binds its port a moment later, so a request
+sent at once gets a 502. Both harnesses wait for the tunnel ports after
+`up`; the first live run failed without it.
+
+What a bot needs from the cluster to start beams, all found live:
 
 - **`spec.direct_unscoped_role_assignment: true` on the bot.** Without
   it `tsh beams add` answers "Creating a beam or phase from a bot
@@ -139,7 +147,9 @@ workflow runs on `pull_request_target` (the only way a fork's PR gets an
 OIDC token, and the workflow file always comes from main), picking
 `live` for the owner, members and collaborators, and `live-external`,
 which has a required reviewer, for anyone else: their code can join as
-the bot, so nothing runs until a maintainer has read it. Both
+the bot, so nothing runs until a maintainer has read it.
+Merged code doesn't make someone a collaborator (that's
+`CONTRIBUTOR`); being invited to the repository does. Both
 environments accept main only, so a `workflow_dispatch` from a branch
 with an edited workflow can't use them. It runs only when the repository
 variables `PRISM_LIVE_ENABLED=true` and `PRISM_LIVE_TELEPORT_VERSION`

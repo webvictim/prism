@@ -1,0 +1,96 @@
+name: Live
+
+# prism against a real cluster: real beams and real inference, billed to
+# the tenant's token quota. The fake cluster in integration/ covers
+# everything else on every push; this proves the part only a cluster can,
+# that a beam starts and carries both APIs (live/live_test.go).
+#
+# Who it runs as: the `prism-ci` bot on fresh-beans, which joins with
+# GitHub's OIDC token. The bot has only `beam-user` (beams it owns, and
+# the two LLM apps), and its join token accepts this repository only, and
+# only from the two environments below.
+#
+# Who may spend tokens:
+#   - pull requests from the repository's owner, members and collaborators
+#     run in the `live` environment, straight away;
+#   - anyone else's run in `live-external`, which has required reviewers:
+#     nothing runs, and no token is spent, until a maintainer has read the
+#     change and approved the deployment.
+# pull_request_target is what lets a fork's pull request get the OIDC
+# token at all, and is why the approval matters: it runs the pull
+# request's code with the ability to join as the bot. The workflow file
+# itself always comes from the base branch, so a pull request can't
+# change these rules for its own run.
+#
+# It needs a v19 tbot (the bot uses direct role assignment, which 18.x
+# can't use), so it stays off until the repository variable
+# PRISM_LIVE_ENABLED is `true` and PRISM_LIVE_TELEPORT_VERSION names a
+# published v19 release.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: live-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    if: vars.PRISM_LIVE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Trusted authors run in `live`; everyone else waits for approval.
+    environment: ${{ (github.event_name != 'pull_request_target' || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && 'live' || 'live-external' }}
+    env:
+      PROXY: fresh-beans.beams.sh:443
+      TELEPORT_TOOLS_VERSION: 'off'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Install Teleport client tools
+        env:
+          VERSION: ${{ vars.PRISM_LIVE_TELEPORT_VERSION }}
+        run: |
+          curl -fsSL "https://cdn.teleport.dev/teleport-v${VERSION}-linux-amd64-bin.tar.gz" | tar -xz
+          sudo install teleport/tsh teleport/tbot /usr/local/bin/
+          tsh version --client
+          tbot version
+
+      - name: Join fresh-beans as prism-ci
+        run: |
+          mkdir -p "$RUNNER_TEMP/tbot"
+          cat > "$RUNNER_TEMP/tbot.yaml" <<EOF
+          version: v2
+          proxy_server: $PROXY
+          oneshot: true
+          onboarding:
+            join_method: github
+            token: prism-ci-github
+          storage:
+            type: memory
+          credential_ttl: 30m
+          services:
+            - type: identity
+              allow_reissue: true
+              destination:
+                type: directory
+                path: $RUNNER_TEMP/tbot
+          EOF
+          tbot start -c "$RUNNER_TEMP/tbot.yaml"
+          echo "TELEPORT_IDENTITY_FILE=$RUNNER_TEMP/tbot/identity" >> "$GITHUB_ENV"
+
+      - name: Live tests
+        env:
+          PRISM_LIVE_PROXY: ${{ env.PROXY }}
+        run: go test -tags live -count=1 -v ./live/

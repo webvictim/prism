@@ -81,6 +81,61 @@ It found its first bug on its first run: translated chat/completions
 replies recorded no cache reads, because `internal/capture` read chat
 usage without `prompt_tokens_details`.
 
+### Live tests
+
+`live/` (build tag `live`, so `go test ./...` never runs it) runs the
+real prism and the real tsh against a real cluster: `prism beam test`,
+then a `beam_mode required` daemon that starts beams for a Claude Code
+and a Codex session, carries a request each, and ends them. It spends
+real tokens. It skips unless given `PRISM_LIVE_PROXY` and an identity:
+`TELEPORT_IDENTITY_FILE` (a bot's tbot identity output; CI) or
+`PRISM_LIVE_TELEPORT_HOME` (a scratch login of its own, never `~/.tsh`,
+which it refuses). Cleanup removes every beam the test saw.
+
+```bash
+PRISM_LIVE_PROXY=fresh-beans.beams.sh:443 TELEPORT_IDENTITY_FILE=… \
+  go test -tags live -count=1 -v ./live/
+```
+
+**prism needs nothing special to run as a bot**: tsh reads
+`TELEPORT_IDENTITY_FILE`, so every tsh call prism makes (status, beams
+add/rm, `ssh -L`, apps ls) uses it. Verified 2026-12-04 on fresh-beans
+with the stock 18.11 tsh: both tests pass, and the bot's beams record
+`beam_id` chunks as `bot-beam-<uuid>` like anyone's. What a bot needs
+from the cluster, all found live:
+
+- **`spec.direct_unscoped_role_assignment: true` on the bot.** Without
+  it `tsh beams add` answers "Creating a beam or phase from a bot
+  requires that `spec.direct_unscoped_role_assignment` is enabled on the
+  bot resource". It is **immutable**, so an existing bot can't gain it:
+  prism's own `prism-bot-<host>` bots can't start beams, and that stays
+  the user's login (see Beam egress).
+- **v19 tctl and tbot.** 18.x tctl rejects the field ("unknown field"),
+  and an 18.x tbot asks for no roles ("at least one role request is
+  required") or, given `roles:`, impersonation, which is refused. Under
+  managed updates the installed tctl re-executes into the cluster's
+  pinned 18.11.10, so a v19 build needs `TELEPORT_TOOLS_VERSION=off`.
+  tsh can stay 18.x. No v19 is published yet (2026-12-04), which is
+  what keeps CI off.
+- **`allow_reissue: true`** on the identity output, and a non-renewable
+  join (bound keypair, or GitHub): the token join method is refused.
+- **Roles**: stock `beam-user` alone. Its expressions key on
+  `user.metadata.name`, which is `bot-<name>` for a bot.
+
+**CI** (`.github/workflows/live.yml`) joins as the `prism-ci` bot on
+fresh-beans (beam-user, direct assignment) with GitHub's OIDC token. Its
+join token `prism-ci-github` accepts `webvictim/prism`, ref
+`refs/heads/main`, environment `live` or `live-external` only. The
+workflow runs on `pull_request_target` (the only way a fork's PR gets an
+OIDC token, and the workflow file always comes from main), picking
+`live` for the owner, members and collaborators, and `live-external`,
+which has a required reviewer, for anyone else: their code can join as
+the bot, so nothing runs until a maintainer has read it. Both
+environments accept main only, so a `workflow_dispatch` from a branch
+with an edited workflow can't use them. It runs only when the repository
+variables `PRISM_LIVE_ENABLED=true` and `PRISM_LIVE_TELEPORT_VERSION`
+(a published v19, for tbot) are set.
+
 ## Architecture: direct cluster app tunnels
 
 Prism tunnels traffic to two cluster-wide Teleport apps (`anthropic` and
@@ -197,6 +252,7 @@ internal/tshwrap/      thin wrappers around tsh apps/status commands
 integration/           the real binary against a fake cluster
   faketsh/             a tsh whose tunnels lead to the test's gateway
   gateway_test.go      the fake gateway, strict where the real one is
+live/                  the real binary against a real cluster (`-tags live`)
 ```
 
 ## State file
@@ -861,7 +917,8 @@ running the agent in the beam (only the inference needs to be there).
   add` it doesn't exist yet ("unable to locate node matching UUID-like
   target").
 - Beams need the **user's** tsh login, even in tbot mode: the prism bot
-  has no `beam` rules, and the delegator should be the person. A
+  has no `beam` rules, can't gain the immutable bot field beams need (see
+  [Live tests](#live-tests)), and the delegator should be the person. A
   delegation session can't be narrowed to beams either:
   `blockedInDelegationSession` (`lib/services/access_checker.go`) allows
   a resource-restricted session list/read verbs only, so `beam:create`

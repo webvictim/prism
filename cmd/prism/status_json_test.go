@@ -251,7 +251,7 @@ func TestStatusWithoutJSONIsUnchanged(t *testing.T) {
 		"Anthropic:   127.0.0.1:7333 (app=anthropic)",
 		"OpenAI:      127.0.0.1:7334 (app=openai)",
 		"Identity:    ok as alice on example.teleport.sh (expires in 8h0m0s)",
-		"Beams:       mode required; daemon status unavailable",
+		"Beams:       off — inference isn't recorded in Beams (`prism setup beams` to record it)",
 		"Created:     " + created.Local().Format(time.RFC3339) + " (",
 		"State file:  " + statePath,
 		"Daemon log:  " + logfile.LatestPath(logDir),

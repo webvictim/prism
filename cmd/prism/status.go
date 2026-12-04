@@ -104,9 +104,6 @@ func cmdStatus(args []string) error {
 	} else {
 		fmt.Fprintf(os.Stdout, "Daemon log:  %s\n", logfile.LatestPath(logDir))
 	}
-	if cfg, _ := config.Load(); beamMigrationNotice(cfg) != "" {
-		fmt.Fprintln(os.Stdout, "\n"+beamMigrationSteps)
-	}
 	if unhealthy {
 		fmt.Fprintln(os.Stdout, "\nSomething above isn't healthy — `prism doctor` checks it all and says what to do.")
 	}
@@ -118,11 +115,8 @@ func cmdStatus(args []string) error {
 func statusBeamLine(port int) (string, bool) {
 	cfg, _ := config.Load()
 	mode := cfg.Beam()
-	if cfg.BeamUnmigrated() {
-		return "NOT recorded — this tbot machine hasn't switched yet: `prism setup beams` (steps below)", false
-	}
 	if mode == config.BeamOff {
-		return "off — inference isn't recorded in Beams", true
+		return "off — inference isn't recorded in Beams (`prism setup beams` to record it)", true
 	}
 	_, loggedIn := loginUsable()
 	b, _, err := beamRequest(http.MethodGet, "", 3*time.Second)
@@ -140,20 +134,6 @@ func statusBeamLine(port int) (string, bool) {
 	}
 	return fmt.Sprintf("mode %s; no beam yet — the next request starts one", mode), true
 }
-
-// beamMigrationSteps is the full switch for an upgraded tbot machine, for
-// `prism status` and the release notes alike.
-const beamMigrationSteps = `Recording in Beams — this machine (tbot) hasn't switched yet:
-  AI-assisted PRs need a session recorded in Teleport Beams. prism records
-  every session once you switch, which is one command:
-
-    prism setup beams
-
-  It logs you in to Teleport with your own account (beams belong to a
-  person, so tbot can't start them), checks you can use Beams, and switches
-  prism to send inference only through a beam. Nothing restarts.
-  From then on, when your login runs out prism pauses inference and says
-  so: ` + "`prism login`" + ` resumes it.`
 
 func tbotStaleTTLWarning(tbotDir string) string {
 	if tbotDir == "" {

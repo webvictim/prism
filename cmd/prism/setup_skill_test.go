@@ -106,13 +106,14 @@ func TestKeepSkillCurrent(t *testing.T) {
 	claudeSkill := filepath.Join(home, ".claude", "skills", skillName, "SKILL.md")
 	agentsSkill := filepath.Join(home, ".agents", "skills", skillName, "SKILL.md")
 
-	// Recording off (an unswitched tbot machine): nothing written.
-	keepSkillCurrent(&config.Config{Identity: "tbot"})
+	// Recording off, the default: nothing written.
+	keepSkillCurrent(&config.Config{})
 	if _, err := os.Stat(claudeSkill); err == nil {
 		t.Fatal("installed the skill with recording off")
 	}
-	// The default: installed in both places.
-	keepSkillCurrent(&config.Config{})
+	// Recording on: installed in both places.
+	rec := &config.Config{BeamMode: config.BeamRequired}
+	keepSkillCurrent(rec)
 	for _, p := range []string{claudeSkill, agentsSkill} {
 		if b, err := os.ReadFile(p); err != nil || string(b) != string(beamSkill) {
 			t.Errorf("%s not installed: %v", p, err)
@@ -121,7 +122,7 @@ func TestKeepSkillCurrent(t *testing.T) {
 	// A stale prism copy is updated; a file the user owns is left alone.
 	_ = os.WriteFile(claudeSkill, []byte("old "+skillMarker), 0o644)
 	_ = os.WriteFile(agentsSkill, []byte("mine"), 0o644)
-	keepSkillCurrent(&config.Config{})
+	keepSkillCurrent(rec)
 	if b, _ := os.ReadFile(claudeSkill); string(b) != string(beamSkill) {
 		t.Error("a stale prism copy wasn't updated")
 	}
@@ -131,7 +132,7 @@ func TestKeepSkillCurrent(t *testing.T) {
 	// After `prism setup skill --remove`, it stays removed.
 	off := false
 	_ = os.Remove(claudeSkill)
-	keepSkillCurrent(&config.Config{SkillAuto: &off})
+	keepSkillCurrent(&config.Config{BeamMode: config.BeamRequired, SkillAuto: &off})
 	if _, err := os.Stat(claudeSkill); err == nil {
 		t.Error("reinstalled after the user removed it")
 	}

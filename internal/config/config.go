@@ -109,18 +109,18 @@ type Config struct {
 	// BeamMode decides whether inference goes out through a Teleport beam,
 	// which records it as a Beams session (see internal/beam):
 	//
-	//   required  — default: only through a beam. One is started when the
-	//               first request needs it; with none to be had, requests
-	//               are refused with an error saying how to fix it.
+	//   required  — only through a beam. One is started when the first
+	//               request needs it; with none to be had, requests are
+	//               refused with an error saying how to fix it.
 	//   preferred — through a beam when one can be started, otherwise
 	//               through the tunnels, unrecorded, with a warning.
-	//   off       — through the tunnels, unrecorded, unless a beam was
-	//               started with `prism beam start`.
+	//   off       — default: through the tunnels, unrecorded, unless a
+	//               beam was started with `prism beam start`.
 	//
-	// Empty means required, except on a machine set up for tbot, where it
-	// means off until the user opts in with `prism setup beams` (see
-	// BeamUnmigrated). The daemon re-reads it, so a change applies without
-	// a restart.
+	// Empty means off: recording is opt-in, so an upgrade never changes
+	// where anyone's inference goes. `prism setup beams` and `prism move`
+	// switch it to required. The daemon re-reads it, so a change applies
+	// without a restart.
 	BeamMode string `json:"beam_mode,omitempty"`
 	// BeamAutoLogin lets the daemon run `tsh login` itself when a beam is
 	// needed and there is no login, holding the request until the beam is
@@ -191,31 +191,20 @@ const (
 )
 
 // BeamModes are the values BeamMode accepts, default first.
-var BeamModes = []string{BeamRequired, BeamPreferred, BeamOff}
+var BeamModes = []string{BeamOff, BeamRequired, BeamPreferred}
 
-// Beam returns the effective beam mode. Unrecognised values count as the
-// default, so a typo can't switch recording off.
+// Beam returns the effective beam mode. Unset means off: recording in
+// Beams is opt-in. An unrecognised value counts as required, so a typo
+// in a mode someone chose can't quietly switch recording off.
 func (c *Config) Beam() string {
-	if c == nil {
-		return BeamRequired
+	if c == nil || c.BeamMode == "" {
+		return BeamOff
 	}
 	switch c.BeamMode {
 	case BeamPreferred, BeamOff:
 		return c.BeamMode
 	}
-	if c.BeamUnmigrated() {
-		return BeamOff
-	}
 	return BeamRequired
-}
-
-// BeamUnmigrated reports a machine set up for tbot that hasn't chosen a
-// beam mode. Recording in Beams needs the user's own tsh login, which a
-// tbot user may never have had, so such a machine isn't switched over on
-// upgrade: it carries on unrecorded, and prism tells the user how to
-// switch (`prism setup beams`) every time they run it.
-func (c *Config) BeamUnmigrated() bool {
-	return c != nil && c.BeamMode == "" && c.Identity == "tbot"
 }
 
 // ChatCompletionsShimEnabled reports whether the router should translate

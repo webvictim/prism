@@ -66,6 +66,9 @@ Usage:
   prism beam [start|status|end|link [--pr]|test]
                                   # record agent sessions in Teleport Beams
   prism login [--ttl <minutes>]   # the Teleport login beams need (tsh login)
+  prism setup beams               # record every session in Beams on this cluster
+  prism move <cluster> [--dry-run]
+                                  # move to another cluster and record every session there
   prism tbot [bootstrap|configure|status|reset]
   prism install                   # install as system service (Linux/macOS)
   prism uninstall                 # remove system service
@@ -96,7 +99,6 @@ func main() {
 	applyConfigEnv()
 	tshwrap.SetStdio(childStdio())
 	args := os.Args[2:]
-	maybeNagBeamMigration(os.Args[1])
 	switch os.Args[1] {
 	case "claude":
 		err = cmdClaude(args)
@@ -140,6 +142,8 @@ func main() {
 		err = cmdBeam(args)
 	case "login":
 		err = cmdLogin(args)
+	case "move":
+		err = cmdMove(args)
 	case "version", "--version", "-v":
 		fmt.Println("prism", version)
 	case daemonArg:

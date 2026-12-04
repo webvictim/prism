@@ -30,9 +30,10 @@ even when tbot carries prism's tunnels.`,
   prism beam start             warm a beam for the next session (with
                                beam_mode off: start the one beam)
 
-prism sends inference only through a beam (beam_mode required, the
-default), so every agent session is recorded, summarised and classified in
-Beams as if it had run there. The agent, the code and the tools stay on
+Once switched on (` + "`prism setup beams`" + `, or ` + "`prism move <cluster>`" + ` to
+a new cluster), prism sends inference only through a beam (beam_mode
+required), so every agent session is recorded, summarised and classified
+in Beams as if it had run there. Recording is off until then. The agent, the code and the tools stay on
 this machine; only the LLM traffic passes through the beam.
 
 Each session gets a beam of its own when it first sends a request, ended
@@ -42,8 +43,7 @@ is replaced before it expires. Its summary appears in Beams about 15
 minutes after it ends.
 
 Beams belong to a person, so this needs your own Teleport login, even
-when prism runs on tbot: ` + "`prism login`" + `. On a tbot machine that hasn't
-switched yet, ` + "`prism setup beams`" + ` does it once.`,
+when prism runs on tbot: ` + "`prism login`" + `.`,
 
 	"down": `prism down — stop the daemon and clear the session
 

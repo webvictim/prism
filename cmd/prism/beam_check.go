@@ -53,16 +53,39 @@ func beamTest(args []string) error {
 	}
 	step(1, "Teleport login %s", describeLogin())
 
+	a, o := probeDefaults(cfg)
+	return runBeamTrial(beamTrialSpec{
+		Roles:          cfg.BeamRoles,
+		Proxy:          cmp.Or(cfg.Proxy, tshwrap.Proxy()),
+		AnthropicModel: cmp.Or(*model, a.Model),
+		OpenAIModel:    cmp.Or(*oaiModel, o.Model),
+		Keep:           *keep,
+	}, step)
+}
+
+// beamTrialSpec is what a trial beam is started with and asked.
+type beamTrialSpec struct {
+	Roles                       []string // beam_roles; none means all standing roles
+	Proxy                       string   // the cluster, for the recording link
+	AnthropicModel, OpenAIModel string
+	Keep                        bool
+}
+
+// runBeamTrial is steps 2 to 6 of `prism beam test`: start a beam of its
+// own, open its forwards, send one request to each LLM app through it and
+// remove it, reporting each step. `prism move` runs it against the cluster
+// it is moving to, before anything is switched.
+func runBeamTrial(spec beamTrialSpec, step func(n int, format string, a ...any)) error {
 	// 2. A beam, with the roles a daemon would give it.
 	roles := "all your standing roles"
-	if len(cfg.BeamRoles) > 0 {
-		roles = "roles " + strings.Join(cfg.BeamRoles, ",") + " (beam_roles)"
+	if len(spec.Roles) > 0 {
+		roles = "roles " + strings.Join(spec.Roles, ",") + " (beam_roles)"
 	}
 	logger := log.New(io.Discard, "", 0)
 	if os.Getenv("PRISM_DEBUG") != "" {
 		logger = log.New(os.Stderr, "prism: ", 0)
 	}
-	trial := beam.NewTrial(beam.NewTshOps(logger, func() []string { return cfg.BeamRoles }))
+	trial := beam.NewTrial(beam.NewTshOps(logger, func() []string { return spec.Roles }))
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	t0 := time.Now()
@@ -75,9 +98,9 @@ func beamTest(args []string) error {
 	defer func() {
 		rctx, rcancel := context.WithTimeout(context.Background(), time.Minute)
 		defer rcancel()
-		link := beam.Record{UUID: b.UUID, Proxy: cmp.Or(cfg.Proxy, tshwrap.Proxy())}.Link("")
-		switch err := trial.Close(rctx, *keep); {
-		case *keep:
+		link := beam.Record{UUID: b.UUID, Proxy: spec.Proxy}.Link("")
+		switch err := trial.Close(rctx, spec.Keep); {
+		case spec.Keep:
 			step(6, "left %s running, as asked: it expires at %s", b.ID, b.Expires.Local().Format("15:04"))
 		case err != nil:
 			step(6, "could not remove %s: %v — it expires at %s anyway", b.ID, err, b.Expires.Local().Format("15:04"))
@@ -99,14 +122,13 @@ func beamTest(args []string) error {
 	step(3, "forwards open through %s (%s)", b.ID, since(t0))
 
 	// 4–5. One request to each app.
-	a, o := probeDefaults(cfg)
 	for i, p := range []struct {
 		app, path, model string
 		body             map[string]any
 	}{
-		{"anthropic", "/v1/messages", cmp.Or(*model, a.Model), map[string]any{
+		{"anthropic", "/v1/messages", spec.AnthropicModel, map[string]any{
 			"max_tokens": 16, "messages": []map[string]string{{"role": "user", "content": "Reply with just: ok"}}}},
-		{"openai", "/v1/responses", cmp.Or(*oaiModel, o.Model), map[string]any{
+		{"openai", "/v1/responses", spec.OpenAIModel, map[string]any{
 			"max_output_tokens": 16, "input": "Reply with just: ok"}},
 	} {
 		p.body["model"] = p.model
@@ -114,7 +136,7 @@ func beamTest(args []string) error {
 		if err != nil {
 			failed = true
 			hint := ""
-			if len(cfg.BeamRoles) > 0 && strings.Contains(err.Error(), "403") {
+			if len(spec.Roles) > 0 && strings.Contains(err.Error(), "403") {
 				hint = " — beam_roles may not grant access to the " + p.app + " app"
 			}
 			return fmt.Errorf("[%d/6] %s inference through %s: %w%s", 4+i, p.app, b.ID, err, hint)

@@ -13,9 +13,10 @@ import (
 )
 
 // setupBeams implements `prism setup beams`: the one-time switch to
-// recording every session in Beams. It is what an upgraded tbot machine is
-// told to run (see config.BeamUnmigrated); a tsh machine is switched over
-// on upgrade, and running it there changes nothing but the skill.
+// recording every session in Beams on the cluster prism already uses.
+// Recording is opt-in (an unset beam_mode is off), so nothing switches a
+// machine over but this and `prism move`, which does the same while
+// moving to another cluster.
 //
 // It checks before it switches: once beam_mode is required, inference
 // stops without a beam, so a user who can't start one — no login, no
@@ -82,8 +83,8 @@ prism: done. A running daemon applies it within a few seconds: no restart.
     run `+"`prism login`"+`. `+"`prism claude`"+` and the other launchers log you in first.`)
 	if s, _ := state.Load(); (s != nil && s.Identity() == state.IdentitySourceTbot) || cfg.Identity == state.IdentitySourceTbot {
 		fmt.Fprintln(os.Stderr, `  - tbot now only carries prism's own checks. The central Beams tenant won't
-    offer tbot, so to be ready for it, switch to your login for those too:
-    `+"`prism config set identity tsh && prism down && prism up`")
+    offer tbot; when you move there, `+"`prism move central.beams.run`"+` switches
+    those to your login too.`)
 	}
 	return nil
 }
@@ -93,38 +94,4 @@ func cmpProxy(cfg *config.Config) string {
 		return cfg.Proxy
 	}
 	return "your cluster"
-}
-
-// beamMigrationNotice is the reminder an upgraded tbot machine gets until
-// it switches to recording in Beams, or "" when it isn't one.
-func beamMigrationNotice(cfg *config.Config) string {
-	if !cfg.BeamUnmigrated() {
-		return ""
-	}
-	return "prism: sessions on this machine aren't recorded in Teleport Beams, which AI-assisted PRs need.\n" +
-		"prism: switch once with `prism setup beams` (it adds your own Teleport login alongside tbot)."
-}
-
-// nagExempt are the commands that never print the migration reminder:
-// output that is eval'd or parsed, the daemon itself, and the commands
-// that report or fix it themselves.
-var nagExempt = map[string]bool{
-	"env": true, "__daemon": true, "version": true, "--version": true, "-v": true,
-	"help": true, "-h": true, "--help": true, "login": true, "config": true,
-	"status": true, "doctor": true, "setup": true,
-}
-
-// maybeNagBeamMigration prints the reminder before cmd runs, to a person
-// only: a program reading a launcher's stderr must not find it there.
-func maybeNagBeamMigration(cmd string) {
-	if nagExempt[cmd] || !isTerminal(os.Stderr) {
-		return
-	}
-	cfg, err := config.Load()
-	if err != nil {
-		return
-	}
-	if msg := beamMigrationNotice(cfg); msg != "" {
-		fmt.Fprintln(os.Stderr, msg)
-	}
 }

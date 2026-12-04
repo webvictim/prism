@@ -790,11 +790,6 @@ func oneLine(s string) string {
 // whether the agents know how to put that recording in a PR. Only
 // required mode can fail: there, no beam means no inference at all.
 func checkBeam(r *report, cfg *config.Config) {
-	if cfg.BeamUnmigrated() {
-		r.warn("beam", "sessions aren't recorded in Teleport Beams: this tbot machine hasn't switched since upgrading",
-			"`prism setup beams` — it adds your own Teleport login alongside tbot and switches prism to send inference only through a beam")
-		return
-	}
 	mode := cfg.Beam()
 	_, loggedIn := loginUsable()
 	b, _, err := beamRequest(http.MethodGet, "", 3*time.Second)
@@ -808,7 +803,7 @@ func checkBeam(r *report, cfg *config.Config) {
 		r.ok("beam", fmt.Sprintf("inference is recorded in %s (mode %s), expires %s",
 			st.Beam.Alias, mode, st.Beam.Expires.Local().Format(time.Kitchen)))
 	case mode == config.BeamOff:
-		r.info("beam", "mode off: inference isn't recorded in Beams (`prism config unset beam_mode` records every session)")
+		r.info("beam", "mode off: inference isn't recorded in Beams (`prism setup beams` records every session)")
 	case !loggedIn && mode == config.BeamRequired:
 		r.fail("beam", "mode required, and no Teleport login to start a beam with: inference is refused until there is one",
 			"`prism login`")

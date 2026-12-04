@@ -277,8 +277,19 @@ session is recorded, summarised and classified in Beams exactly as if the
 agent had run there. The agent, your code and your tools stay on this
 machine; only the LLM traffic passes through the beam.
 
-**This is on by default.** prism sends inference only through a beam, so
-every session is recorded without you doing anything:
+**It's off until you switch it on**, so upgrading changes nothing. On the
+cluster prism already uses, switching is one command:
+
+```bash
+prism setup beams
+```
+
+To move to another cluster and record there, such as the company's central
+Beams tenant, `prism move <cluster>` does both: see
+[Moving to the central Beams tenant](docs/moving-to-central.md).
+
+Once it's on, prism sends inference only through a beam, so every session
+is recorded without you doing anything:
 
 - **Each agent session gets a beam of its own**, started when it sends its
   first request (about 15 seconds; `prism claude` and the other launchers
@@ -318,52 +329,33 @@ to you.
 
 ### Upgrading
 
-**If prism uses your `tsh login`** (the default), there's nothing to do.
-Upgrading from v0.4 or earlier needs one `prism down && prism up`, because
-that daemon can't tell prism whether it's busy. After that, every session
-is recorded, and the launchers (`prism claude` and the rest) keep the
-agent skill installed and current. Later upgrades restart the daemon
-themselves, at the first launch that finds it idle.
+Upgrading never changes where your inference goes: whether prism uses your
+`tsh login` or tbot, it carries on unrecorded until you run `prism setup
+beams` or `prism move`. A machine that already chose (`beam_mode` set) keeps
+its choice. **On a 1.0 beta with your `tsh login`, recording was on without
+a setting; it is now off until you run `prism setup beams`.**
 
-**If prism uses tbot**, prism keeps working exactly as before, unrecorded,
-and reminds you each time you run it, until you switch. Switching is one
-command, the same for everyone (on a tsh machine it only confirms you're
-set):
+Upgrades restart the daemon themselves, at the first launch that finds it
+idle. Upgrading from v0.4 or earlier needs one `prism down && prism up`,
+because that daemon can't tell prism whether it's busy.
 
-```bash
-prism setup beams
-```
-
-It logs you in to Teleport with your own account (alongside tbot, which
-keeps carrying prism's own checks), checks that you can use Beams, switches
-prism to recording every session, and installs the agent skill. Nothing
-restarts. `prism status` and `prism doctor` show the same steps.
-
-The company's central Beams tenant won't offer tbot, and caps logins at 8
-hours, so the tsh login is the setup to get used to. To move a machine
-over to it now:
-
-```bash
-prism config set identity tsh && prism down && prism up
-```
-
-and, when the central tenant arrives, `prism config set proxy <its address>`
-followed by `prism down && prism up`.
+`prism setup beams` logs you in to Teleport with your own account (alongside
+tbot, if you use it, which keeps carrying prism's own checks), checks that
+you can use Beams, switches prism to recording every session, and installs
+the agent skill. Nothing restarts.
 
 ### Settings (for power users)
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `beam_mode` | `required` | `required`: inference only through a beam. `preferred`: through a beam when one can be started, otherwise unrecorded. `off`: unrecorded, unless you run `prism beam start` (then everything goes through that one beam until `prism beam end`). |
+| `beam_mode` | `off` | `required`: inference only through a beam. `preferred`: through a beam when one can be started, otherwise unrecorded. `off`: unrecorded, unless you run `prism beam start` (then everything goes through that one beam until `prism beam end`). |
 | `beam_scope` | `session` | `session`: a beam per agent session. `repo`: one per repository, shared by its sessions. |
 | `beam_max` | `10` | How many beams may run at once. |
 | `beam_auto_login` | `false` | When a login is needed, let the daemon open your browser and hold the request until the beam is up. For an identity provider that signs you in without a prompt; otherwise leave it off and use the link the agent shows. |
 | `beam_roles` | your standing roles | Delegate only these roles to each beam (`tsh beams add --roles`). `beam-user` is enough for inference; `prism beam test` checks a set. |
 
-All of them apply to a running daemon within a few seconds. Inference that
-doesn't need recording (personal projects on your own tenant, say) is
-`prism config set beam_mode off`; `prism config unset beam_mode` turns
-recording back on.
+All of them apply to a running daemon within a few seconds. `prism config
+unset beam_mode` turns recording off again, and `prism setup beams` back on.
 
 For a single launch, put a flag before the tool:
 
@@ -950,7 +942,8 @@ Two limitations worth knowing:
 | `prism setup skill [--remove]` | Install the `prism-beams` skill for Claude Code, Codex, OpenCode and Pi, so agents record work in Beams and link it in PRs. |
 | `prism beam status\|link [--pr]\|end\|test\|start` | The beams recording your sessions in Beams: what's running, the PR section, ending them, proving the path works; see [Recording sessions in Teleport Beams](#recording-sessions-in-teleport-beams). |
 | `prism login [--ttl <min>]` | `tsh login` to prism's cluster for as long as your roles allow — the login beams need. |
-| `prism setup beams [--auto-login]` | The one-time switch to recording every session in Beams, for a machine set up for tbot. |
+| `prism setup beams [--auto-login]` | The one-time switch to recording every session in Beams, on the cluster prism uses. |
+| `prism move <cluster> [--dry-run] [--yes] [--no-test]` | Move this machine to another cluster and record every session there. See [Moving to the central Beams tenant](docs/moving-to-central.md). |
 | `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_max_effort, anthropic_test_model, openai_test_model, beam_mode, beam_scope, beam_max, beam_auto_login, beam_roles, quota_limits, statusline_auto, statusline_beam, auto_restart, pi_route_own_models, router_allowed_hosts). |
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |

@@ -63,10 +63,13 @@ Nothing reaches a real cluster, a real tsh or the developer's own prism.
 - tbot mode and the forward proxy aren't covered yet: they need a fake
   tbot (tbot.yaml in, two tunnels and a diag port out) and a client that
   trusts prism's CA.
-- **Beam egress is off in it** (`beam_mode off`, set by `newEnv`), so
-  the suite covers the direct path to the tunnels. Covering beams needs
-  faketsh to answer `tsh beams add`/`ls`/`rm` and to turn `tsh ssh -N
-  -L` into a forward to the gateway.
+- **Beam egress is off in it** (`beam_mode off`, the default, which
+  `newEnv` also sets explicitly), so the suite covers the direct path to
+  the tunnels. faketsh answers `tsh beams ls` (and per-cluster logins,
+  `gatewayConfig.loggedOutOf`) for `prism move`'s checks, but can't start
+  a beam: covering beams needs `tsh beams add`/`rm` and a `tsh ssh -N -L`
+  turned into a forward to the gateway. `TestMove` therefore runs with
+  `--no-test` and checks that recording is on by the refusal.
 - **The daemons post no desktop notifications**: `newEnv` sets
   `PRISM_NO_DESKTOP_NOTIFY=1`, which `desktopNotify` honours by logging
   the message instead. A scratch `HOME` and `PATH` don't stop it, since
@@ -121,7 +124,8 @@ cmd/prism/             local CLI (up, down, claude, codex, exec, daemon, etc.)
   beam.go              `prism beam start|status|end|link` (talks to the daemon)
   beam_check.go        `prism beam test`: a beam of its own, end to end
   login.go             `prism login`, and the launchers' login + standby warm-up
-  setup_beams.go       `prism setup beams` (tbot machines' switch) + reminder
+  setup_beams.go       `prism setup beams`: switch recording on, this cluster
+  move.go              `prism move <cluster>`: another cluster, recording on
   workspace.go         the repository a launch or beam command is in
   notify.go            the daemon's desktop notifications
   via_prism.go         the "<model> via prism" entries both write, and
@@ -707,15 +711,43 @@ running the agent in the beam (only the inference needs to be there).
 
 **How prism does it:**
 
-- **Compliant by default.** `beam_mode` unset is `required`: inference goes
-  only through a beam, and a request no beam can be had for is *refused*,
-  never sent unrecorded. `preferred` falls back to the tunnels with a
-  warning; `off` is unrecorded unless `prism beam start` (then that one
-  `manual` beam carries everything). Nothing a user sees when a request is
-  refused — the refusal, the launcher's error, doctor's fix line, the
-  skill — may suggest `beam_mode off`, by decision: it is documented for
-  power users in the README only (`TestSkillIsWellFormed` guards the
-  skill, `TestAcquireWithoutLogin` the refusal).
+- **Opt-in, by decision for 1.0.** `beam_mode` unset is `off`, on every
+  machine and every new install, so an upgrade never changes where
+  anyone's inference goes. It used to be `required` (with tbot machines
+  exempt and reminded on every command); a 1.0 beta tester on tsh who
+  relied on that must now run `prism setup beams`, which the 1.0 notes
+  say. `prism setup beams` (this cluster) and `prism move` (another one)
+  are the two switches, and both write `beam_mode required`. In
+  `required` a request no beam can be had for is *refused*, never sent
+  unrecorded; `preferred` falls back to the tunnels with a warning; `off`
+  is unrecorded unless `prism beam start` (then that one `manual` beam
+  carries everything). A refusal still never suggests `beam_mode off`
+  (`TestSkillIsWellFormed` guards the skill, `TestAcquireWithoutLogin` the
+  refusal): someone in required mode chose it, usually for policy.
+- **`prism move <cluster>`** (cmd/prism/move.go) is the migration to the
+  shared staff tenant (central.beams.run), where nobody can create a bot,
+  so it always ends on the user's own login with `beam_mode required`,
+  whatever the machine used before. Guide: docs/moving-to-central.md.
+  - **Nothing changes until the cluster is proven**: a login there
+    (`tsh --proxy=<new> status` reports that cluster's profile, from
+    `FullProfileStatus(c.Proxy)`), the `anthropic` app visible, `tsh beams
+    ls` working, and a trial beam (`runBeamTrial`, the core of `prism beam
+    test`) carrying one request to each app. A failure before step 5 says
+    "nothing was changed"; `TestMove` checks config and daemon pid after
+    each refusal.
+  - **Then**: config backed up (`backupFile`), `proxy`, `identity tsh`,
+    `beam_mode required`, `beam_roles` cleared when the cluster changes
+    (narrowed roles would keep beams from the tenant's MCP servers, the
+    reason to move), the models cache rewritten from the new cluster's
+    list (it records no cluster, so probes and Codex would keep the old
+    one's), the skill kept current, and the daemon restarted on its port
+    once `Status.Busy` is zero (at most 5 minutes).
+  - **Left alone**: the old cluster's bot, role and token and the tbot
+    directory, so restoring the backup goes back. The afterword names the
+    `tctl bots rm` for later, and any `*_test_model` the new cluster
+    doesn't serve.
+  - The cluster argument may sit before or after the flags, and may be a
+    pasted URL (`normalizeCluster`).
 - **Per-launch override: `prism --no-beam|--beam <tool>`**
   (cmd/prism/beam_override.go). It comes before the tool, since
   everything after `prism <tool>` is the tool's. The launcher adds
@@ -830,12 +862,10 @@ running the agent in the beam (only the inference needs to be there).
   needs the full wildcard — and a beam then carries its owner's standing
   roles, unless `--roles` pins them (`beam_roles`; `beam-user` alone is
   enough for inference, verified 2026-11-22).
-- **tbot machines aren't switched on upgrade** (`config.BeamUnmigrated`:
-  identity tbot, `beam_mode` unset → effective off), because they may
-  have no tsh login at all. Every invocation except `env`, `status`,
-  `doctor`, `config`, `login`, `setup` and the daemon prints a reminder
-  (terminal only); `prism setup beams` checks login and Beams access
-  before writing `beam_mode required`.
+- **`isTerminal` excludes the null device**, which is a character device
+  too: a child started with no stdin (exec, launchd, `</dev/null`) used
+  to count as a terminal, so `prism move` and friends prompted it and ran
+  an interactive `tsh login` on it. Found by `TestMove`.
 - **Zero-effort upgrades.** The launchers run `keepSkillCurrent` (the
   `prism setup skill` install, quietly: missing → installed, a stale
   prism copy → updated, a file without the marker → untouched) whenever

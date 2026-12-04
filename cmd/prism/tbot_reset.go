@@ -459,7 +459,16 @@ above and will be left alone. Only %s is touched.
 // isTerminal reports whether f is a terminal rather than a pipe or file.
 func isTerminal(f *os.File) bool {
 	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	// The null device is a character device too, and it is what a child
+	// started with no stdin gets (exec, launchd, `</dev/null`): without
+	// this, prism prompted it and ran an interactive `tsh login` on it.
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(fi, null) {
+		return false
+	}
+	return true
 }
 
 // confirmReset asks before anything is deleted. A reset is irreversible

@@ -6,6 +6,42 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v0.6.3] — 2026-12-03
+
+Two fixes and a fresher quota, two of them from @kurktchiev (#21, #23).
+Upgrade with `brew upgrade prism`; a service installed with `prism
+install` restarts into it by itself once nothing is going through
+prism, otherwise run `prism down && prism up`.
+
+### Changed
+
+- **The quota is read every 2 minutes, busy or idle.** The daemon read
+  the tenant's quota every 2 minutes while this machine was sending
+  traffic and every 30 minutes otherwise. The counts are tenant-wide,
+  though, so other people move them while your machine sits idle, and
+  two machines on one tenant could show 10.0% and 6.1% at the same
+  moment. Every machine with a live `tsh login` now reads it every 2
+  minutes. The busy rate had also slipped to every 3 minutes, which is
+  fixed too. Thanks to @kurktchiev (#21).
+
+### Fixed
+
+- **Forward-proxy mode no longer loses the first bytes of a
+  connection.** With `claude_forward_proxy_mode` on, a connection
+  through prism's proxy could lose the bytes a client sent with, or
+  just after, its CONNECT. On a passed-through connection (Remote
+  Control, telemetry, MCP connectors) that corrupted the start of the
+  stream; on api.anthropic.com it broke the TLS handshake, so a request
+  failed now and then for no visible reason. Thanks to @kurktchiev
+  (#23).
+- **Cache reads are counted for chat/completions requests.** Usage
+  records for `/v1/chat/completions`, whether prism translated the
+  request to the Responses API or relayed it, left out the cached input
+  tokens the gateway reported, so `prism usage` under-reported cache
+  reads for clients such as MacWhisper. Found by prism's new integration
+  tests, which run the real binary against a fake cluster on every pull
+  request.
+
 ## [v1.0.0-beta.9] — 2026-12-03
 
 **A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.2. To try
@@ -1696,6 +1732,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v0.6.3]: https://github.com/webvictim/prism/compare/v0.6.2...v0.6.3
 [v1.0.0-beta.9]: https://github.com/webvictim/prism/compare/v1.0.0-beta.8...v1.0.0-beta.9
 [v0.6.2]: https://github.com/webvictim/prism/compare/v0.6.1...v0.6.2
 [v1.0.0-beta.8]: https://github.com/webvictim/prism/compare/v1.0.0-beta.7...v1.0.0-beta.8

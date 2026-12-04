@@ -15,7 +15,6 @@ import (
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/quota"
 	"github.com/webvictim/prism/internal/tshwrap"
-	usagepkg "github.com/webvictim/prism/internal/usage"
 )
 
 // The tenant's token quotas, read for display only. See internal/quota
@@ -241,13 +240,11 @@ const (
 	quotaPoll      = time.Minute
 	quotaFirstTry  = 20 * time.Second
 	quotaWakeGrace = time.Minute
-	// quotaBusyEvery is how stale a busy daemon lets the numbers get. The
-	// app service reports usage to auth every 2 minutes, so reading more
-	// often only re-reads the same numbers.
-	quotaBusyEvery = 2 * time.Minute
-	// quotaIdleEvery is the rate with no traffic since the last read:
-	// someone else's usage of the tenant still moves the numbers.
-	quotaIdleEvery = 30 * time.Minute
+	// quotaEvery is how stale the numbers get, traffic or not: the counts
+	// are tenant-wide, so other people's usage moves them while this
+	// machine is idle. The app service reports usage to auth every 2
+	// minutes, so reading more often only re-reads the same numbers.
+	quotaEvery = 2 * time.Minute
 	// quotaNudgeGap keeps a burst of refusals from becoming a burst of
 	// tctl runs.
 	quotaNudgeGap = 10 * time.Second
@@ -272,31 +269,20 @@ func newQuotaRefresher(now time.Time) *quotaRefresher {
 	return &quotaRefresher{next: now.Add(quotaFirstTry), lastTick: now}
 }
 
-// due reports whether to read on this tick. lastTraffic is when this
-// machine last spent tokens (the usage file's mtime); nudged is an
-// observed quota refusal, which skips the wait but not a wake's grace.
-func (r *quotaRefresher) due(now, lastTraffic time.Time, nudged bool) bool {
+// due reports whether to read on this tick. nudged is an observed quota
+// refusal, which skips both the wait and a wake's grace.
+func (r *quotaRefresher) due(now time.Time, nudged bool) bool {
 	now = now.Round(0)
 	if now.Sub(r.lastTick) > 3*quotaPoll {
 		r.next = laterOf(r.next, now.Add(quotaWakeGrace))
 	}
 	r.lastTick = now
-	since := now.Sub(r.last)
 	// A refusal comes from a request that just reached the gateway, so
 	// the network is up; only a failing read, or one moments ago, waits.
-	if nudged && r.failures == 0 && !r.last.IsZero() && since >= quotaNudgeGap {
+	if nudged && r.failures == 0 && !r.last.IsZero() && now.Sub(r.last) >= quotaNudgeGap {
 		return true
 	}
-	if now.Before(r.next) {
-		return false
-	}
-	if r.last.IsZero() || r.failures > 0 {
-		return true
-	}
-	if lastTraffic.Round(0).After(r.last) {
-		return since >= quotaBusyEvery
-	}
-	return since >= quotaIdleEvery
+	return !now.Before(r.next)
 }
 
 // done records an attempt. A refusal for a reason only the user can fix
@@ -307,32 +293,17 @@ func (r *quotaRefresher) done(now time.Time, err error) time.Duration {
 	r.last = now
 	if err == nil {
 		r.failures = 0
-		r.next = now.Add(quotaBusyEvery)
-		return quotaBusyEvery
+		// Half a tick early: this runs after the read, a moment past the
+		// tick, so quotaEvery itself would miss the tick quotaEvery later
+		// and every read would slip to the one after (3 minutes, measured).
+		wait := quotaEvery - quotaPoll/2
+		r.next = now.Add(wait)
+		return wait
 	}
 	r.failures++
 	wait := min(quotaRetryMin<<min(r.failures-1, 4), quotaRetryMax)
 	r.next = now.Add(wait)
 	return wait
-}
-
-// lastUsageWrite is when this machine last recorded spending tokens.
-func lastUsageWrite() time.Time {
-	dir, err := usagepkg.Dir()
-	if err != nil {
-		return time.Time{}
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return time.Time{}
-	}
-	var latest time.Time
-	for _, e := range entries {
-		if fi, err := e.Info(); err == nil && fi.ModTime().After(latest) {
-			latest = fi.ModTime()
-		}
-	}
-	return latest
 }
 
 // runQuotaRefresher keeps <config dir>/quota.json current for as long as
@@ -355,7 +326,7 @@ func runQuotaRefresher(ctx context.Context, logger *log.Logger) {
 			nudged = true
 		}
 		now := time.Now()
-		if !r.due(now, lastUsageWrite(), nudged) {
+		if !r.due(now, nudged) {
 			continue
 		}
 		cfg, err := config.Load()

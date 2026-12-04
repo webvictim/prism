@@ -600,8 +600,7 @@ in Claude Code (below).
 
 - **It needs your `tsh` login.** The cluster only lets a tenant's own user
   read the counters, and a tbot identity is refused. The daemon reads them
-  every couple of minutes while you're working, and every 30 minutes
-  otherwise, but only while a login is live. It never starts a login
+  every 2 minutes, but only while a login is live. It never starts a login
   itself. Without one, or without `tctl` on `PATH`, nothing is shown, and
   `prism usage` says why. `prism usage --refresh` reads it now.
 - **The counts are the whole tenant's**: every user, every beam, and

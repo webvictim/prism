@@ -1,6 +1,7 @@
 package mitm
 
 import (
+	"bufio"
 	"crypto/ecdsa"
 	"crypto/tls"
 	"crypto/x509"
@@ -130,7 +131,7 @@ func (h *Handler) handleAnthropicConnect(w http.ResponseWriter, r *http.Request)
 	}
 
 	w.WriteHeader(http.StatusOK)
-	conn, _, err := hj.Hijack()
+	conn, buf, err := hj.Hijack()
 	if err != nil {
 		if h.Logger != nil {
 			h.Logger.Printf("mitm: hijack failed: %v", err)
@@ -138,6 +139,7 @@ func (h *Handler) handleAnthropicConnect(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer conn.Close()
+	conn = &bufferedConn{Conn: conn, r: buf.Reader}
 
 	cert, err := h.getCert(anthropicHost)
 	if err != nil {
@@ -324,7 +326,7 @@ func (h *Handler) handleBlindTunnel(w http.ResponseWriter, r *http.Request) {
 	defer upstream.Close()
 
 	w.WriteHeader(http.StatusOK)
-	conn, _, err := hj.Hijack()
+	conn, buf, err := hj.Hijack()
 	if err != nil {
 		if h.Logger != nil {
 			h.Logger.Printf("mitm: hijack failed for blind tunnel to %s: %v", target, err)
@@ -332,6 +334,16 @@ func (h *Handler) handleBlindTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+
+	// What the server already read past the CONNECT (see bufferedConn)
+	// goes upstream first; the rest is copied off the raw connection,
+	// which on Linux keeps io.Copy's splice in both directions.
+	if n := buf.Reader.Buffered(); n > 0 {
+		b, _ := buf.Reader.Peek(n)
+		if _, err := upstream.Write(b); err != nil {
+			return
+		}
+	}
 
 	if h.Debug && h.Logger != nil {
 		h.Logger.Printf("mitm: blind tunnel to %s", target)
@@ -342,6 +354,19 @@ func (h *Handler) handleBlindTunnel(w http.ResponseWriter, r *http.Request) {
 	go func() { _, _ = io.Copy(conn, upstream); done <- struct{}{} }()
 	<-done
 }
+
+// bufferedConn reads a hijacked connection through the reader Hijack
+// returned, which can already hold the client's first bytes: any it sent
+// along with the CONNECT, and the byte the HTTP server's pending
+// background read took if the client wrote straight after the 200. Read
+// off the raw connection, those bytes are lost, and with them the start
+// of a TLS handshake.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 func (h *Handler) getCert(host string) (*tls.Certificate, error) {
 	h.certMu.Lock()

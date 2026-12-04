@@ -15,8 +15,8 @@ import (
 // setupBeams implements `prism setup beams`: the one-time switch to
 // recording every session in Beams on the cluster prism already uses.
 // Recording is opt-in (an unset beam_mode is off), so nothing switches a
-// machine over but this and `prism move central.beams.run`, which does the
-// same while moving to the central tenant (a move elsewhere keeps the mode).
+// machine over but this and `prism move` to the central tenant
+// (centralCluster), which does the same (a move elsewhere keeps the mode).
 //
 // It checks before it switches: once beam_mode is required, inference
 // stops without a beam, so a user who can't start one — no login, no
@@ -83,8 +83,8 @@ prism: done. A running daemon applies it within a few seconds: no restart.
     run `+"`prism login`"+`. `+"`prism claude`"+` and the other launchers log you in first.`)
 	if s, _ := state.Load(); (s != nil && s.Identity() == state.IdentitySourceTbot) || cfg.Identity == state.IdentitySourceTbot {
 		fmt.Fprintln(os.Stderr, `  - tbot now only carries prism's own checks. The central Beams tenant won't
-    offer tbot; when you move there, `+"`prism move central.beams.run`"+` switches
-    those to your login too.`)
+    offer tbot; when you move there, `+"`prism move`"+` switches those to your
+    login too.`)
 	}
 	return nil
 }

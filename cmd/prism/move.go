@@ -57,11 +57,11 @@ that you can use Beams and that inference works through a test beam, then
 switches prism to it (your own login) and restarts the daemon on the same
 port. Nothing changes if a check fails.
 
-Moving to the central Beams tenant (central.beams.run) also switches on
-recording every session (beam_mode required), as policy there requires.
-Any other cluster keeps this machine's beam_mode and beam_roles.
+Moving to the company's central Beams tenant also switches on recording
+every session (beam_mode required), as policy there requires. Any other
+cluster keeps this machine's beam_mode and beam_roles.
 
-  prism move central.beams.run
+  prism move my-tenant.beams.sh
 
 Flags:
 `)
@@ -233,7 +233,7 @@ const moveSteps = 7
 
 // parseMoveArgs takes the one cluster argument wherever it sits among the
 // flags: the flag package stops at the first argument that isn't one, and
-// `prism move central.beams.run --dry-run` is the natural way to type it.
+// `prism move my-tenant.beams.sh --dry-run` is the natural way to type it.
 func parseMoveArgs(fs *flag.FlagSet, args []string) (string, error) {
 	var rest []string
 	for {
@@ -248,7 +248,7 @@ func parseMoveArgs(fs *flag.FlagSet, args []string) (string, error) {
 	}
 	if len(rest) != 1 {
 		fs.Usage()
-		return "", errors.New("move: name one cluster, e.g. `prism move central.beams.run`")
+		return "", errors.New("move: name one cluster, e.g. `prism move my-tenant.beams.sh`")
 	}
 	target := normalizeCluster(rest[0])
 	if target == "" {

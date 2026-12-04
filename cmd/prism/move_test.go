@@ -13,14 +13,14 @@ import (
 
 func TestNormalizeCluster(t *testing.T) {
 	for in, want := range map[string]string{
-		"central.beams.run":                     "central.beams.run:443",
-		"central.beams.run:443":                 "central.beams.run:443",
-		"Central.Beams.Run.":                    "central.beams.run:443",
-		"https://central.beams.run/web/cluster": "central.beams.run:443",
-		"https://central.beams.run:3080":        "central.beams.run:3080",
-		" central.beams.run/ ":                  "central.beams.run:443",
-		"":                                      "",
-		"alice@central.beams.run":               "",
+		"tenant.example.com":                     "tenant.example.com:443",
+		"tenant.example.com:443":                 "tenant.example.com:443",
+		"Tenant.Example.Com.":                    "tenant.example.com:443",
+		"https://tenant.example.com/web/cluster": "tenant.example.com:443",
+		"https://tenant.example.com:3080":        "tenant.example.com:3080",
+		" tenant.example.com/ ":                  "tenant.example.com:443",
+		"":                                       "",
+		"alice@tenant.example.com":               "",
 	} {
 		if got := normalizeCluster(in); got != want {
 			t.Errorf("normalizeCluster(%q) = %q, want %q", in, got, want)
@@ -36,9 +36,9 @@ func TestParseMoveArgs(t *testing.T) {
 		want    string
 		dry, ok bool
 	}{
-		{[]string{"central.beams.run", "--dry-run"}, "central.beams.run:443", true, true},
-		{[]string{"--dry-run", "central.beams.run"}, "central.beams.run:443", true, true},
-		{[]string{"central.beams.run"}, "central.beams.run:443", false, true},
+		{[]string{"tenant.example.com", "--dry-run"}, "tenant.example.com:443", true, true},
+		{[]string{"--dry-run", "tenant.example.com"}, "tenant.example.com:443", true, true},
+		{[]string{"tenant.example.com"}, "tenant.example.com:443", false, true},
 		{nil, "", false, false},
 		{[]string{"a.example.com", "b.example.com"}, "", false, false},
 	} {
@@ -55,13 +55,13 @@ func TestParseMoveArgs(t *testing.T) {
 func TestMovePlan(t *testing.T) {
 	t.Run("from tbot, unrecorded, with beam_roles", func(t *testing.T) {
 		cfg := &config.Config{Proxy: "fresh-beans.beams.sh", Identity: "tbot", BeamRoles: []string{"beam-user"}}
-		p := newMovePlan(cfg, &state.State{LocalPort: 7331}, "central.beams.run:443")
+		p := newMovePlan(cfg, &state.State{LocalPort: 7331}, centralCluster)
 		if p.noop() || !p.ClusterChanges() {
 			t.Fatalf("plan = %+v", p)
 		}
 		out := p.render()
 		for _, want := range []string{
-			"fresh-beans.beams.sh:443 → central.beams.run:443",
+			"fresh-beans.beams.sh:443 → " + centralCluster,
 			"tbot → your own Teleport login",
 			"off → required",
 			"beam-user → unset",
@@ -74,8 +74,8 @@ func TestMovePlan(t *testing.T) {
 		}
 	})
 	t.Run("same cluster, switching on recording", func(t *testing.T) {
-		cfg := &config.Config{Proxy: "central.beams.run:443", BeamRoles: []string{"beam-user"}}
-		p := newMovePlan(cfg, nil, "central.beams.run:443")
+		cfg := &config.Config{Proxy: centralCluster, BeamRoles: []string{"beam-user"}}
+		p := newMovePlan(cfg, nil, centralCluster)
 		if p.noop() || p.ClusterChanges() {
 			t.Fatalf("plan = %+v", p)
 		}
@@ -85,8 +85,8 @@ func TestMovePlan(t *testing.T) {
 		}
 	})
 	t.Run("already there", func(t *testing.T) {
-		cfg := &config.Config{Proxy: "central.beams.run", Identity: "tsh", BeamMode: config.BeamRequired}
-		if p := newMovePlan(cfg, nil, "central.beams.run:443"); !p.noop() {
+		cfg := &config.Config{Proxy: centralCluster, Identity: "tsh", BeamMode: config.BeamRequired}
+		if p := newMovePlan(cfg, nil, centralCluster); !p.noop() {
 			t.Errorf("plan = %+v, want nothing to do", p)
 		}
 	})
@@ -126,12 +126,13 @@ func TestMovePlan(t *testing.T) {
 		}
 	})
 	t.Run("central is recognised by host", func(t *testing.T) {
-		for _, to := range []string{"central.beams.run:443", "CENTRAL.beams.run:443", "central.beams.run:3080"} {
+		host, _, _ := strings.Cut(centralCluster, ":")
+		for _, to := range []string{centralCluster, strings.ToUpper(centralCluster), host + ":3080"} {
 			if p := (movePlan{To: to}); !p.Central() {
 				t.Errorf("%s isn't central", to)
 			}
 		}
-		if p := (movePlan{To: "central.beams.run.example.com:443"}); p.Central() {
+		if p := (movePlan{To: host + ".example.com:443"}); p.Central() {
 			t.Error("a lookalike is central")
 		}
 	})
@@ -140,7 +141,7 @@ func TestMovePlan(t *testing.T) {
 // A probe model set for the old cluster is named when the new one doesn't
 // serve it; one it serves isn't.
 func TestMoveAfterwordNamesStaleProbeModels(t *testing.T) {
-	p := movePlan{From: "old.example.com:443", To: "central.beams.run:443"}
+	p := movePlan{From: "old.example.com:443", To: "new.example.com:443"}
 	cfg := &config.Config{AnthropicTestModel: "claude-gone", OpenAITestModel: "GPT-6-LUNA"}
 	out := p.afterword(cfg, map[string][]string{"anthropic": {"claude-sonnet-5"}, "openai": {"gpt-6-luna"}}, "")
 	if !strings.Contains(out, "`prism config unset anthropic_test_model`") {

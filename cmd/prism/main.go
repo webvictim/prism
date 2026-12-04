@@ -69,7 +69,7 @@ Usage:
   prism login [--ttl <minutes>]   # the Teleport login beams need (tsh login)
   prism setup beams               # record every session in Beams on this cluster
   prism move <cluster> [--dry-run]
-                                  # move to another cluster (central.beams.run: recording on)
+                                  # move to another cluster, on your own login
   prism tbot [bootstrap|configure|status|reset]
   prism install                   # install as system service (Linux/macOS)
   prism uninstall                 # remove system service

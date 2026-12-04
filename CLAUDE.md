@@ -102,16 +102,20 @@ The field is immutable and needs v19 tctl and tbot (18.x rejects it, or
 can't issue its certificates), `allow_reissue: true` on the identity
 output, and a join that isn't renewable (bound keypair or GitHub, not
 `token`); published 19.0.2 works. Its join token `prism-ci-github`
-accepts `webvictim/prism`, ref `refs/heads/main`, environment `live` or
-`live-external` only. The workflow runs on `pull_request_target` (the
-only way a fork's PR gets an OIDC token, and the workflow file always
-comes from main), picking `live` for the owner, members and
-collaborators, and `live-external`, which has a required reviewer, for
-anyone else: their code can join as the bot, so nothing runs until a
-maintainer has read it. Merged code doesn't make someone a collaborator
-(that's `CONTRIBUTOR`); being invited to the repository does. Both
-environments accept main only, so a `workflow_dispatch` from a branch
-with an edited workflow can't use them. It runs only when the repository
+accepts `webvictim/prism` in the `live` environment only. The workflow
+runs on `pull_request`, so only people who can push a branch here (the
+owner and collaborators) can run it: a fork's pull request gets no OIDC
+token, and the job is skipped for one. To run the live tests on a fork's
+change, review it and push its branch here, or dispatch the workflow on
+it; that review is the approval step. **Not `pull_request_target`**: it
+gave forks the token behind an approval environment, but GitHub has
+blocked it on public repositories by default since 2026-12-02 ("GitHub
+restricts `pull_request_target` on public repositories by default"),
+allowing it only through a repository Actions policy, and `actions/checkout`
+now wants `allow-unsafe-pr-checkout: true` to check out a pull request's
+code under it. Being a collaborator means being invited to the
+repository; merged code alone (`CONTRIBUTOR`) doesn't make anyone one.
+It runs only when the repository
 variables `PRISM_LIVE_ENABLED=true` and `PRISM_LIVE_TELEPORT_VERSION`
 (`19.0.2` or later, for tbot) are set.
 

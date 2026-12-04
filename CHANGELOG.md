@@ -6,6 +6,74 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.0.0-rc.1] — 2026-12-04
+
+**A release candidate for 1.0, on Homebrew as `prism-rc`.** `brew upgrade
+prism` stays on v0.6.3. To try it:
+
+```bash
+brew unlink prism && brew install webvictim/tap/prism-rc && prism down && prism up
+```
+
+From then on `brew upgrade` brings each new release, release candidates
+and stable ones alike. To go back: `brew uninstall prism-rc && brew link
+prism && prism down && prism up`.
+
+**prism can now record your agent sessions in Teleport Beams, and it is
+off until you switch it on.** Upgrading changes nothing about where your
+inference goes. Policy asks for every pull request with AI-generated code
+to link to a session recorded in Beams; with recording on you get one
+without working in a beam.
+
+- **On v0.6.x:** nothing changes until you run `prism setup beams` (this
+  cluster) or `prism move` (to the company's central Beams tenant).
+- **On a 1.0 beta with your `tsh login`:** recording was on without a
+  setting, so the first prism command after upgrading saves `beam_mode
+  required` for you and says so. Your sessions carry on being recorded.
+- **On a 1.0 beta with tbot:** recording was off, and stays off. The
+  reminder on every command is gone.
+
+### Added
+
+- **Recording in Beams** (`beam_mode`), from the 1.0 betas. Your agent,
+  code and tools stay on this machine; only the LLM traffic goes out
+  through a beam, so the session is recorded, summarised and classified as
+  if it had run there.
+  - Each agent session gets a beam of its own, started with its first
+    request (about 15 seconds; `prism claude` and the other launchers start
+    one ahead). It is ended, and summarised, after two hours unused, and
+    work running past a beam's 11-hour life moves to a successor without a
+    pause.
+  - With recording on, a request no beam can be had for, usually because
+    your Teleport login ran out, is refused rather than sent unrecorded.
+    Your agent shows why, with a link that logs you back in.
+  - `prism beam link --pr` prints the section for a PR description, and
+    the `prism-beams` skill teaches your agents to add it themselves.
+  - `prism beam status`, `end` and `test`, and `prism login`.
+- **`prism setup beams`** switches recording on for the cluster prism
+  already uses, after checking you can start a beam there.
+- **`prism move <cluster>`** moves this machine to another cluster. It
+  logs you in there, checks the cluster serves the LLM apps and, when your
+  sessions will be recorded, that Beams work end to end with a test beam,
+  then switches prism over and restarts it on the same port. Nothing
+  changes if a check fails, and your old config is backed up. Moving to
+  the company's central Beams tenant also switches recording on, as
+  policy there requires; any other cluster keeps your recording settings.
+  Either way prism ends on your own login, since a tbot identity belongs
+  to the old cluster. See [Moving to the central Beams
+  tenant](https://github.com/webvictim/prism/blob/main/docs/moving-to-central.md).
+
+### Fixed
+
+- **`prism beam end` followed at once by `prism down` removes the beams.**
+  The removal happened in the background after the beam drained, and the
+  daemon didn't wait for it, so the beam kept running, unsummarised, until
+  it expired. Stopping now waits for it, and `prism down` finishes any
+  removal the daemon couldn't.
+- **A command started with no input no longer asks you questions.** prism
+  took `/dev/null` for a terminal, so a prism run from a script or
+  launchd could start an interactive `tsh login`.
+
 ## [v0.6.3] — 2026-12-03
 
 Two fixes and a fresher quota, two of them from @kurktchiev (#21, #23).
@@ -1732,6 +1800,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.0.0-rc.1]: https://github.com/webvictim/prism/compare/v0.6.3...v1.0.0-rc.1
 [v0.6.3]: https://github.com/webvictim/prism/compare/v0.6.2...v0.6.3
 [v1.0.0-beta.9]: https://github.com/webvictim/prism/compare/v1.0.0-beta.8...v1.0.0-beta.9
 [v0.6.2]: https://github.com/webvictim/prism/compare/v0.6.1...v0.6.2

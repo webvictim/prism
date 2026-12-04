@@ -1,6 +1,6 @@
 name: CI
 
-# Every pull request, and every push to the two release lines, gets the
+# Every pull request, and every push to main, gets the
 # checks a release runs and more: gofmt, vet for each platform prism
 # ships, the tests (with the race detector on Linux), and the
 # release-notes tooling's tests. macOS runs the tests too: launchd, the
@@ -8,7 +8,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, beam-egress]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

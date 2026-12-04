@@ -17,6 +17,7 @@
 package beam
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,6 +51,12 @@ type Record struct {
 	// starting another (Manager.adoptLocked), so a run of one-off requests
 	// costs one beam and one wait. Its successor at rotation inherits it.
 	Adoptable bool `json:"adoptable,omitempty"`
+	// RemovePending marks a beam prism ended and means to remove, until the
+	// removal succeeds. Removing happens after the beam drains, so a daemon
+	// stopped in between (`prism beam end && prism down`) used to leave the
+	// beam running, unsummarised, until it expired. Whoever finds the mark
+	// later finishes the job: `prism down`, or the next daemon.
+	RemovePending bool `json:"remove_pending,omitempty"`
 }
 
 // Link returns the beam's session in the Teleport web UI. A beam's
@@ -119,6 +126,85 @@ func (f *File) Put(r Record) {
 	if len(f.Beams) > maxHistory {
 		f.Beams = f.Beams[len(f.Beams)-maxHistory:]
 	}
+}
+
+// pendingRemovals returns the beams an end left to be removed, other than
+// a running lane's. It clears the mark on any that has expired by now,
+// since the cluster has removed it, reporting whether it changed f.
+func (f *File) pendingRemovals(now time.Time) (out []Record, changed bool) {
+	for i := range f.Beams {
+		r := &f.Beams[i]
+		if !r.RemovePending || f.Running(r.UUID) {
+			continue
+		}
+		if !r.Expires.IsZero() && !now.Before(r.Expires) {
+			r.RemovePending, changed = false, true
+			continue
+		}
+		out = append(out, *r)
+	}
+	return out, changed
+}
+
+// finishRemovals removes the beams in pending that the cluster still has,
+// and reports the UUIDs that are now gone, either way. A failed list or
+// removal (no login, say) leaves that beam pending for the next attempt.
+func finishRemovals(ctx context.Context, ops Ops, pending []Record, logf func(string, ...any)) (gone []string) {
+	if len(pending) == 0 {
+		return nil
+	}
+	beams, err := ops.List(ctx)
+	if err != nil {
+		logf("beam: %d ended beams still to remove; could not list beams: %v", len(pending), err)
+		return nil
+	}
+	running := map[string]bool{}
+	for _, b := range beams {
+		running[b.UUID] = true
+	}
+	for _, r := range pending {
+		name := cmpStr(r.Alias, r.UUID)
+		if !running[r.UUID] {
+			gone = append(gone, r.UUID)
+			continue
+		}
+		if err := ops.Remove(ctx, r.UUID); err != nil {
+			logf("beam: could not remove %s, ended earlier: %v — it expires at %s anyway, and is summarised then",
+				name, err, r.Expires.Local().Format(time.Kitchen))
+			continue
+		}
+		gone = append(gone, r.UUID)
+		logf("beam: removed %s, ended earlier; its summary appears in about 15 minutes: %s", name, r.Link(""))
+	}
+	return gone
+}
+
+// clearPending clears the mark on the beams in gone.
+func (f *File) clearPending(gone []string) {
+	for _, uuid := range gone {
+		if r := f.Find(uuid); r != nil {
+			r.RemovePending = false
+		}
+	}
+}
+
+// FinishRemovals is for `prism down`, after the daemon has stopped:
+// it removes the beams an end left running because the daemon stopped
+// before it could remove them, and records that in beams.json.
+func FinishRemovals(ctx context.Context, logf func(string, ...any)) error {
+	f, err := Load()
+	if err != nil {
+		return err
+	}
+	// A lane's beam is left running on purpose, for the next daemon to
+	// resume, so pendingRemovals skips those.
+	pending, changed := f.pendingRemovals(time.Now())
+	gone := finishRemovals(ctx, NewTshOps(nil, nil), pending, logf)
+	if len(gone) == 0 && !changed {
+		return nil
+	}
+	f.clearPending(gone)
+	return Save(f)
 }
 
 // Since returns the beams in use at any point after t, oldest first.

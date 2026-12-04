@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
 
+	"github.com/webvictim/prism/internal/beam"
 	"github.com/webvictim/prism/internal/router"
 	"github.com/webvictim/prism/internal/state"
 	"github.com/webvictim/prism/internal/tshwrap"
@@ -32,10 +34,21 @@ func cmdDown(args []string) error {
 		if p, err := os.FindProcess(s.DaemonPID); err == nil {
 			if perr := signalShutdown(p); perr == nil {
 				fmt.Fprintf(os.Stderr, "prism: stopping daemon pid %d…\n", s.DaemonPID)
-				waitForExit(s.DaemonPID, 3*time.Second)
+				// It may take up to beam.stopWait (15s) to remove beams just ended.
+				waitForExit(s.DaemonPID, 20*time.Second)
 			}
 		}
 	}
+
+	// A beam ended just before the daemon stopped may still be running,
+	// unsummarised, if the daemon couldn't remove it in time.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	if err := beam.FinishRemovals(ctx, func(format string, a ...any) {
+		fmt.Fprintf(os.Stderr, "prism: "+format+"\n", a...)
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "prism: warning: beam records: %v\n", err)
+	}
+	cancel()
 
 	tshwrap.AppLogout(router.AnthropicAppName)
 	tshwrap.AppLogout(router.OpenAIAppName)

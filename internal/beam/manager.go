@@ -160,6 +160,9 @@ type Manager struct {
 	file    *File
 	lastErr string
 	retired sync.WaitGroup
+	// stopping is closed when the daemon stops, which cuts retiring beams'
+	// drains short so their removal fits before it exits.
+	stopping chan struct{}
 
 	// starting holds the starts in progress, by lane.
 	starting map[string]*startCall
@@ -259,7 +262,7 @@ func New(cfg Config) (*Manager, error) {
 		f = &File{}
 	}
 	return &Manager{cfg: cfg, file: f, lanes: map[string]*session{},
-		joined: map[string]string{}, starting: map[string]*startCall{}}, nil
+		joined: map[string]string{}, starting: map[string]*startCall{}, stopping: make(chan struct{})}, nil
 }
 
 func (m *Manager) max() int {
@@ -725,12 +728,57 @@ func (m *Manager) runStart(call *startCall, key, workspace, mode string, adoptab
 // and shutdown.
 func (m *Manager) Wait() { m.retired.Wait() }
 
+// stopWait bounds how long a stopping daemon waits for ended beams to be
+// removed. Inside launchd's 20-second exit timeout, and well inside
+// systemd's 90; `prism down` waits longer than this for the daemon.
+const stopWait = 15 * time.Second
+
+func (m *Manager) isStopping() bool {
+	select {
+	case <-m.stopping:
+		return true
+	default:
+		return false
+	}
+}
+
+// removeLeftovers finishes the removals an earlier daemon left marked,
+// in the background, so it never holds up the beams being resumed.
+func (m *Manager) removeLeftovers() {
+	m.mu.Lock()
+	pending, changed := m.file.pendingRemovals(m.cfg.Now())
+	m.mu.Unlock()
+	if changed {
+		m.save()
+	}
+	if len(pending) == 0 {
+		return
+	}
+	m.retired.Add(1)
+	go func() {
+		defer m.retired.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		gone := finishRemovals(ctx, m.cfg.Ops, pending, m.cfg.Logger.Printf)
+		if len(gone) == 0 {
+			return
+		}
+		m.mu.Lock()
+		m.file.clearPending(gone)
+		m.mu.Unlock()
+		m.save()
+	}()
+}
+
 // Run reattaches to the beams recorded by an earlier daemon, then keeps
 // them fresh until ctx ends. On return, the forwards are closed but the
 // beams are left running: a daemon restart should pick up where it left
-// off, not end the sessions.
+// off, not end the sessions. Beams that were ended but not yet removed
+// are the exception: their removal finishes, before Run returns if it
+// can (stopWait), else by `prism down` or the next daemon.
 func (m *Manager) Run(ctx context.Context) {
 	m.reattach(ctx)
+	m.removeLeftovers()
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	lastVerify := m.cfg.Now()
@@ -956,11 +1004,35 @@ func (m *Manager) syncFileLocked() {
 func (m *Manager) retire(old *session, remove bool) {
 	// The goroutine works on its own copy: callers return old.rec.
 	rec := old.rec
+	if remove {
+		// Recorded before the drain, which can take minutes: a daemon
+		// stopped meanwhile leaves the mark for `prism down` or the next
+		// daemon (FinishRemovals, removeLeftovers).
+		rec.RemovePending = true
+		m.mu.Lock()
+		m.file.Put(rec)
+		m.mu.Unlock()
+		m.save()
+	}
 	m.retired.Add(1)
 	go func() {
 		defer m.retired.Done()
-		idle := old.target.WaitIdle(context.Background(), DrainMax)
-		if !idle {
+		// Shutdown cuts the drain short: the daemon's streams are ending
+		// anyway, and the removal must fit before the daemon exits.
+		drainCtx, stopDrain := context.WithCancel(context.Background())
+		defer stopDrain()
+		go func() {
+			select {
+			case <-m.stopping:
+				stopDrain()
+			case <-drainCtx.Done():
+			}
+		}()
+		idle := old.target.WaitIdle(drainCtx, DrainMax)
+		if !idle && m.isStopping() {
+			m.cfg.Logger.Printf("beam: %s: daemon stopping with %d requests in flight; removing it now",
+				rec.Alias, old.target.InFlight())
+		} else if !idle {
 			m.cfg.Logger.Printf("beam: %s still had %d requests after %s; closing anyway",
 				rec.Alias, old.target.InFlight(), DrainMax)
 		}
@@ -982,6 +1054,10 @@ func (m *Manager) retire(old *session, remove bool) {
 				rec.Alias, err, rec.Expires.Local().Format(time.Kitchen))
 			return
 		}
+		m.mu.Lock()
+		m.file.clearPending([]string{rec.UUID})
+		m.mu.Unlock()
+		m.save()
 		m.cfg.Logger.Printf("beam: removed %s after %d requests; its summary appears in about 15 minutes: %s",
 			rec.Alias, rec.Requests, rec.Link(""))
 	}()
@@ -1155,6 +1231,19 @@ func (m *Manager) shutdown() {
 		m.mu.Unlock()
 	}
 	m.save()
+	// Then give ended beams the chance to be removed: `prism beam end`
+	// followed at once by `prism down` used to leave them running.
+	close(m.stopping)
+	done := make(chan struct{})
+	go func() {
+		m.retired.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(stopWait):
+		m.cfg.Logger.Printf("beam: stopping before every ended beam was removed; `prism down` or the next start finishes it")
+	}
 }
 
 func (m *Manager) save() {

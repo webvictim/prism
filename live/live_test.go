@@ -238,13 +238,27 @@ func TestLiveRecordedSession(t *testing.T) {
 		t.Fatalf("after two requests, beams %+v\ndaemon log:\n%s", st.Beams, e.daemonLog())
 	}
 
+	// End, then stop at once: the removal happens after the beams drain,
+	// and `prism down` straight after used to leave them running.
 	e.must("beam", "end", "--all")
-	deadline := time.Now().Add(2 * time.Minute)
-	for len(e.beamStatus().Beams) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("beams still running 2 minutes after prism beam end\ndaemon log:\n%s", e.daemonLog())
+	if st := e.beamStatus(); len(st.Beams) > 0 {
+		t.Errorf("beams still listed after prism beam end: %+v", st.Beams)
+	}
+	_, downErr, err := e.prism("down")
+	t.Log(downErr)
+	if err != nil {
+		t.Fatalf("prism down: %v", err)
+	}
+	ls := exec.Command("tsh", "--proxy="+e.proxy, "beams", "ls", "--format=json")
+	ls.Env = e.vars
+	out, err := ls.Output()
+	if err != nil {
+		t.Fatalf("tsh beams ls: %v", err)
+	}
+	for uuid := range e.seen {
+		if strings.Contains(string(out), uuid) {
+			t.Errorf("beam %s still running after prism beam end && prism down\ndaemon log:\n%s", uuid, e.daemonLog())
 		}
-		time.Sleep(2 * time.Second)
 	}
 }
 

@@ -41,6 +41,8 @@ type fakeCluster struct {
 	loginErr   error
 	linkLogins int
 	finishLink chan struct{}
+	// removeGate, if set, holds each Remove until it is closed.
+	removeGate chan struct{}
 }
 
 func newFakeCluster(now func() time.Time) *fakeCluster {
@@ -115,6 +117,12 @@ func (c *fakeCluster) List(context.Context) ([]tshwrap.Beam, error) {
 }
 
 func (c *fakeCluster) Remove(_ context.Context, uuid string) error {
+	c.mu.Lock()
+	gate := c.removeGate
+	c.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.beams, uuid)
@@ -1241,5 +1249,88 @@ func TestAdoptionSurvivesARestart(t *testing.T) {
 	}
 	if second.acquire(t, forcedClaude(t, "s2", "/repo/a")) != second.lane("claude:s1").target || first.added() != 1 {
 		t.Errorf("after a restart a --beam launch started beam %d rather than adopting", first.added())
+	}
+}
+
+func (s *memStore) record(uuid string) Record {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.f.Find(uuid); r != nil {
+		return *r
+	}
+	return Record{}
+}
+
+// An ended beam is marked for removal before it drains, and the mark
+// goes once it has been removed.
+func TestEndedBeamIsMarkedUntilRemoved(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	gate := make(chan struct{})
+	r.cluster.removeGate = gate
+	r.acquire(t, claude(t, "s1", "/repo/a"))
+	if _, err := r.m.End(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if !r.store.record("uuid-1").RemovePending {
+		t.Fatal("ended beam not marked for removal before its removal")
+	}
+	close(gate)
+	r.m.Wait()
+	if rec := r.store.record("uuid-1"); rec.RemovePending || r.removed() != 1 {
+		t.Errorf("after removal: %+v, removed %d", rec, r.removed())
+	}
+}
+
+// `prism beam end` then `prism down` at once: the daemon's shutdown waits
+// for the removal instead of leaving the beam running.
+func TestShutdownWaitsForEndedBeamsRemoval(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	gate := make(chan struct{})
+	r.cluster.removeGate = gate
+	r.acquire(t, claude(t, "s1", "/repo/a"))
+	if _, err := r.m.End(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		close(gate)
+	}()
+	r.m.shutdown()
+	if r.removed() != 1 || r.store.record("uuid-1").RemovePending {
+		t.Errorf("shutdown returned with the ended beam unremoved (removed %d)", r.removed())
+	}
+}
+
+// A daemon stopped before it could remove an ended beam leaves the mark,
+// and the next one finishes the job: removing a beam still there, and
+// clearing the mark on one already gone or expired. A running lane's
+// beam is never removed.
+func TestNextDaemonRemovesLeftoverBeams(t *testing.T) {
+	clk := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
+	store := &memStore{f: File{
+		Lanes: map[string]string{"claude:s9": "lane"},
+		Beams: []Record{
+			{UUID: "left", Alias: "left-beam", Expires: clk.Add(time.Hour), RemovePending: true},
+			{UUID: "gone", Alias: "gone-beam", Expires: clk.Add(time.Hour), RemovePending: true},
+			{UUID: "expired", Alias: "old-beam", Expires: clk.Add(-time.Hour), RemovePending: true},
+			{UUID: "lane", Alias: "lane-beam", Expires: clk.Add(time.Hour), RemovePending: true},
+		},
+	}}
+	r := newRig(t, config.BeamRequired, store)
+	r.cluster.beams["left"] = tshwrap.Beam{ID: "left-beam", UUID: "left", Expires: clk.Add(time.Hour)}
+	r.cluster.beams["expired"] = tshwrap.Beam{ID: "old-beam", UUID: "expired", Expires: clk.Add(time.Hour)}
+	r.cluster.beams["lane"] = tshwrap.Beam{ID: "lane-beam", UUID: "lane", Expires: clk.Add(time.Hour)}
+	r.m.removeLeftovers()
+	r.m.Wait()
+	if _, rm := r.cluster.snapshot(); len(rm) != 1 || rm[0] != "left" {
+		t.Errorf("removed %v, want only the leftover still running", rm)
+	}
+	for _, uuid := range []string{"left", "gone", "expired"} {
+		if store.record(uuid).RemovePending {
+			t.Errorf("%s still marked", uuid)
+		}
+	}
+	if !store.record("lane").RemovePending {
+		t.Error("a running lane's mark was touched")
 	}
 }

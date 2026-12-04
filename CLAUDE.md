@@ -17,7 +17,7 @@ GOOS=windows GOARCH=amd64 go vet ./...   # vet Windows target too
 
 There is no linter wired up beyond `go vet`. CI
 (`.github/workflows/ci.yml`) runs on every pull request and every push to
-`main` and `beam-egress`: gofmt, vet for linux/darwin/windows, a build of
+`main`: gofmt, vet for linux/darwin/windows, a build of
 every release target, `go test -race ./...` on Linux, `go test ./...` on
 macOS, and `tools/unwrap_md_test.py`. Keep it passing locally first; the
 same commands are listed above. `main` has two rulesets: no force
@@ -1947,8 +1947,8 @@ The daemon's own record of its cluster follows the same rule
 (`daemonProxy`, cmd/prism/daemon.go): `config.Proxy`, and only with none
 configured an inherited `TELEPORT_PROXY`. It used to be the environment
 first, so a shell still exporting another cluster's value — found on a
-soak run, 2026-11-22 — labelled every usage record (and on beam-egress
-every beam and recording link) with a cluster none of the traffic went
+soak run, 2026-11-22 — labelled every usage record (and every beam
+and recording link) with a cluster none of the traffic went
 to.
 
 So **moving clusters means `prism config set proxy <addr>` first**, then

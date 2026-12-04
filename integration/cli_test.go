@@ -1,0 +1,110 @@
+package integration
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestCommands(t *testing.T) {
+	e := newEnv(t)
+	e.up()
+
+	t.Run("models lists the cluster's models and the probe models", func(t *testing.T) {
+		out := e.mustPrism("models")
+		for _, m := range []string{"claude-sonnet-5", "claude-opus-5-5", "gpt-6-luna", "gpt-6.1-sol", "moonshotai.kimi-k2.5"} {
+			if !strings.Contains(out, m) {
+				t.Errorf("prism models doesn't list %s:\n%s", m, out)
+			}
+		}
+		if !strings.Contains(out, "from the cluster's list") {
+			t.Errorf("prism models doesn't say the probe models came from the cluster:\n%s", out)
+		}
+	})
+
+	t.Run("doctor finds nothing wrong", func(t *testing.T) {
+		out := e.mustPrism("doctor")
+		if !strings.Contains(out, "everything checks out") || !strings.Contains(out, "[ ok ] inference") {
+			t.Errorf("prism doctor:\n%s", out)
+		}
+	})
+
+	t.Run("test names the levers for a model the gateway refuses", func(t *testing.T) {
+		_, errOut, err := e.prism("test", "anthropic", "--anthropic-model", "claude-nope")
+		if err == nil {
+			t.Fatal("prism test passed against a refused model")
+		}
+		for _, want := range []string{"doesn't serve claude-nope", "--anthropic-model", "anthropic_test_model", "prism models"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("prism test's error doesn't mention %q:\n%s", want, errOut)
+			}
+		}
+	})
+
+	t.Run("doctor warns, not fails, on a refused model", func(t *testing.T) {
+		out := e.mustPrism("doctor", "--model", "claude-nope")
+		if !strings.Contains(out, "[warn] inference") {
+			t.Errorf("prism doctor --model claude-nope:\n%s", out)
+		}
+	})
+
+	t.Run("doctor fails when the gateway does", func(t *testing.T) {
+		e.gw.configure(func(c *gatewayConfig) { c.unavailable = true })
+		defer e.gw.configure(func(c *gatewayConfig) { c.unavailable = false })
+		out, _, err := e.prism("doctor")
+		if err == nil || !strings.Contains(out, "[FAIL] inference") {
+			t.Errorf("prism doctor exited %v against a failing gateway:\n%s", err, out)
+		}
+	})
+
+	t.Run("doctor fails on an expired login and names the cluster", func(t *testing.T) {
+		e.gw.configure(func(c *gatewayConfig) { c.loginExpired = true })
+		defer e.gw.configure(func(c *gatewayConfig) { c.loginExpired = false })
+		out, _, err := e.prism("doctor", "--no-request")
+		if err == nil || !strings.Contains(out, "[FAIL] tsh login") || !strings.Contains(out, fakeProxy) {
+			t.Errorf("prism doctor exited %v with an expired login:\n%s", err, out)
+		}
+	})
+
+	t.Run("a second up leaves the running daemon alone", func(t *testing.T) {
+		pid := e.state().DaemonPID
+		_, errOut, err := e.prism("up", "--port", strconv.Itoa(e.port))
+		if err != nil || !strings.Contains(errOut, "already running") {
+			t.Fatalf("second prism up: %v\n%s", err, errOut)
+		}
+		if got := e.state().DaemonPID; got != pid {
+			t.Errorf("daemon pid went from %d to %d", pid, got)
+		}
+	})
+
+	t.Run("a tunnel that dies is restarted", func(t *testing.T) {
+		pidFile := filepath.Join(e.pids, "anthropic.pid")
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old, _ := strconv.Atoi(string(b))
+		if err := syscall.Kill(old, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			b, _ := os.ReadFile(pidFile)
+			if p, _ := strconv.Atoi(string(b)); p != old && p != 0 && waitDial(e.state().AnthropicPort, time.Second) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the anthropic tunnel wasn't restarted\ndaemon log:\n%s", e.daemonLog())
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if resp, body := e.post("/v1/messages", claudeCodeRequest()); resp.StatusCode != http.StatusOK {
+			t.Errorf("after the restart: status %d: %s", resp.StatusCode, body)
+		}
+	})
+}

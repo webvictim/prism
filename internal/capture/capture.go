@@ -322,12 +322,9 @@ func (cw *Writer) processOpenAISSELine(line []byte) {
 	}
 
 	var chunk struct {
-		Type  string `json:"type"`
-		Model string `json:"model"`
-		Usage *struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
-		} `json:"usage"`
+		Type  string     `json:"type"`
+		Model string     `json:"model"`
+		Usage *chatUsage `json:"usage"`
 		// Responses API: the terminal event nests the whole response.
 		Response *struct {
 			Model string         `json:"model"`
@@ -362,6 +359,7 @@ func (cw *Writer) processOpenAISSELine(line []byte) {
 	if chunk.Usage != nil {
 		cw.sseRecord.InputTokens = chunk.Usage.PromptTokens
 		cw.sseRecord.OutputTokens = chunk.Usage.CompletionTokens
+		cw.sseRecord.CacheRead = chunk.Usage.PromptTokensDetails.CachedTokens
 	}
 }
 
@@ -401,6 +399,17 @@ type responseUsage struct {
 	} `json:"input_tokens_details"`
 }
 
+// chatUsage is the chat/completions usage object. Cached input is in
+// prompt_tokens_details, which the chat/completions shim fills from the
+// Responses reply it translates, as OpenAI's own API does.
+type chatUsage struct {
+	PromptTokens        int64 `json:"prompt_tokens"`
+	CompletionTokens    int64 `json:"completion_tokens"`
+	PromptTokensDetails struct {
+		CachedTokens int64 `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
 // parseOpenAIUsage extracts usage from a non-streaming OpenAI response,
 // accepting both the chat/completions and Responses API shapes — the
 // latter is what Codex and other /v1/responses clients return.
@@ -409,8 +418,7 @@ func parseOpenAIUsage(body []byte) usage.Record {
 		Object string `json:"object"`
 		Model  string `json:"model"`
 		Usage  *struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
+			chatUsage
 			// Responses API spellings, on the same object.
 			InputTokens        int64 `json:"input_tokens"`
 			OutputTokens       int64 `json:"output_tokens"`
@@ -428,6 +436,7 @@ func parseOpenAIUsage(body []byte) usage.Record {
 	r := usage.Record{
 		InputTokens:  resp.Usage.PromptTokens,
 		OutputTokens: resp.Usage.CompletionTokens,
+		CacheRead:    resp.Usage.PromptTokensDetails.CachedTokens,
 	}
 	if r.InputTokens == 0 && r.OutputTokens == 0 {
 		r.InputTokens = resp.Usage.InputTokens

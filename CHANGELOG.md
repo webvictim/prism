@@ -6,6 +6,18 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [Unreleased]
+
+### Fixed
+
+- **Cache reads are counted for chat/completions requests.** Usage
+  records for `/v1/chat/completions`, whether prism translated the
+  request to the Responses API or relayed it, left out the cached input
+  tokens the gateway reported, so `prism usage` under-reported cache
+  reads for clients such as MacWhisper. Found by prism's new integration
+  tests, which run the real binary against a fake cluster on every pull
+  request.
+
 ## [v0.6.2] — 2026-12-03
 
 Two fixes from @kurktchiev (#19). Upgrade with `brew upgrade prism`; a

@@ -209,3 +209,22 @@ func TestQuotaExhaustedIsTheTenantQuotaNotAnyRateLimit(t *testing.T) {
 		}
 	}
 }
+
+// chat/completions carries cached input in prompt_tokens_details, which
+// is where the shim puts a translated reply's: found by the integration
+// suite, when a translated request recorded no cache reads.
+func TestWriterRecordsChatCompletionsCacheReads(t *testing.T) {
+	rec := captureResponse(t, BackendOpenAI, "gpt-6-luna", "application/json",
+		`{"object":"chat.completion","model":"gpt-6-luna","usage":{"prompt_tokens":20,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":4}}}`)
+	if rec.InputTokens != 20 || rec.OutputTokens != 7 || rec.CacheRead != 4 {
+		t.Errorf("non-streaming record = %+v, want in=20 out=7 cache_read=4", rec)
+	}
+
+	body := `data: {"model":"gpt-6-luna","choices":[{"delta":{"content":"hi"}}]}` + "\n\n" +
+		`data: {"model":"gpt-6-luna","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":4}}}` + "\n\n" +
+		"data: [DONE]\n\n"
+	rec = captureResponse(t, BackendOpenAI, "gpt-6-luna", "text/event-stream", body)
+	if rec.InputTokens != 20 || rec.OutputTokens != 7 || rec.CacheRead != 4 {
+		t.Errorf("streaming record = %+v, want in=20 out=7 cache_read=4", rec)
+	}
+}

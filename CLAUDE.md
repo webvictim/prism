@@ -897,9 +897,13 @@ display only:
   window they agree with prism's own Anthropic counts to within a few
   percent: the app service reports to auth every 2 minutes.
 - **The refresher** (`runQuotaRefresher`) is sleep-aware like the models
-  one. It reads after 20s, then every 2 minutes if the usage files changed
-  since the last read, else every 30, backing off from 1 to 10 minutes on
-  failure. A refusal seen in `internal/capture` (`QuotaNote`, which also
+  one. It reads after 20s, then every 2 minutes whether or not this
+  machine sent anything, since other users move the tenant's counts,
+  backing off from 1 to 10 minutes on failure. It ticks once a minute and
+  schedules the next read half a tick short of 2 minutes after the last
+  one finished: a full 2 minutes lands a moment after the tick it was
+  meant for, and every read slipped to 3 minutes until that was measured
+  (`TestQuotaRefresherKeepsItsCadence`). A refusal seen in `internal/capture` (`QuotaNote`, which also
   adds `quota=exhausted` to the log line) nudges it to read within seconds.
   `prism usage --refresh` reads it live, like `prism models`.
 - **statusline** (github.com/ryanclark/statusline) runs `prism usage

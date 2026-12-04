@@ -1,0 +1,63 @@
+name: CI
+
+# Every pull request, and every push to the two release lines, gets the
+# checks a release runs and more: gofmt, vet for each platform prism
+# ships, the tests (with the race detector on Linux), and the
+# release-notes tooling's tests. macOS runs the tests too: launchd, the
+# machine id and the managed-settings plists only exist there.
+on:
+  pull_request:
+  push:
+    branches: [main, beam-egress]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: go vet (linux, darwin, windows)
+        run: |
+          go vet ./...
+          GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: Build every release target
+        run: |
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/prism
+          done
+
+      - name: Tests (race detector)
+        run: go test -race ./...
+
+      - name: Release-notes tooling
+        run: python3 tools/unwrap_md_test.py
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+      - name: Tests
+        run: go test ./...

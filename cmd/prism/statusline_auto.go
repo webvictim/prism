@@ -116,7 +116,10 @@ func withStatuslineSource(cfg *config.Config, env []string, notes io.Writer) []s
 		fmt.Fprintf(notes, "prism: statusline: %v\n", err)
 		return env
 	}
-	if added {
+	if added == statuslineRepaired {
+		fmt.Fprintf(notes, "prism: statusline ran a prism that no longer works; it now runs %s (%s)\n", self, path)
+	}
+	if added == statuslineAdded {
 		fmt.Fprintf(notes, "prism: added the tenant's token quota to statusline (%s); "+
 			"`prism config set statusline_auto false` turns this off\n", path)
 	}
@@ -126,21 +129,35 @@ func withStatuslineSource(cfg *config.Config, env []string, notes io.Writer) []s
 	return append(env, statuslineSourceEnv+"="+value)
 }
 
+// statuslineChange is what applyStatuslineAuto did to the settings file.
+type statuslineChange int
+
+const (
+	statuslineUnchanged statuslineChange = iota
+	// statuslineAdded: prism's segments were added for the first time.
+	statuslineAdded
+	// statuslineRepaired: prism's own usage_source named a prism that no
+	// longer works (deleted, or a version an upgrade removed) and now
+	// names this one. statusline otherwise fails every call quietly and
+	// shows its last answer, marked stale, for good.
+	statuslineRepaired
+)
+
 // applyStatuslineAuto adds prism's segments to the statusline settings at
 // path if needed and returns the STATUSLINE_USAGE_SOURCE value to set, or
-// "" when the environment should be left alone, and whether it wrote the
-// file.
-func applyStatuslineAuto(path, self string) (value string, added bool, err error) {
+// "" when the environment should be left alone, and what it changed in
+// the file.
+func applyStatuslineAuto(path, self string) (value string, change statuslineChange, err error) {
 	settings := map[string]any{}
 	orig, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		orig = nil
 	case err != nil:
-		return "", false, nil
+		return "", statuslineUnchanged, nil
 	default:
 		if json.Unmarshal(orig, &settings) != nil {
-			return "", false, nil // statusline will complain about it itself
+			return "", statuslineUnchanged, nil // statusline will complain about it itself
 		}
 	}
 	if src, ok := settings["usage_source"]; ok {
@@ -150,23 +167,49 @@ func applyStatuslineAuto(path, self string) (value string, added bool, err error
 		// segment was added gains it.
 		// Only where prism's segments still are: ones the user took out
 		// stay out.
+		if !isPrismUsageSource(src) {
+			return "", statuslineUnchanged, nil
+		}
 		segs, _ := settings["segments"].([]any)
-		if isPrismUsageSource(src) && slices.ContainsFunc(segs, isPrismSegment) && addStatuslineSegments(settings) {
+		segsChanged := slices.ContainsFunc(segs, isPrismSegment) && addStatuslineSegments(settings)
+		repaired := repairPrismUsageSource(src.(map[string]any), self)
+		if segsChanged || repaired {
 			if err := writeStatuslineSettings(path, orig, settings, false, ""); err != nil {
-				return "", false, fmt.Errorf("couldn't update prism's segments in %s: %w", path, err)
+				return "", statuslineUnchanged, fmt.Errorf("couldn't update prism's settings in %s: %w", path, err)
 			}
 		}
-		return "", false, nil
+		if repaired {
+			return "", statuslineRepaired, nil
+		}
+		return "", statuslineUnchanged, nil
 	}
 	if addStatuslineSegments(settings) {
 		if err := writeStatuslineSettings(path, orig, settings, false, ""); err != nil {
-			return "", false, fmt.Errorf("couldn't add prism's segments to %s: %w", path, err)
+			return "", statuslineUnchanged, fmt.Errorf("couldn't add prism's segments to %s: %w", path, err)
 		}
-		added = true
+		change = statuslineAdded
 	}
 	b, err := json.Marshal(prismUsageSource(self))
 	if err != nil {
-		return "", false, err
+		return "", statuslineUnchanged, err
 	}
-	return string(b), added, nil
+	return string(b), change, nil
+}
+
+// repairPrismUsageSource points prism's own usage_source at self when the
+// prism it names will no longer run: gone, or a version-pinned path an
+// upgrade removes (programPathStale's Breaks, the rule service definitions
+// follow). Another working prism is left alone. It reports whether it
+// changed src.
+func repairPrismUsageSource(src map[string]any, self string) bool {
+	cmd, _ := src["command"].([]any)
+	if len(cmd) == 0 {
+		return false
+	}
+	recorded, _ := cmd[0].(string)
+	if !programPathStale(recorded, self).Breaks {
+		return false
+	}
+	cmd[0] = self
+	return true
 }

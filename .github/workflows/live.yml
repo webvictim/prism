@@ -23,9 +23,8 @@ name: Live
 # change these rules for its own run.
 #
 # It needs a v19 tbot (the bot uses direct role assignment, which 18.x
-# can't use), so it stays off until the repository variable
-# PRISM_LIVE_ENABLED is `true` and PRISM_LIVE_TELEPORT_VERSION names a
-# published v19 release.
+# can't use; 19.0.2 is verified), from PRISM_LIVE_TELEPORT_VERSION, and
+# runs only while the repository variable PRISM_LIVE_ENABLED is `true`.
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]

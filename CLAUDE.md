@@ -115,8 +115,15 @@ from the cluster, all found live:
   required") or, given `roles:`, impersonation, which is refused. Under
   managed updates the installed tctl re-executes into the cluster's
   pinned 18.11.10, so a v19 build needs `TELEPORT_TOOLS_VERSION=off`.
-  tsh can stay 18.x. No v19 is published yet (2026-12-04), which is
-  what keeps CI off.
+  tsh can stay 18.x. Published 19.0.2 (CDN tarballs, and
+  `public.ecr.aws/gravitational/tbot-distroless:19.0.2`) works end to end,
+  verified 2026-12-04.
+- **A forward outlives its certificate.** The `tsh ssh -L` forward is
+  one long-lived SSH connection, and new requests through it are new
+  channels on it, so the 20-minute identity file rotating underneath
+  doesn't matter: with 2-minute credentials, a forward opened before
+  expiry still carried a request after it (19.0.2, 2026-12-04). A
+  reconnect reads the file again, which tbot keeps current.
 - **`allow_reissue: true`** on the identity output, and a non-renewable
   join (bound keypair, or GitHub): the token join method is refused.
 - **Roles**: stock `beam-user` alone. Its expressions key on
@@ -134,7 +141,7 @@ the bot, so nothing runs until a maintainer has read it. Both
 environments accept main only, so a `workflow_dispatch` from a branch
 with an edited workflow can't use them. It runs only when the repository
 variables `PRISM_LIVE_ENABLED=true` and `PRISM_LIVE_TELEPORT_VERSION`
-(a published v19, for tbot) are set.
+(`19.0.2` or later, for tbot) are set.
 
 ## Architecture: direct cluster app tunnels
 

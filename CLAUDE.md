@@ -57,7 +57,7 @@ Nothing reaches a real cluster, a real tsh or the developer's own prism.
   documenting it here.
 - `e.logLine(parts...)` waits for the daemon's request log line, which
   is written just after the reply finishes.
-- It skips on Windows (Unix sessions, a Unix PATH). Under `-race` prism
+- It is built only off Windows (Unix sessions, a Unix PATH). Under `-race` prism
   is built with the race detector too, for the daemon; on macOS a race
   build takes about a second to start, so a local race run is slow.
 - tbot mode and the forward proxy aren't covered yet: they need a fake

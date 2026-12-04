@@ -22,8 +22,10 @@ every release target, `go test -race ./...` on Linux, `go test ./...` on
 macOS, and `tools/unwrap_md_test.py`. Keep it passing locally first; the
 same commands are listed above. `main` has two rulesets: no force
 pushes (nobody bypasses it), and the `linux` and `macos` jobs must pass
-before a merge (repository admins bypass it, so release-notes commits
-can still go straight to `main`).
+and a pull request needs one approving review (re-approved after any
+later push) before a merge. Repository admins bypass the second, so
+release-notes commits can still go straight to `main`; collaborators
+can't, since on a personal repo a collaborator always has write access.
 
 `go test ./integration/` runs the real prism binary against a fake
 cluster; `go test ./...` includes it. See

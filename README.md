@@ -332,8 +332,9 @@ to you.
 Upgrading never changes where your inference goes: whether prism uses your
 `tsh login` or tbot, it carries on unrecorded until you run `prism setup
 beams` or `prism move`. A machine that already chose (`beam_mode` set) keeps
-its choice. **On a 1.0 beta with your `tsh login`, recording was on without
-a setting; it is now off until you run `prism setup beams`.**
+its choice. On a 1.0 beta with your `tsh login`, recording was on without
+a setting, so the first run after upgrading saves `beam_mode required` for
+you and says so: those sessions carry on being recorded.
 
 Upgrades restart the daemon themselves, at the first launch that finds it
 idle. Upgrading from v0.4 or earlier needs one `prism down && prism up`,

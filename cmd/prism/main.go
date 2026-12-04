@@ -18,6 +18,7 @@ func applyConfigEnv() {
 		fmt.Fprintf(os.Stderr, "prism: warning: read config: %v\n", err)
 		return
 	}
+	keepBetaBeamMode(cfg, os.Stderr)
 	if cfg.Proxy != "" && os.Getenv("TELEPORT_PROXY") == "" {
 		_ = os.Setenv("TELEPORT_PROXY", cfg.Proxy)
 	}

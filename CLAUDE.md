@@ -714,9 +714,15 @@ running the agent in the beam (only the inference needs to be there).
 - **Opt-in, by decision for 1.0.** `beam_mode` unset is `off`, on every
   machine and every new install, so an upgrade never changes where
   anyone's inference goes. It used to be `required` (with tbot machines
-  exempt and reminded on every command); a 1.0 beta tester on tsh who
-  relied on that must now run `prism setup beams`, which the 1.0 notes
-  say. `prism setup beams` (this cluster) and `prism move` (another one)
+  exempt and reminded on every command). **A beta machine that relied on
+  that keeps it**: `keepBetaBeamMode` (cmd/prism/beam_upgrade.go, run from
+  `applyConfigEnv` on every command) saves `beam_mode required` when the
+  mode is unset, identity isn't tbot (the beta's own rule) and
+  `beams.json` exists, which only a beta writes since 0.6.x has no beam
+  code. No version is recorded anywhere, so that file is the evidence. It
+  runs once per machine (marker `.beam-mode-upgrade-checked` in the config
+  directory), so a later `prism config unset beam_mode` means off, and
+  never creates the config directory. `prism setup beams` (this cluster) and `prism move` (another one)
   are the two switches, and both write `beam_mode required`. In
   `required` a request no beam can be had for is *refused*, never sent
   unrecorded; `preferred` falls back to the tunnels with a warning; `off`

@@ -6,8 +6,6 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
-## [Unreleased]
-
 ## [v0.6.3] — 2026-12-03
 
 Two fixes and a fresher quota, two of them from @kurktchiev (#21, #23).
@@ -44,6 +42,22 @@ prism, otherwise run `prism down && prism up`.
   tests, which run the real binary against a fake cluster on every pull
   request.
 
+## [v1.0.0-beta.9] — 2026-12-03
+
+**A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.2. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from an earlier beta, the next idle
+`prism claude` restarts the daemon for you. To go back, run Homebrew's
+`prism down && prism up`.
+
+### Changed
+
+- **Everything in [v0.6.2](https://github.com/webvictim/prism/releases/tag/v0.6.2).**
+  prism's tctl calls work on a machine that also runs a Teleport agent,
+  which `prism tbot label` and the quota display need, and `prism doctor`
+  reads the right logs when systemd runs prism.
+
 ## [v0.6.2] — 2026-12-03
 
 Two fixes from @kurktchiev (#19). Upgrade with `brew upgrade prism`; a
@@ -69,6 +83,31 @@ that makes `prism tbot label` from v0.6.1 work there.
   from it. It now asks the running tbot for its version, and reads the
   journal for its errors and names it as the log. Thanks to @kurktchiev
   (#19).
+## [v1.0.0-beta.8] — 2026-12-03
+
+**A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.1. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from an earlier beta, the next idle
+`prism claude` restarts the daemon for you. To go back, run Homebrew's
+`prism down && prism up`.
+
+### Changed
+
+- **Everything in [v0.6.1](https://github.com/webvictim/prism/releases/tag/v0.6.1).**
+  Fixes from an audit of prism, and `prism tbot label`: on a machine set
+  up for tbot, run it once so that a `prism tbot reset` on another machine
+  with the same short hostname can't delete this one's bot; `prism doctor`
+  reminds you until it's done. The router also refuses requests addressed
+  to a name that isn't this machine's, so a web page can't use it, or
+  start a beam billed to you; agents in Docker, OrbStack, Podman or a
+  Lima VM still reach it by their usual host names, and
+  `router_allowed_hosts` allows another.
+- **The quota uses the cluster's input limit beside a configured output
+  limit.** `quota_limits` replaces the output limit only. With v0.6.1's
+  fix the input limit beside it is the assumed default; in this line,
+  where the cluster's own limits are read, it's the cluster's when the
+  cluster says, and marked assumed only when it doesn't.
 
 ## [v0.6.1] — 2026-12-03
 
@@ -322,6 +361,26 @@ Two things to know:
 - **`prism usage --statusline` prints its error once.** A request it
   couldn't answer, such as one for protocol version 2, printed the same
   error line twice.
+## [v1.0.0-beta.7] — 2026-12-02
+
+**A pre-release, not on Homebrew.** `brew upgrade` installs v0.6.0. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from an earlier beta, the next idle
+`prism claude` restarts the daemon for you. To go back, run Homebrew's
+`prism down && prism up`.
+
+### Changed
+
+- **Everything in [v0.6.0](https://github.com/webvictim/prism/releases/tag/v0.6.0).** Claude runs at the effort
+  the client asks for (`anthropic_max_effort` caps it), Kimi and GLM think
+  in Pi, Pi lists only the models the cluster serves, and a service
+  installed with `prism install` restarts into an upgrade by itself.
+  Pi's own Claude models keep sending their session id, so each Pi
+  session still gets a beam of its own.
+- **The service's restart into an upgrade waits for beams too.** It waits
+  until nothing is going through prism, and that now includes a request
+  held while its beam starts and a reply streaming back through a beam.
 
 ## [v0.6.0] — 2026-12-02
 
@@ -483,6 +542,180 @@ and GLM think in Pi; `anthropic_max_effort` caps the first.
   prism also took as a yes for Responses. A chat/completions-only model
   listed early would have stayed on the wrong API after it went live.
   prism now leaves it out with a warning and asks again on the next run.
+
+## [v1.0.0-beta.6] — 2026-11-26
+
+**A pre-release, not on Homebrew.** `brew upgrade` stays on v0.5.0. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from beta.3, beta.4 or beta.5, the next
+idle `prism claude` restarts the daemon for you. To go back, run Homebrew's
+`prism down && prism up`.
+
+### Changed
+
+- **Each Pi session gets a beam of its own on Claude models too.** Pi sends
+  no session id on Anthropic requests unless asked, so its sessions in a
+  repository shared one beam. `prism setup pi` and `prism pi` now turn on
+  `compat.sendSessionAffinityHeaders` for the Anthropic models they route
+  through prism, Pi's own and the "via prism" ones, so Pi sends its session
+  id and a resumed session goes back to its beam. A model where you set it
+  to `false` in `models.json` keeps your choice. Thanks to @ibeckermayer
+  (#6). prism reads that header to pick a beam on Anthropic requests only,
+  so another client sending it with a value that changes per request
+  can't start a beam for every request.
+
+### Fixed
+
+- **An app nobody has used since its quota reset no longer vanishes from
+  the quota displays.** The cluster keeps reporting such an app's old
+  window until something uses it again, and prism dropped any window that
+  had ended, so `prism usage`, `prism status --json` and statusline showed
+  nothing for it — openai, say, the morning after a day of Claude only. It
+  now shows as the current day's or week's window, from zero.
+
+## [v1.0.0-beta.5] — 2026-11-25
+
+**A pre-release, not on Homebrew.** `brew upgrade` stays on v0.5.0. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from beta.3 or beta.4, the next idle
+`prism claude` restarts the daemon for you. To go back, run Homebrew's
+`prism down && prism up`.
+
+### Changed
+
+- **statusline separates the Claude and OpenAI limits with a divider.**
+  Without colour (a stale reading) they used to run together. Existing
+  setups gain it at the next `prism claude`.
+- **`prism login expired` appears once, on the account segment**, after
+  the beam or cluster name (`fresh-beans • prism login expired`), instead
+  of as `(tsh login expired)` on both limits beside their `(stale)`. It
+  names `prism login`, the command that fixes it. It shows even with
+  `statusline_beam false`, which now blanks the segment rather than
+  removing it, so the segment stays in statusline's settings whatever the
+  setting says.
+
+### Fixed
+
+- **`prism config set statusline_beam false` takes effect at once.** It
+  used to remove statusline's account segment only at the next `prism
+  claude`, so sessions already running showed the cluster's name in its
+  place until then. Every session now follows within a minute, at its
+  next refresh.
+- **Pi 1.5.0 sessions each get a beam of their own again.** That Pi spells
+  its session header `session_id`, which prism didn't recognise, so all its
+  sessions in a repository shared one beam. A session keeps its beam when Pi
+  is upgraded to the newer spelling. Thanks to @ibeckermayer (#5).
+
+## [v1.0.0-beta.4] — 2026-11-23
+
+**A pre-release, not on Homebrew.** `brew upgrade` stays on v0.5.0. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). Coming from beta.3, the next idle `prism claude`
+restarts the daemon for you. To go back, run Homebrew's `prism down &&
+prism up`.
+
+### Added
+
+- **statusline shows the beam recording your session.** If Claude Code's
+  status line is [statusline](https://github.com/ryanclark/statusline),
+  `prism claude` now adds the session's beam beside the tenant's quota:
+  `beam: quiet-otter`, `beam: starting…` while it comes up, or `beam: none
+  yet` before the first request. A session that isn't recorded says so,
+  as `unrecorded`, or `unrecorded (--no-beam)` for a `prism --no-beam`
+  launch, so it's hard to miss. It is the session's own beam, including
+  one it shares when `beam_max` is reached, and it catches up within a
+  minute when a beam starts or is replaced. It appears in statusline's
+  `account` segment, which the first `prism claude` adds in front of the
+  quota segments.
+- **`statusline_beam`** chooses what that segment shows: `true` (the
+  default) the beam, `cluster` the cluster's name as before, `false`
+  nothing, with the segment taken out of statusline's settings and kept
+  out.
+
+## [v1.0.0-beta.3] — 2026-11-23
+
+**A pre-release, not on Homebrew.** `brew upgrade` stays on v0.5.0. To try
+it, download your platform's binary from this release with `curl -L`, make
+it executable, and run that copy's `prism down && prism up` (it takes over
+the background service). To go back, run Homebrew's `prism down && prism
+up`.
+
+**prism now records every agent session in Teleport Beams, and sends
+inference only that way.** Policy asks for every pull
+request with AI-generated code to link to a session recorded in Beams;
+with this release you get one without working in a beam. How to upgrade:
+
+- **If prism uses your `tsh login`** (the default): after `brew upgrade
+  prism`, run `prism down && prism up` once. That's all: from then on,
+  upgrades restart the daemon themselves when it's idle, and the launchers
+  install the agent skill.
+- **If prism uses tbot**: nothing changes until you switch, and prism
+  reminds you each time you run it. Switch with `prism setup beams` (the
+  same command works on any machine). It adds your own Teleport login
+  alongside tbot, checks you can use Beams, and turns recording on, without
+  a restart.
+
+### Added
+
+- **Every agent session's inference goes out through a Teleport beam**, so
+  the session is recorded, summarised and classified in Beams as if it
+  had run there. Your agent, code and tools stay on this machine; only the
+  LLM traffic passes through the beam.
+  - Each session gets a beam of its own: three Claude Code tabs make three
+    recordings. A subagent shares its parent's beam.
+  - The beam starts with the session's first request (about 15 seconds).
+    `prism claude` and the other launchers start it before the agent
+    opens, so you don't wait.
+  - A beam is ended, and summarised, after two hours unused. Work running
+    past a beam's 11-hour life moves to a successor without a pause.
+  - At most 10 beams run at once (`beam_max`). At that limit, a session
+    shares a beam with another session from the same repository.
+- **No beam, no inference.** When a beam can't be started, usually because
+  your Teleport login has run out, prism refuses the request instead of
+  sending it unrecorded. Your agent shows why, with a link that logs you
+  back in, and the next request carries on. The link works from a VM too:
+  Lima forwards it to your Mac's browser.
+- **`prism login`**: `tsh login` to prism's cluster, for as long as your
+  roles allow. The launchers run it for you when your login has lapsed.
+- **`prism beam link --pr`** prints a section for the PR description,
+  listing the beams that carried this repository's work. The `prism-beams`
+  skill teaches Claude Code, Codex, OpenCode and Pi to add it when they
+  open a pull request. The launchers keep it installed and current; `prism
+  setup skill --remove` removes it for good.
+- **Upgrades apply themselves.** A launcher that finds the daemon older
+  than itself and carrying no requests restarts it, on the same port, so
+  `brew upgrade` is the whole upgrade. (Not the first time: a daemon from
+  v0.5 or earlier can't say whether it's busy, so that one still needs
+  `prism down && prism up`.)
+- **`prism beam status`, `prism beam end` and `prism beam test`**:
+  - `status` lists the beams running and your login;
+  - `end` ends this repository's beams now, so their summaries come
+    sooner;
+  - `test` starts a beam of its own, proves inference works through it,
+    and removes it.
+- **`prism status` and `prism doctor` report recording**, and say how to
+  fix it when it isn't happening.
+- **Desktop notifications** when inference pauses for a login, or about to:
+  shortly before your login runs out ahead of a beam's replacement.
+- **Settings for power users**, all applied without a restart:
+  - `beam_scope repo`: one beam per repository instead of per session;
+  - `beam_max`: how many beams may run at once;
+  - `beam_roles`: delegate only these roles to each beam (`beam-user` is
+    enough for inference);
+  - `beam_auto_login`: for an identity provider that signs you in without
+    a prompt. The daemon logs you in itself and holds the request
+    meanwhile;
+  - `beam_mode off`: inference that needn't be recorded.
+
+### Fixed
+
+- **Claude Code's startup check no longer goes to the gateway.** Its
+  `HEAD /api/hello` is answered by prism, exactly as the gateway would
+  answer it. Sent through a beam, it marked every recording "Recording
+  incomplete".
 
 ## [v0.5.0] — 2026-11-23
 
@@ -1499,11 +1732,17 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
-[Unreleased]: https://github.com/webvictim/prism/compare/v0.6.3...main
 [v0.6.3]: https://github.com/webvictim/prism/compare/v0.6.2...v0.6.3
+[v1.0.0-beta.9]: https://github.com/webvictim/prism/compare/v1.0.0-beta.8...v1.0.0-beta.9
 [v0.6.2]: https://github.com/webvictim/prism/compare/v0.6.1...v0.6.2
+[v1.0.0-beta.8]: https://github.com/webvictim/prism/compare/v1.0.0-beta.7...v1.0.0-beta.8
 [v0.6.1]: https://github.com/webvictim/prism/compare/v0.6.0...v0.6.1
+[v1.0.0-beta.7]: https://github.com/webvictim/prism/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [v0.6.0]: https://github.com/webvictim/prism/compare/v0.5.0...v0.6.0
+[v1.0.0-beta.6]: https://github.com/webvictim/prism/compare/v1.0.0-beta.5...v1.0.0-beta.6
+[v1.0.0-beta.5]: https://github.com/webvictim/prism/compare/v1.0.0-beta.4...v1.0.0-beta.5
+[v1.0.0-beta.4]: https://github.com/webvictim/prism/compare/v1.0.0-beta.3...v1.0.0-beta.4
+[v1.0.0-beta.3]: https://github.com/webvictim/prism/compare/v0.5.0...v1.0.0-beta.3
 [v0.5.0]: https://github.com/webvictim/prism/compare/v0.4.1...v0.5.0
 [v0.4.1]: https://github.com/webvictim/prism/compare/v0.4.0...v0.4.1
 [v0.4.0]: https://github.com/webvictim/prism/compare/v0.3.0...v0.4.0

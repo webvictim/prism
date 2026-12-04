@@ -151,6 +151,16 @@ func isPrismSegment(v any) bool {
 	return false
 }
 
+// isAccountSegment reports whether a segment is statusline's account
+// segment, in either spelling.
+func isAccountSegment(v any) bool {
+	if v == "account" {
+		return true
+	}
+	seg, ok := v.(map[string]any)
+	return ok && seg["type"] == "account"
+}
+
 func addStatuslineSettings(settings map[string]any, self string) error {
 	if src, ok := settings["usage_source"]; ok && !isPrismUsageSource(src) {
 		return errors.New("it already has a different usage_source; statusline takes one, so prism won't replace it")
@@ -171,14 +181,19 @@ func prismUsageSource(self string) map[string]any {
 		// means reads have stopped (a lapsed login, say), and statusline
 		// dims it as stale.
 		"max_age": "35m",
-		"timeout": "2s",
+		// Answered from the cache, but read first when that is stale
+		// (always so in a beam, where no daemon runs): tsh, then tctl.
+		"timeout": "20s",
 	}
 }
 
-// addStatuslineSegments adds prism's divider and two usage_limit segments
-// unless they're there, and reports whether it changed anything. Without
-// prism's usage source they render nothing, and statusline drops the
-// divider left dangling, so they are harmless in other sessions.
+// addStatuslineSegments adds prism's divider, its account segment and
+// two usage_limit segments, with a divider between those, unless they're
+// there, and reports whether it changed anything. Without prism's usage
+// source they render nothing, and statusline drops the divider left
+// dangling, so they are harmless in other sessions. The account segment
+// is there whatever statusline_beam says: prism leaves its label empty
+// when there's nothing to show, which statusline renders as nothing.
 func addStatuslineSegments(settings map[string]any) bool {
 	// statusline refuses a settings file without these two, so a file
 	// prism creates carries statusline's own defaults (settings.rs).
@@ -191,12 +206,29 @@ func addStatuslineSegments(settings map[string]any) bool {
 	if !ok {
 		segs = slices.Clone(statuslineDefaultSegments)
 	}
-	if slices.ContainsFunc(segs, isPrismSegment) {
+	if i := slices.IndexFunc(segs, isPrismSegment); i >= 0 {
+		changed := false
+		if i == 0 || !isAccountSegment(segs[i-1]) {
+			// Installed before the account segment carried the beam, or
+			// with statusline_beam false when that took it out.
+			segs = slices.Insert(segs, i, any(prismAccountSegment()))
+			changed = true
+		}
+		// Installed before the limits had a divider between them.
+		var split bool
+		segs, split = splitPrismLimits(segs)
 		settings["segments"] = segs
-		return !ok
+		return !ok || changed || split
 	}
-	segs = append(segs, "divider")
-	for _, app := range statuslineApps {
+	// The account segment shows the beam recording the session
+	// (beam_statusline.go), and a lapsed login.
+	segs = append(segs, "divider", prismAccountSegment())
+	for i, app := range statuslineApps {
+		if i > 0 {
+			// Each app's limit reads as its own section: without colour
+			// (a stale reading), they would otherwise run together.
+			segs = append(segs, "divider")
+		}
 		segs = append(segs, map[string]any{
 			"type":           "usage_limit",
 			"limit_id":       quota.StatuslineLimitID(app),
@@ -214,7 +246,13 @@ func removeStatuslineSettings(settings map[string]any) bool {
 		changed = true
 	}
 	if segs, ok := settings["segments"].([]any); ok {
-		kept := slices.DeleteFunc(slices.Clone(segs), isPrismSegment)
+		kept := slices.Clone(segs)
+		// The account segment prism put in front of its limits.
+		if i := slices.IndexFunc(kept, isPrismSegment); i > 0 && isAccountSegment(kept[i-1]) {
+			kept = slices.Delete(kept, i-1, i)
+		}
+		kept = joinPrismLimits(kept)
+		kept = slices.DeleteFunc(kept, isPrismSegment)
 		if len(kept) != len(segs) {
 			// The divider prism put in front of its segments.
 			if n := len(kept); n > 0 && kept[n-1] == "divider" {
@@ -258,4 +296,37 @@ func writeStatuslineSettings(path string, orig []byte, settings map[string]any, 
 		fmt.Fprintf(os.Stderr, "prism: %s — wrote %s%s\n", done, path, backup)
 	}
 	return nil
+}
+
+// prismAccountSegment is the account segment prism adds, which shows
+// the beam recording the session (beam_statusline.go). statusline
+// capitalises an account label by default, and prism's are lowercase.
+func prismAccountSegment() map[string]any {
+	return map[string]any{"type": "account", "capitalize": false}
+}
+
+// splitPrismLimits puts a divider between prism's limits where two sit
+// side by side, and reports whether it added one. statusline drops a
+// divider with nothing before it, so a limit that renders nothing
+// leaves no stray one behind.
+func splitPrismLimits(segs []any) ([]any, bool) {
+	changed := false
+	for i := 1; i < len(segs); i++ {
+		if isPrismSegment(segs[i-1]) && isPrismSegment(segs[i]) {
+			segs = slices.Insert(segs, i, any("divider"))
+			changed = true
+		}
+	}
+	return segs, changed
+}
+
+// joinPrismLimits takes out the dividers splitPrismLimits put between
+// prism's limits.
+func joinPrismLimits(segs []any) []any {
+	for i := len(segs) - 2; i > 0; i-- {
+		if segs[i] == "divider" && isPrismSegment(segs[i-1]) && isPrismSegment(segs[i+1]) {
+			segs = slices.Delete(segs, i, i+1)
+		}
+	}
+	return segs
 }

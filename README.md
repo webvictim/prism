@@ -268,6 +268,137 @@ falling back to `PATH`.
 
 ---
 
+## Recording sessions in Teleport Beams
+
+Policy asks for every pull request with AI-generated code
+to link to a session recorded in Beams. You don't have to work inside a
+beam for that: prism sends your inference *out through* one, and the
+session is recorded, summarised and classified in Beams exactly as if the
+agent had run there. The agent, your code and your tools stay on this
+machine; only the LLM traffic passes through the beam.
+
+**It's off until you switch it on**, so upgrading changes nothing. On the
+cluster prism already uses, switching is one command:
+
+```bash
+prism setup beams
+```
+
+To move to the company's central Beams tenant and record there,
+`prism move central.beams.run` does both (moving to any other cluster
+keeps your recording settings): see
+[Moving to the central Beams tenant](docs/moving-to-central.md).
+
+Once it's on, prism sends inference only through a beam, so every session
+is recorded without you doing anything:
+
+- **Each agent session gets a beam of its own**, started when it sends its
+  first request (about 15 seconds; `prism claude` and the other launchers
+  start it before the agent opens, so you don't wait). Three Claude Code
+  sessions in three tabs are three beams and three recordings; a
+  subagent shares its parent's.
+- **A beam is ended after two hours unused**, which is also what gets it
+  summarised (about 15 minutes later). Work that runs past a beam's 11-hour
+  life moves to a successor without interruption.
+- **At most 10 beams run at once** (`prism config set beam_max <n>` to
+  change it). At the limit, a new session shares a beam with another
+  session from the same repository, or a beam idle for 15 minutes is ended
+  to make room.
+- **For the PR**, `prism beam link --pr` prints a markdown section listing
+  the beams that carried *this repository's* work. The launchers install
+  the `prism-beams` skill, which teaches Claude Code, Codex, OpenCode and
+  Pi to add it when they open a pull request (`prism setup skill --remove`
+  removes it and keeps it removed).
+- **It needs your own Teleport login.** Beams belong to a person, so even a
+  machine whose tunnels run on tbot needs `tsh login`. When the login runs
+  out, prism stops sending inference and your agent says so, with a link
+  that logs you in; `prism login` does the same from a terminal, and
+  `prism claude` (and the others) log you in before the agent starts.
+  Nothing is ever sent unrecorded instead.
+
+```bash
+prism login            # tsh login to prism's cluster, for as long as it allows
+prism beam status      # the beams running, and your login
+prism beam link --pr   # the PR section, for this repository
+prism beam end         # end this repository's beams now (summaries sooner)
+prism beam test        # start a beam of its own and prove inference works through it
+```
+
+The policy also asks for evidence of human design and review. prism only
+says which beams carried the inference; describing your own review is up
+to you.
+
+### Upgrading
+
+Upgrading never changes where your inference goes: whether prism uses your
+`tsh login` or tbot, it carries on unrecorded until you run `prism setup
+beams` or `prism move central.beams.run`. A machine that already chose
+(`beam_mode` set) keeps its choice. On a 1.0 beta with your `tsh login`, recording was on without
+a setting, so the first run after upgrading saves `beam_mode required` for
+you and says so: those sessions carry on being recorded.
+
+Upgrades restart the daemon themselves, at the first launch that finds it
+idle. Upgrading from v0.4 or earlier needs one `prism down && prism up`,
+because that daemon can't tell prism whether it's busy.
+
+`prism setup beams` logs you in to Teleport with your own account (alongside
+tbot, if you use it, which keeps carrying prism's own checks), checks that
+you can use Beams, switches prism to recording every session, and installs
+the agent skill. Nothing restarts.
+
+### Settings (for power users)
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `beam_mode` | `off` | `required`: inference only through a beam. `preferred`: through a beam when one can be started, otherwise unrecorded. `off`: unrecorded, unless you run `prism beam start` (then everything goes through that one beam until `prism beam end`). |
+| `beam_scope` | `session` | `session`: a beam per agent session. `repo`: one per repository, shared by its sessions. |
+| `beam_max` | `10` | How many beams may run at once. |
+| `beam_auto_login` | `false` | When a login is needed, let the daemon open your browser and hold the request until the beam is up. For an identity provider that signs you in without a prompt; otherwise leave it off and use the link the agent shows. |
+| `beam_roles` | your standing roles | Delegate only these roles to each beam (`tsh beams add --roles`). `beam-user` is enough for inference; `prism beam test` checks a set. |
+
+All of them apply to a running daemon within a few seconds. `prism config
+unset beam_mode` turns recording off again, and `prism setup beams` back on.
+
+For a single launch, put a flag before the tool:
+
+```bash
+prism --no-beam claude -p 'quick question'   # no beam: no wait, not recorded
+prism --beam codex exec 'record this one'    # through a beam, whatever beam_mode
+```
+
+`--no-beam` skips the beams entirely, including the wait for one to start,
+so a one-off request costs only the request. `--beam` sends that launch
+only through a beam, as `required` would, even when `beam_mode` is `off` or
+`preferred`. Both last for the whole launch, subagents included, and work
+only with `prism claude` and `prism codex`. Those are the launchers that can
+add a header to the tool's requests, which is how the daemon tells the
+launch apart. `prism beam status` counts the requests sent with `--no-beam`.
+
+Repeated `--beam` launches from one repository share a beam. Each
+`claude -p` is a new session, which would otherwise wait for a beam of its
+own. Only the first waits; the rest reuse its beam, and each request keeps
+it from idling out. They never share with an ordinary session's beam, so a
+one-off doesn't land in your interactive session's recording.
+
+### Working in a VM (Lima, a devcontainer, over SSH)
+
+prism runs the same inside a Linux VM. A login started there can't open
+your browser, so prism never tries to: the link it prints (in your agent's
+message, or from `prism login`) points at a port on the VM's `127.0.0.1`,
+which Lima forwards to your Mac, so opening it in your Mac's browser
+completes the login in the VM. Desktop notifications aren't available in a
+VM, so the agent's message is where you'll hear that a login is needed.
+
+### What isn't recorded per session
+
+Requests without a recognized session ID use their repository's beam if
+one is tagged. Requests with neither tag share a beam, which `prism beam
+link --pr` lists separately as work it couldn't attribute.
+
+For Pi's Anthropic Messages traffic, run `prism setup pi` or launch with
+`prism pi` to enable session affinity. Pi won't send the affinity header
+if prompt caching is disabled or the model opts out.
+
 ## Claude Code authentication (no subscription needed)
 
 You don't need a Claude subscription — or any Anthropic credential — to
@@ -469,21 +600,29 @@ in Claude Code (below).
 - **The counts are the whole tenant's**: every user, every beam, and
   anything that reached the apps without prism. The "this machine" line is
   your share over the same window.
-- **The limits are assumed.** The cluster doesn't reveal them to the
-  `tsh`/`tctl` versions it pins, so prism assumes what Beams tenants use:
+- **The limits come from the cluster** when it says. Teleport v19 lists
+  each LLM app's limits, and every beam already runs it. With the 18.x
+  `tsh` most clusters pin today, prism assumes what Beams tenants use:
   5M output and 35M input tokens for a daily window (resetting when the
   cluster says it does), and 30M / 90M for a lifetime one, marked `*`.
   The percentage counts whichever is closer, which for OpenAI is usually
   input: its count includes cached tokens. If your tenant differs:
   `prism config set quota_limits anthropic=10M,openai=10M` (output).
+  Reading the limits needs only access to the apps, so if your roles
+  can't read the usage, prism still knows the limits.
 - **When the tenant's usage can't be read** (your tsh login expired, or
   roles that can't see it), prism estimates it, marked `≈`. While the
   last reading's window is still open, that is the reading plus this
   machine's requests since; once the window resets, it is this machine's
   requests alone. Other users and beams keep counting meanwhile, so the
   real figure may be higher. prism estimates only when it has reason to
-  think the tenant has a quota (an earlier reading, or `quota_limits`),
-  and from this machine alone only for an app it has used in the window.
+  think the tenant has a quota (an earlier reading, the cluster's limits,
+  or `quota_limits`), and from this machine alone only for an app it has
+  used in the window; otherwise `prism usage` shows the limits alone and
+  says why.
+- **Inside a beam**, prism needs no configuration: it reads the beam's own
+  cluster as the beam's identity. A beam with your standing roles shows
+  usage; one started with `--roles beam-user` shows only the limits.
 - tctl is always aimed at the configured `proxy`
   (`--auth-server=<proxy>`), never at whichever cluster your shell last
   logged into, and numbers saved for one proxy are never shown for
@@ -507,17 +646,27 @@ Claude Code sessions keep their claude.ai usage. The first launch adds two
 segments to `~/.statusline/settings.json`, which stay blank in those other
 sessions. `prism config set statusline_auto false` turns this off.
 
+It also shows the beam recording the session, in statusline's `account`
+segment: `beam: quiet-otter`, `beam: starting…` while it comes up, or
+`beam: none yet` before the session's first request. A session that
+isn't recorded says so: `unrecorded`, or `unrecorded (--no-beam)` for a
+`prism --no-beam` launch. It follows the session's own beam, including one
+it shares at `beam_max`, and catches up within a minute when a beam starts
+or is replaced. `prism config set statusline_beam cluster` shows the
+cluster's name there instead, and `false` leaves it blank except to say
+your prism login expired (below).
+
 **`(stale)` means log in again.** The daemon reads the quota with your
 tsh login. When that expires it can't, and statusline shows the figure
-as prism last knew it, brought up to date with this machine's requests:
+as prism last knew it, brought up to date with this machine's requests,
+and the account segment says why:
 
 ```
-Claude (tsh login expired) ≈ 18% 12h23m (stale)
+beam: quiet-otter • prism login expired (stale) • Claude ≈ 18% 12h23m (stale) • OpenAI ≈ 0% 12h23m (stale)
 ```
 
 statusline adds `(stale)` and dims the value once the tenant's own
-reading is more than 35 minutes old. `tsh login --proxy=<your proxy>`
-fixes it: the daemon reads the quota again within a couple of minutes,
+reading is more than 35 minutes old. `prism login` fixes it: the daemon reads the quota again within a couple of minutes,
 and the marks go.
 
 To use prism as the source in every session instead (a bare `claude`
@@ -613,9 +762,10 @@ prism running; a model it couldn't check is left out with a warning, and
 added next time.
 
 Running it again only **adds**: new models get entries, and each
-provider's base URL follows the router port, but an entry already there is
-left as it is, so you can edit one (OpenCode's `limit`, say) and keep the
-edit. OpenCode's config is edited in place, so your comments and the rest
+provider's base URL follows the router port. Existing model entries keep
+your edits, except that Pi entries get the two `compat` flags described
+below (and an explicit `sendSessionAffinityHeaders` of yours is kept).
+OpenCode's config is edited in place, so your comments and the rest
 of the file survive. `--overwrite` instead replaces every provider in the
 file with prism's alone, after copying the file to `<file>.bak` (or to
 `<file>.bak-<date>-<time>` if a `.bak` is already there, so an earlier
@@ -673,6 +823,13 @@ Pi gets these extras:
   levels of one that has them and asks about one with no recorded answer.
   To re-ask without `--overwrite`, delete the entry and run `prism setup
   pi` again.
+- **Session affinity is enabled** for Anthropic Messages models routed
+  through prism, so each Pi session gets a beam of its own: with it, Pi
+  sends its session id on Anthropic requests, which it otherwise doesn't.
+  This is on even where Pi's own catalog turns it off, since the header
+  goes no further than the cluster's gateway. To opt a model out, set
+  `compat.sendSessionAffinityHeaders` to `false` on its entry in
+  `models.json`; normal setup and launch refreshes keep that choice.
 
 `--anthropic-model` / `--openai-model` narrow the rerouting of Pi's own
 models to one id, under prism's key, so Pi lists that provider's whole
@@ -769,6 +926,7 @@ Two limitations worth knowing:
 | `prism opencode [args...]` | Same, for `opencode`, after adding any new "via prism" models to its config. |
 | `prism pi [args...]` | Same, for Pi, after adding "via prism" models and routing Pi's own models through prism. |
 | `prism exec <cmd> [args...]` | Same, for any command. |
+| `prism --no-beam\|--beam claude\|codex [args...]` | One launch without a beam (no wait, not recorded), or only through one, whatever `beam_mode` says. See [Settings](#settings-for-power-users). |
 | `prism up` | Starts the local daemon (tunnels + router). Idempotent. |
 | `prism down` | Stops the daemon and logs out of the apps. |
 | `prism status` | Port assignments, identity state, daemon liveness. |
@@ -783,7 +941,12 @@ Two limitations worth knowing:
 | `prism setup opencode [--overwrite]` | Add a "via prism" model to OpenCode's config for every model the cluster serves. `--overwrite` replaces its providers with prism's only. See [OpenCode and Pi](#opencode-and-pi-integration). |
 | `prism setup pi [--overwrite]` | The same for Pi, plus routing Pi's own models through prism; `--anthropic-model` / `--openai-model` narrow that part to one id. |
 | `prism setup statusline [--remove]` | Show the tenant's quota in statusline. |
-| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_max_effort, anthropic_test_model, openai_test_model, quota_limits, statusline_auto, auto_restart, pi_route_own_models, router_allowed_hosts). |
+| `prism setup skill [--remove]` | Install the `prism-beams` skill for Claude Code, Codex, OpenCode and Pi, so agents record work in Beams and link it in PRs. |
+| `prism beam status\|link [--pr]\|end\|test\|start` | The beams recording your sessions in Beams: what's running, the PR section, ending them, proving the path works; see [Recording sessions in Teleport Beams](#recording-sessions-in-teleport-beams). |
+| `prism login [--ttl <min>]` | `tsh login` to prism's cluster for as long as your roles allow — the login beams need. |
+| `prism setup beams [--auto-login]` | The one-time switch to recording every session in Beams, on the cluster prism uses. |
+| `prism move <cluster> [--dry-run] [--yes] [--no-test]` | Move this machine to another cluster, on your own login. Moving to central.beams.run also records every session there; any other cluster keeps your recording settings. See [Moving to the central Beams tenant](docs/moving-to-central.md). |
+| `prism config [show\|set\|unset\|clear]` | View/edit persistent config (proxy, identity, tbot.dir, claude_forward_proxy_mode, claude_auth, model_discovery, openai_chat_completions_shim, anthropic_max_effort, anthropic_test_model, openai_test_model, beam_mode, beam_scope, beam_max, beam_auto_login, beam_roles, quota_limits, statusline_auto, statusline_beam, auto_restart, pi_route_own_models, router_allowed_hosts). |
 | `prism tbot bootstrap` | Generate Machine ID resources for tbot identity. |
 | `prism tbot configure` | Persist the bound-keypair registration secret. |
 | `prism tbot status` | Validate the tbot working directory. |
@@ -825,10 +988,12 @@ in tsh mode:
   covers only the Anthropic tunnel.
 - `quota` is the tenant's token quota from the daemon's saved copy:
   `proxy`, `fetched_at`, and per app `interval`, `output_tokens`,
-  `input_tokens`, `output_limit`, `limit_source` (`default`/`config`),
-  `used_percent`, `resets_at` and `approximate` (true for an estimate
-  from this machine's own records, when `fetched_at` is `null`). It is
-  `null` when there is nothing to show; see
+  `input_tokens`, `output_limit`, `input_limit`, `limit_source`
+  (`cluster`/`default`/`config`), `used_percent`, `resets_at` and
+  `approximate` (true for an estimate from this machine's own records,
+  when `fetched_at` is `null`). When the limits can be read but nothing
+  else, the usage fields and `fetched_at` are `null`. It is `null` when
+  there is nothing to show; see
   [The tenant's token quota](#the-tenants-token-quota).
 - Anything prism can't tell is `null`, and no key is ever left out.
   `schema` goes up only when a field is removed or changes meaning, so

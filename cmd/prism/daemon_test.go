@@ -58,7 +58,7 @@ func TestTbotDaemonWithItsPortTakenStartsNoTbot(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := runTbotDaemon(ctx, s, log.New(io.Discard, "", 0), nil, "", nil, false); err == nil {
+	if err := runTbotDaemon(ctx, s, log.New(io.Discard, "", 0), nil, "", nil, false, daemonDeps{}); err == nil {
 		t.Fatal("runTbotDaemon started with its router port taken")
 	}
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
@@ -76,7 +76,7 @@ func TestTbotDaemonStopsTbotBeforeReturning(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runTbotDaemon(ctx, s, log.New(io.Discard, "", 0), nil, "", nil, false) }()
+	go func() { done <- runTbotDaemon(ctx, s, log.New(io.Discard, "", 0), nil, "", nil, false, daemonDeps{}) }()
 
 	var pid int
 	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(50 * time.Millisecond) {

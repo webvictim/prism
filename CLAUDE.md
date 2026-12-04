@@ -22,8 +22,10 @@ every release target, `go test -race ./...` on Linux, `go test ./...` on
 macOS, and `tools/unwrap_md_test.py`. Keep it passing locally first; the
 same commands are listed above. `main` has two rulesets: no force
 pushes (nobody bypasses it), and the `linux` and `macos` jobs must pass
-before a merge (repository admins bypass it, so release-notes commits
-can still go straight to `main`).
+and a pull request needs one approving review (re-approved after any
+later push) before a merge. Repository admins bypass the second, so
+release-notes commits can still go straight to `main`; collaborators
+can't, since on a personal repo a collaborator always has write access.
 
 `go test ./integration/` runs the real prism binary against a fake
 cluster; `go test ./...` includes it. See
@@ -63,6 +65,19 @@ Nothing reaches a real cluster, a real tsh or the developer's own prism.
 - tbot mode and the forward proxy aren't covered yet: they need a fake
   tbot (tbot.yaml in, two tunnels and a diag port out) and a client that
   trusts prism's CA.
+- **Beam egress is off in it** (`beam_mode off`, the default, which
+  `newEnv` also sets explicitly), so the suite covers the direct path to
+  the tunnels. faketsh answers `tsh beams ls` (and per-cluster logins,
+  `gatewayConfig.loggedOutOf`) for `prism move`'s checks, but can't start
+  a beam: covering beams needs `tsh beams add`/`rm` and a `tsh ssh -N -L`
+  turned into a forward to the gateway. `TestMove` therefore runs with
+  `--no-test` and checks that recording is on by the refusal.
+- **The daemons post no desktop notifications**: `newEnv` sets
+  `PRISM_NO_DESKTOP_NOTIFY=1`, which `desktopNotify` honours by logging
+  the message instead. A scratch `HOME` and `PATH` don't stop it, since
+  the daemons run in the developer's login session and osascript is
+  called by absolute path; before this, a test run that hit a beam
+  refusal put "Inference is paused" on the developer's desktop.
 
 It found its first bug on its first run: translated chat/completions
 replies recorded no cache reads, because `internal/capture` read chat
@@ -73,11 +88,13 @@ usage without `prompt_tokens_details`.
 `live/` (build tag `live`, so `go test ./...` never runs it) runs the
 real prism and the real tsh against a real cluster: `prism up` in tsh
 mode, waiting for both tunnels, then `prism test`, one request each to
-Messages, chat/completions and Responses. It spends real tokens. It
-skips unless given `PRISM_LIVE_PROXY` and an identity:
+Messages, chat/completions and Responses; `prism beam test`; and a
+`beam_mode required` daemon that starts beams for a Claude Code and a
+Codex session, carries a request each, and ends them. It spends real
+tokens. It skips unless given `PRISM_LIVE_PROXY` and an identity:
 `TELEPORT_IDENTITY_FILE` (a bot's tbot identity output; CI) or
 `PRISM_LIVE_TELEPORT_HOME` (a scratch login of its own, never `~/.tsh`,
-which it refuses).
+which it refuses). Cleanup removes every beam the test saw.
 
 ```bash
 PRISM_LIVE_PROXY=fresh-beans.beams.sh:443 TELEPORT_IDENTITY_FILE=… \
@@ -85,23 +102,46 @@ PRISM_LIVE_PROXY=fresh-beans.beams.sh:443 TELEPORT_IDENTITY_FILE=… \
 ```
 
 **prism needs nothing special to run as a bot**: tsh reads
-`TELEPORT_IDENTITY_FILE`, so every tsh call prism makes, `tsh proxy app`
-included, uses it. Verified 2026-12-04 on fresh-beans with the stock
-18.11 tsh.
+`TELEPORT_IDENTITY_FILE`, so every tsh call prism makes (status, `proxy
+app`, beams add/rm, `ssh -L`, apps ls) uses it. Verified 2026-12-04 on
+fresh-beans with the stock 18.11 tsh: every test passes, and the bot's
+beams record `beam_id` chunks as `bot-beam-<uuid>` like anyone's.
 
 **`prism up` returns before the tunnels listen**: it waits for the
 router, and `tsh proxy app` binds its port a moment later, so a request
 sent at once gets a 502. Both harnesses wait for the tunnel ports after
 `up`; the first live run failed without it.
 
+What a bot needs from the cluster to start beams, all found live:
+
+- **`spec.direct_unscoped_role_assignment: true` on the bot.** Without
+  it `tsh beams add` answers "Creating a beam or phase from a bot
+  requires that `spec.direct_unscoped_role_assignment` is enabled on the
+  bot resource". It is **immutable**, so an existing bot can't gain it:
+  prism's own `prism-bot-<host>` bots can't start beams, and that stays
+  the user's login (see Beam egress).
+- **v19 tctl and tbot.** 18.x tctl rejects the field ("unknown field"),
+  and an 18.x tbot asks for no roles ("at least one role request is
+  required") or, given `roles:`, impersonation, which is refused. Under
+  managed updates the installed tctl re-executes into the cluster's
+  pinned 18.11.10, so a v19 build needs `TELEPORT_TOOLS_VERSION=off`.
+  tsh can stay 18.x. Published 19.0.2 (CDN tarballs, and
+  `public.ecr.aws/gravitational/tbot-distroless:19.0.2`) works end to end,
+  verified 2026-12-04.
+- **A forward outlives its certificate.** The `tsh ssh -L` forward is
+  one long-lived SSH connection, and new requests through it are new
+  channels on it, so the 20-minute identity file rotating underneath
+  doesn't matter: with 2-minute credentials, a forward opened before
+  expiry still carried a request after it (19.0.2, 2026-12-04). A
+  reconnect reads the file again, which tbot keeps current.
+- **`allow_reissue: true`** on the identity output, and a non-renewable
+  join (bound keypair, or GitHub): the token join method is refused.
+- **Roles**: stock `beam-user` alone. Its expressions key on
+  `user.metadata.name`, which is `bot-<name>` for a bot.
+
 **CI** (`.github/workflows/live.yml`) joins as the `prism-ci` bot on
-fresh-beans with GitHub's OIDC token. The bot has `beam-user` (the two
-LLM apps, and beams it owns) and `direct_unscoped_role_assignment: true`,
-which a bot needs to start beams: without it `tsh beams add` is refused.
-The field is immutable and needs v19 tctl and tbot (18.x rejects it, or
-can't issue its certificates), `allow_reissue: true` on the identity
-output, and a join that isn't renewable (bound keypair or GitHub, not
-`token`); published 19.0.2 works. Its join token `prism-ci-github`
+fresh-beans (beam-user, direct assignment) with GitHub's OIDC token.
+Its join token `prism-ci-github`
 accepts `webvictim/prism` in the `live` environment only. The workflow
 runs on `pull_request`, so only people who can push a branch here (the
 owner and collaborators) can run it: a fork's pull request gets no OIDC
@@ -137,8 +177,11 @@ Client → 127.0.0.1:7331 (local HTTP router + Bedrock scrubbing)
 **tbot mode** (default when configured): One `tbot start` process with
 two `application-tunnel` services in a generated tbot.yaml.
 
-There are no beams, no embedded binaries, no in-beam proxy, and no
-rotation. The cluster-wide apps are permanent and don't expire.
+The cluster-wide apps are permanent and don't expire. The tunnels don't
+depend on a beam. An *optional* beam egress (`prism beam`) can send the same
+traffic out through a beam so that it is recorded there; see
+[Beam egress](#beam-egress-recording-sessions-in-beams). It is unrelated to
+the old architecture that ran a proxy *inside* a beam, which stays removed.
 
 ## Where the pieces live
 
@@ -155,6 +198,14 @@ cmd/prism/             local CLI (up, down, claude, codex, exec, daemon, etc.)
   opencode.go          `prism opencode` launcher + opencode.jsonc setup
   setup.go             `prism setup <tool>`: prism's own verb for writing
                        a tool's config, so `prism <tool> …` stays the tool's
+  setup_skill.go       `prism setup skill`: the embedded prism-beams skill
+  beam.go              `prism beam start|status|end|link` (talks to the daemon)
+  beam_check.go        `prism beam test`: a beam of its own, end to end
+  login.go             `prism login`, and the launchers' login + standby warm-up
+  setup_beams.go       `prism setup beams`: switch recording on, this cluster
+  move.go              `prism move <cluster>`: another cluster, recording on
+  workspace.go         the repository a launch or beam command is in
+  notify.go            the daemon's desktop notifications
   via_prism.go         the "<model> via prism" entries both write, and
                        the per-model route probe they're filed by
   usage_cmd.go         `prism usage` subcommand (reads usage.jsonl)
@@ -183,6 +234,12 @@ cmd/prism/             local CLI (up, down, claude, codex, exec, daemon, etc.)
   service_path.go      which prism path a service definition records,
                        and when an installed one has gone stale
   service_stub.go      no-op stubs for non-linux/non-darwin platforms
+internal/egress/       the RoundTripper every upstream request goes through:
+                       the tunnels, or a beam's forwards (see Beam egress)
+internal/beam/         beam lifecycle, one beam per agent session (keys.go):
+                       start, rotate, idle out, end, reattach; logins and
+                       refusals (login.go); the tsh ssh -L forwards
+                       (ops.go); beams.json; /_prism/beam; Trial (beam test)
 internal/router/       local HTTP router: path dispatch
   router.go            mux, proxy setup, path canonicalisation, request logging
   capture.go           usage-capture middleware (parsing lives in internal/capture)
@@ -224,7 +281,8 @@ live/                  the real binary against a real cluster (`-tags live`)
 ## State file
 
 `~/.config/prism/state.json` stores the daemon PID and port assignments.
-Much simpler than before — no beam IDs, no certificates, no bearer tokens.
+Much simpler than before — no certificates, no bearer tokens. Beam egress
+keeps its own records in `beams.json` beside it.
 `prism up` holds an exclusive lock on `state.json.lock` (`lockUp`) from
 reading the state until the router answers, so two at once take turns:
 otherwise both start a daemon and the loser's pid can be saved last.
@@ -619,10 +677,13 @@ only 400s when there is no fallback either. An empty list passes the
 name through untouched, so this is per-cluster configuration, not a
 constant.
 
-**The pair is then discarded.** `RequestedModel()` / `ProviderModel()`
-are referenced only from `_test.go` files — no response header, no audit
-event field, and no reverse rewrite on the way back. The response body
-names the model that actually ran, and that is the only trace anywhere.
+**The pair never reaches the client.** No response header carries it
+and nothing rewrites the reply, so to a client the response body, naming
+the model that actually ran, is the only trace. The cluster does keep it:
+the app session recording's `app.session.llm.request.{success,failure}`
+events carry `requested_model` and `model` (seen 2026-11-20, e.g.
+`claude-opus-5-5` → `anthropic.claude-opus-5-5`), readable with
+`tsh play --format json <chunk>` by whoever may read the recording.
 
 Measured on `odd-firefly.beams.sh`, 2026-10-30 — an illustration of the
 shape, **not** a list to encode anywhere:
@@ -691,6 +752,297 @@ own config and never reads the response's. `claude -p --output-format
 json` on a substituted call returns `modelUsage: {"claude-opus-5-5":
 {..., "canonicalModel": "claude-opus-5-5", "costUSD": 0.271832}}` for
 inference `claude-sonnet-5` performed — wrong name, wrong price.
+
+## Beam egress (recording sessions in Beams)
+
+Policy wants each AI-assisted PR to link a session
+recorded in Beams. prism gets local work recorded that way by sending its
+inference **out through a beam** — `internal/beam`, `internal/egress`,
+`prism beam …`. Nothing else runs in the beam.
+
+**Why this works** (read from core `e/lib/beams/v1/{summarizer,replay}`
+and cloud `tenantoperator/beamservice`, then verified live 2026-11-21):
+
+- The Beams session view, summary and classifiers are built at beam GC
+  time *only* from LLM proxy recordings: `loadChunkIDs` collects the
+  `app.session.chunk` events whose `beam_id` is the beam, and the replay
+  rebuilds every exchange from their bodies. The beam's other audit events
+  make the timeline.
+- `beam_id` comes from the certificate (`tlsca.Identity.BeamID`, an
+  extension): the beam's tbot holds certs delegated from its owner and
+  labelled with the beam, and its `beams/vnet` service applies them to
+  every connection that leaves the beam.
+- So `tsh ssh -N -L p:anthropic.<cluster>:443 beams@<uuid>` from the
+  laptop — the forward is dialled from inside the beam, through the VNet —
+  is recorded as `user=bot-beam-<uuid>`, `beam_id=<uuid>`, client headers
+  intact. No client credential, and TLS is verified end to end against the
+  app's real certificate: the forward only carries bytes.
+- **Address the node by bare UUID.** `beams@beam-<uuid>` fails the host
+  check ("principal … not in the set of valid principals … [<uuid>]").
+- A beam's recording link is `/web/cluster/<c>/session/<uuid>?recordingType=beam`
+  (`beam.destroyed`'s `sid` is the UUID); its summary appears about 15
+  minutes after the beam is removed.
+
+**Rejected alternatives**, so they aren't re-proposed: uploading local
+transcripts to build a recording (clients can't — `CreateAuditStream` is
+server-only — and the chunks already hold everything the replay uses), and
+running the agent in the beam (only the inference needs to be there).
+
+**How prism does it:**
+
+- **Opt-in, by decision for 1.0.** `beam_mode` unset is `off`, on every
+  machine and every new install, so an upgrade never changes where
+  anyone's inference goes. It used to be `required` (with tbot machines
+  exempt and reminded on every command). **A beta machine that relied on
+  that keeps it**: `keepBetaBeamMode` (cmd/prism/beam_upgrade.go, run from
+  `applyConfigEnv` on every command) saves `beam_mode required` when the
+  mode is unset, identity isn't tbot (the beta's own rule) and
+  `beams.json` exists, which only a beta writes since 0.6.x has no beam
+  code. No version is recorded anywhere, so that file is the evidence. It
+  runs once per machine (marker `.beam-mode-upgrade-checked` in the config
+  directory), so a later `prism config unset beam_mode` means off, and
+  never creates the config directory. `prism setup beams` (this cluster)
+  and `prism move central.beams.run` are the two switches, and both write
+  `beam_mode required`; a move to any other cluster keeps the mode. In
+  `required` a request no beam can be had for is *refused*, never sent
+  unrecorded; `preferred` falls back to the tunnels with a warning; `off`
+  is unrecorded unless `prism beam start` (then that one `manual` beam
+  carries everything). A refusal still never suggests `beam_mode off`
+  (`TestSkillIsWellFormed` guards the skill, `TestAcquireWithoutLogin` the
+  refusal): someone in required mode chose it, usually for policy.
+- **`prism move <cluster>`** (cmd/prism/move.go) is the migration to the
+  shared staff tenant (central.beams.run), where nobody can create a bot,
+  so it always ends on the user's own login. **Only the central tenant
+  forces `beam_mode required`** (and clears `beam_roles`), by decision
+  (2026-12-04): policy there requires recording. Any other cluster (a
+  tenant of one's own) keeps the machine's `beam_mode` and `beam_roles`;
+  with recording off the Beams check and test beam are skipped, and a move
+  to the cluster it's already on is a no-op. `centralCluster` matches by
+  host. Guide: docs/moving-to-central.md.
+  - **Nothing changes until the cluster is proven**: a login there
+    (`tsh --proxy=<new> status` reports that cluster's profile, from
+    `FullProfileStatus(c.Proxy)`), the `anthropic` app visible, `tsh beams
+    ls` working, and a trial beam (`runBeamTrial`, the core of `prism beam
+    test`) carrying one request to each app. A failure before step 5 says
+    "nothing was changed"; `TestMove` checks config and daemon pid after
+    each refusal.
+  - **Then**: config backed up (`backupFile`), `proxy`, `identity tsh`,
+    and on central only `beam_mode required` and `beam_roles` cleared when
+    the cluster changes (narrowed roles would keep beams from the tenant's
+    MCP servers, the reason to move), the models cache rewritten from the new cluster's
+    list (it records no cluster, so probes and Codex would keep the old
+    one's), the skill kept current, and the daemon restarted on its port
+    once `Status.Busy` is zero (at most 5 minutes).
+  - **Left alone**: the old cluster's bot, role and token and the tbot
+    directory, so restoring the backup goes back. The afterword names the
+    `tctl bots rm` for later, and any `*_test_model` the new cluster
+    doesn't serve.
+  - The cluster argument may sit before or after the flags, and may be a
+    pasted URL (`normalizeCluster`).
+- **Per-launch override: `prism --no-beam|--beam <tool>`**
+  (cmd/prism/beam_override.go). It comes before the tool, since
+  everything after `prism <tool>` is the tool's. The launcher adds
+  `egress.BeamHeader` (`X-Prism-Beam: off|required`) to every request:
+  Claude Code through `ANTHROPIC_CUSTOM_HEADERS`, Codex through
+  `http_headers`. Any other command is refused, since OpenCode/Pi read
+  config files and `exec` runs anything. `off` is routed by the Switch
+  straight to the tunnels, never asking the Provider, so no beam start and
+  no wait. It's counted (`Switch.Unrecorded`, shown by `prism beam
+  status`), and `prepareBeamForLaunch` skips its login and standby too.
+  This is for quick one-off requests where recording doesn't matter.
+  `required` makes `Manager.modeFor` treat the request as required mode
+  whatever `beam_mode` says. In off mode such a launch gets a session
+  beam of its own; the launcher skips warming a standby there, because a
+  started beam in off mode is the manual one, which would carry
+  everything. The lifecycle checks (idle end, idle-at-rotation, lose,
+  login warning) therefore ask "is this the manual beam" (`rec.Key ==
+  manualLane`), not "is the mode off": otherwise a `--beam` session's
+  beam would never idle out. Like `beam_mode off`, `--no-beam` is
+  README-only for power users and never suggested by a refusal, fix line
+  or the skill.
+- **`--beam` launches share a beam per repository.** Each `claude -p`
+  is a new session, so without this every one-off waited ~15s for a beam
+  of its own and left one to idle out two hours later. A beam started
+  for a `--beam` launch is `Record.Adoptable` (saved in beams.json,
+  inherited by its successor at rotation, also set when such a launch
+  claims the standby). A later `--beam` launch from the same repository
+  joins it (`adoptLocked`, through the same `joined` map as a beam_max
+  join), and its requests keep that beam from idling out. Adoption works
+  in both directions only between `--beam` launches: a one-off never lands
+  in an interactive session's recording, and an ordinary session never
+  adopts a one-off's beam. Workspace `""` (not in a repository) matches
+  only `""`. Each conversation stays distinct within the shared recording,
+  since Beams groups by the session header. Tests: `TestBeamLaunches*`,
+  `TestAdopt*`.
+- **One beam per agent session (a lane).** `beam.Manager` keys each
+  request by its session header (`keys.go`, read from recorded traffic:
+  Claude Code's `X-Claude-Code-Session-Id`; Codex's `Session-Id`, which
+  equals its thread id, with `X-Codex-Parent-Thread-Id` folding a
+  subagent into its parent; OpenCode's `X-Opencode[-Parent]-Session-Id`;
+  Pi's `Session-Id` on Responses (`session_id` in Pi 1.5.0) and
+  `X-Session-Affinity` on Messages (`X-Session-Id` with the OpenRouter
+  format), all keyed the same for a matching ID). **The two affinity
+  headers count on `/v1/messages` only**: they aren't one harness's names,
+  and a client sending a fresh value per request would start a beam per
+  request (`TestAffinityHeadersCountOnMessagesOnly`). No session → the
+  repository's lane, if tagged → else the `shared` lane (e.g. Pi Messages
+  with caching or affinity disabled). `beam_scope repo` keys by
+  repository instead. A lane's beam starts on its first request, which is held (one
+  start per lane, `starting`); the launchers warm a `standby` beam first
+  that the next new session claims, so that request needn't wait. Each
+  lane rotates, idles out and is lost on its own.
+- **`beam_max` (`MaxBeams` = 10, about a tenant's per-user limit).** At
+  the cap a new session *joins* a running lane of the same repository
+  (`joined`); else the lane idle ≥15 min is ended to make room; else a
+  503 naming the limit.
+- **The repository tag**: `egress.WorkspaceHeader` (`X-Prism-Workspace`,
+  the git top level) is added by the launchers — Claude Code via
+  `ANTHROPIC_CUSTOM_HEADERS` (verified sent in router and platform mode),
+  Codex via its provider's `http_headers` — and **stripped by the
+  `egress.Switch` from everything it sends**: a local path never reaches a
+  recording (verified in a chunk). It drives cap-time sharing and which
+  beams `prism beam link --pr` and `prism beam end` pick.
+- `egress.Switch` is the `Transport` of the router's proxies, chatcompat's
+  client and the MITM tunnel proxy. Its base, what reaches the tunnels
+  directly, is `router.TunnelTransport` (main's pooled transport, with 64
+  idle connections per host). On a merge from main, that transport goes
+  *under* the Switch, never in its place: anything that bypassed the
+  Switch would never be recorded. It asks its `Provider` (the Manager)
+  per request — `Acquire` may start a beam, return nil (tunnels) or a
+  `*Refusal` rendered as an API error in the request's shape; `Peek` never
+  starts one. `Switch.Activate` is only for `prism beam test`'s `Trial`.
+  `Target` counts in-flight requests (by response body close) so a
+  retired beam is torn down after its last stream.
+- **Refusal status was measured, not guessed**: Claude Code retries a 503
+  eleven times over three minutes before showing anything, and shows a
+  400 at once (Codex likewise). So a missing login (only the user can fix
+  it) is a **400**; a beam that failed to start (may succeed on retry;
+  failures are remembered `retryFailedStart`) is a **503**.
+- **The login link.** With no login, the Manager starts one
+  `tsh login --browser=none` (`tshwrap.LoginUnattended`), takes the
+  `http://127.0.0.1:<port>/<id>` callback tsh prints, and puts it in every
+  refusal until it's used (10 min). That is the whole flow in a VM: Lima
+  forwards the guest's loopback port to the Mac, so opening the link there
+  completes the login inside the VM (verified on Lima 2.3, Ubuntu,
+  2026-11-22). `beam_auto_login` drops `--browser=none` instead and holds
+  the request — for an identity provider that signs in without a prompt;
+  at most one attempt per 5 min, so an abandoned login can't open a tab
+  per request.
+- **Lifecycle per lane**: **rotate** (11h beams; the successor starts
+  `RotateBefore` = 10m ahead, the old one is removed once drained, unless
+  the lane is idle ≥30m, when it is just ended); **idle end** after
+  `IdleEnd` = 2h unused (which also triggers the summary — but removing
+  needs a login, so a beam idled out after the login lapsed is only
+  summarised when it expires); **lose** (vanished or expired); **reattach**
+  every lane in `beams.json` `lanes` after a daemon restart.
+- **Warnings**: one desktop notification (`notify.go`: osascript /
+  notify-send; none in a VM) per outage, and one per login expiry when it
+  lands before a busy beam's replacement.
+- The forward runs under the ordinary `tunnel.Service` supervisor (backoff,
+  tsh identity watcher). `--no-relogin` keeps a lapsed login from opening
+  a browser from the daemon, and every beam call goes through
+  `tshwrap.requireLogin` for the same reason. `Prepare` waits for the new
+  beam's node to appear in `tsh ls --search=<uuid>`: right after `tsh beams
+  add` it doesn't exist yet ("unable to locate node matching UUID-like
+  target").
+- Beams need the **user's** tsh login, even in tbot mode: the prism bot
+  has no `beam` rules, can't gain the immutable bot field beams need (see
+  [Live tests](#live-tests)), and the delegator should be the person. A
+  delegation session can't be narrowed to beams either:
+  `blockedInDelegationSession` (`lib/services/access_checker.go`) allows
+  a resource-restricted session list/read verbs only, so `beam:create`
+  needs the full wildcard — and a beam then carries its owner's standing
+  roles, unless `--roles` pins them (`beam_roles`; `beam-user` alone is
+  enough for inference, verified 2026-11-22).
+- **Not built, by decision (2026-12-04): beams owned by the machine's
+  bot.** It works, so tbot users (a personal cluster, a VM) could record
+  without a periodic `prism login`, but it is a lot of change for a niche
+  case, and logging in again periodically is the better practice anyway.
+  Verified with published 19.0.2 on fresh-beans: one throwaway bot ran a
+  tbot app tunnel, started beams and carried inference through their
+  forwards, and read usage. If it is ever wanted:
+  - **Opt-in only.** The login stays the default, and the only option on
+    central, where nobody can create a bot. Bot-owned recordings belong
+    to `bot-prism-bot-<host>`, not the person, which is weak attribution
+    for a shared cluster's policy. A plain `beam-user` can't see them
+    either: only someone with `editor`/`auditor` can.
+  - **The bot must be recreated**: `direct_unscoped_role_assignment:
+    true` is immutable (see [Live tests](#live-tests)), so reset and
+    bootstrap would create it with the flag and `beam-user` beside
+    prism's role, and every existing machine would need `prism tbot
+    reset`. That needs v19 tctl and tbot.
+  - **The daemon's identity output** (`tsh-identity/`) needs `allow_reissue:
+    true`; the beam code then runs tsh with `TELEPORT_IDENTITY_FILE` set to
+    it, instead of requiring a login. The login link, `beam_auto_login`
+    and the expiry warnings don't apply. Its 20-minute credential is fine
+    for forwards, which outlive their certificate.
+  - **Usage would be a separate choice**: it needs `create` on
+    `app_server` (the `authorizeView` placeholder), which also lets the
+    holder register app servers.
+- **`isTerminal` excludes the null device**, which is a character device
+  too: a child started with no stdin (exec, launchd, `</dev/null`) used
+  to count as a terminal, so `prism move` and friends prompted it and ran
+  an interactive `tsh login` on it. Found by `TestMove`.
+- **Zero-effort upgrades.** The launchers run `keepSkillCurrent` (the
+  `prism setup skill` install, quietly: missing → installed, a stale
+  prism copy → updated, a file without the marker → untouched) whenever
+  recording is on, unless `skill_auto` is false, which `prism setup skill
+  --remove` sets so a removal sticks. `restartIfOutdated` restarts a daemon
+  whose `Status.Version` differs from the CLI's, keeping its port, **only
+  when `Status.Busy` (the Switch's in-flight count, every route) is
+  zero** and only on an interactive launch: a restart cuts every stream,
+  the user's own prism-hosted sessions included. A v0.4 daemon has no
+  `/_prism/beam`, so the first upgrade still needs `prism down && prism up`.
+- `/_prism/beam/*` POSTs require `X-Prism-Control`, which a web page can't
+  send cross-origin without a preflight prism never answers — beams are
+  billed to their owner.
+- `egress.InternalHeader` keeps prism's own setup probes (`via_prism.go`)
+  off the beam; `prism test` / `prism doctor` send `egress.NoStartHeader`
+  instead, so they use a running beam but never start one (doctor must
+  not change anything). All three send a `prism/<version> (purpose)`
+  User-Agent.
+- **`/api/hello` is answered by the router**, never forwarded: the one
+  exception to forwarding unknown paths untouched. It is Claude Code's
+  bodyless `HEAD` reachability check, and the gateway only ever answers
+  it 404 `unsupported endpoint`, which prism reproduces byte for byte.
+  Forwarded through a beam, it marked every beam "Recording incomplete":
+  Teleport's recorder writes no body chunk for a request without a body,
+  and the replay (`replay/sink.go`, `reconstructExchanges`) counts that
+  body as unfinished. Found on steady-sector, 2026-11-21, by pairing every
+  request in its chunks with its response and body chunks; those three
+  were the only exchanges that didn't pair. Any other bodyless request
+  through a beam does the same — the real fix is upstream.
+
+**Conversation grouping** is by request header in the replay
+(`segment_transcript.go`): `x-claude-code-session-id`, Codex's
+`x-codex-turn-metadata` / `x-codex-parent-thread-id`, and only those
+survive `identityHeaderNames` (`sink.go`). **Pi's session headers and
+OpenCode's `x-opencode[-parent]-session-id` aren't recognised by replay**
+(upstream change needed). Prism uses them to pick a beam, but replay
+still shows their traffic within a beam as one undivided conversation.
+chatcompat used to drop every client header; it now forwards
+`chatcompat.ForwardedHeaders` (identification only, never credentials —
+`TestForwardedHeadersCarryNoCredentials`).
+
+**Verifying** needs a real beam and must not touch the developer's own
+daemon: scratch `HOME` (so `isServiceManaged()` is false) and
+`XDG_CONFIG_HOME`, a scratch `TELEPORT_HOME` with its own login (so its
+expiry can be chosen, `tsh login --ttl`), `prism up --tsh --port 17331`.
+`prism beam test` proves the path in 20 seconds without a daemon. Then one
+prompt per harness (concurrently, from two git repos, to see lanes),
+`prism beam status`, `tsh recordings ls` for chunks with each beam's
+`beam_id`, `tsh play --format json` for their headers (session headers
+present, no `X-Prism-*`), `prism beam end`, and the summary ~15 minutes
+later. **Never run tsh against `~/.tsh` from a test**: with its login
+lapsed, tsh starts an SSO login in the user's browser. Claude Code's
+auto-mode classifier refuses to run `tsh ssh -L` itself; have the user run
+it with `!`.
+
+A rollover can't be seen inside a login shorter than a beam's 11 hours.
+For a soak test, `PRISM_BEAM_ROTATE_BEFORE=4h` in the daemon's environment
+replaces each beam that long before it expires instead of 10 minutes before
+(the daemon logs a TEST OVERRIDE line). Stock Beams roles allow a 30h login,
+but any extra role with a shorter `max_session_ttl` wins.
 
 ## Auto mode classifier
 
@@ -875,30 +1227,46 @@ administrator` (core `lib/srv/app/llm/errors`). The proxy sets no quota
 headers, so polling is the only option. Everything prism does with this is
 display only:
 
-- **Who can read it.** `GetLLMEndpointQuota` wants `create` on
-  `app_server` for a user (`lib/auth/llm/llmv1/usage_service.go`,
-  `authorizeView`, with a TODO for a proper permission). Beams gives a
-  tenant's first user `editor`, which has it. **prism's tbot identity is
-  refused** (verified 2026-11-22), and by decision the bot role is not
-  widened. So the quota is read as the user's tsh login.
+- **Two reads, two permissions, each degrading on its own**
+  (`readQuota`, cmd/prism/quota.go):
+  - **limits** come from the apps listing's `spec.inference.quota`, which
+    needs only access to the apps: tbot identity, login or beam identity,
+    `beam-user` included. They're read from the daemon's model cache
+    (`cachedApps`), else a listing now via `clusterAppsFrom` (written back
+    to the cache). It's a v19 field: an 18.x tsh omits it and the defaults
+    apply. `tshwrap.TokenCount` takes a number or a protojson string and
+    never fails, so a surprise there can't cost prism its model list.
+  - **usage** (`GetLLMEndpointQuota`) wants `create` on `app_server` for a
+    user (`lib/auth/llm/llmv1/usage_service.go`, `authorizeView`, with a
+    TODO for a proper permission). Beams gives a tenant's first user
+    `editor`, which has it. **prism's tbot identity is refused**
+    (verified 2026-11-22), and by decision the bot role is not widened. So
+    it is read as the tsh login.
+
+  Limits with no usage (a login or beam without `editor`) are shown alone,
+  with the reason. `TestReadQuotaKeepsTheLimitsWhenUsageIsRefused` covers
+  it.
 - **Never an SSO login.** `readQuota` (cmd/prism/quota.go) checks
   `tsh status` first, the same gate as `clusterAppsFrom`, and runs tctl
   only with a live login. `captureTctlQuiet` has no stdin, captures stderr
   and has a 10s deadline. No login, no tctl or access denied is a
   *problem string* saved in the cache and shown dimly, never an error.
   `TestReadQuotaNeverRunsTctlWithoutALogin` guards it.
-- **Always the configured cluster.** tctl gets `--auth-server=<config.Proxy>`
-  and nothing else: no sidecar or tsh-profile fallback, and nothing at all
-  with no proxy, since `tctlArgs` refuses an empty one. `quota.json`
-  records its proxy, and `quota.Load` ignores a file written for another
-  one.
-- **The limits aren't readable**: they're the app's `inference.quota`, a
-  v19 field the 18.x tsh/tctl that clusters pin drop (`quota: null`). So
-  `internal/quota/limits.go` holds compiled-in defaults matching the live
-  values: daily → 5M output / 35M input (reset at the server's `ends_at`),
-  lifetime → 30M / 90M, others unknown (no percentage). These are the only
-  constants besides the probe models. `quota_limits`
-  (`anthropic=5M,openai=5M`) overrides the output limit per app. **The
+- **Always the configured cluster.** tctl gets `--auth-server=<proxy>` for
+  `quotaProxy(cfg)`: `config.Proxy`, and only inside a beam (`BEAM_ID`
+  set) with none configured, the beam's own `TELEPORT_PROXY`. A beam
+  belongs to one cluster. There's no sidecar or tsh-profile fallback, and
+  nothing at all with no proxy. `captureTctlQuiet` refuses an empty proxy, because
+  `tctlArgs` would drop the flag. `quota.json` records its proxy, and
+  `quota.Load` ignores a file written for another one.
+- **Limit order** (`quota.Resolve`): the cluster's, else compiled-in
+  defaults, with `quota_limits` (`anthropic=5M,…`) replacing the output
+  limit only, so the input limit (`Limit.InputSource`) still applies and
+  is marked assumed when it's the default. The defaults match the
+  live values (daily → 5M output / 35M input, reset at the server's
+  `ends_at`; lifetime → 30M / 90M; others unknown, so no percentage). The
+  defaults are the only constants besides the probe models, and are there
+  for the 18.x tsh that clusters pin today (`quota: null`). **The
   percentage is the larger of output and input use**, because either
   running out refuses requests, and which binds depends on the accounting.
   The Anthropic endpoint counts uncached input alone (cache reads and
@@ -916,9 +1284,13 @@ display only:
   **Its timestamp stays the reading's**: statusline gets that as
   `observed_at` and adds `(stale)`, and `status --json` keeps
   `fetched_at`, by decision, because the stale mark is what gets people to
-  log in again. When the cached problem is a missing login, statusline's
-  labels also carry `(tsh login expired)`, or `(no tsh login)` with no
-  earlier reading (`statuslineLoginNote`).
+  log in again. When the cached problem is a missing login, the account
+  label also carries `• prism login expired`, or `• no prism login` with no
+  earlier reading (`statuslineLoginNote`, `statuslineAccountLabel`):
+  once, after the beam or tenant, rather than on both limits, and even
+  with `statusline_beam false`, which is why prism always installs the
+  account segment and blanks its label instead (statusline renders an
+  empty label as nothing). A divider separates the two limits.
 - **Estimates when the usage can't be read** (`estimatedRows`,
   `quota.EstimateWindow`): this machine's own usage records for the
   proxy, over the window the quota would count, shown marked `≈`
@@ -931,8 +1303,9 @@ display only:
   read above the tenant's counter, which lags about 2 minutes. It is made
   only on evidence that the tenant has a quota: an earlier reading, whose
   daily or weekly window is rolled forward (keeping the tenant's reset
-  time; months can't roll), or `quota_limits` being set (then daily from
-  00:00 UTC). A successful read finding no windows means no quota, and no
+  time; months can't roll), else the cluster's limits (daily from 00:00
+  UTC, since the listing carries no custom reset, or lifetime), else
+  `quota_limits` being set (daily from 00:00 UTC). A successful read finding no windows means no quota, and no
   estimate. An app with no local records in the window gets no row: where
   prism carries no traffic, a confident 0% would mislead.
 - **An idle app keeps its old window.** Teleport rewrites
@@ -960,7 +1333,10 @@ display only:
   `prism usage --refresh` reads it live, like `prism models`.
 - **statusline** (github.com/ryanclark/statusline) runs `prism usage
   --statusline` as its external usage source (protocol v1,
-  `docs/external-usage.md` there). It reads only the cache, answers
+  `docs/external-usage.md` there). It answers from the cache, reading the
+  quota first only when that is over 5 minutes old (`quotaInlineStale`).
+  That's the beam case, where no daemon runs: 0.34s cold in a beam, 2ms
+  warm. `prism setup statusline` sets a 20s timeout for it. It answers
   `limits: null` when there's nothing, and leaves out windows whose
   `ends_at` has passed. Limit ids are `beams_<app>`. `prism setup
   statusline` writes the source and two `usage_limit` segments, seeds
@@ -994,11 +1370,23 @@ display only:
   `enabledPlugins` of `~/.claude/settings.json`, the file prism reads.
   A fake source must echo the request's `key`, or statusline drops its
   answer silently.
-- **Not yet in beams.** Nothing in a beam can read the quota (no prism or
-  tctl there, and no quota command in tsh). A resource-restricted
-  delegation session also blocks the `create` verb the check wants
-  (`blockedInDelegationSession`). Whether a beam's identity can read it is
-  an open spike.
+- **Inside a beam** (verified 2026-11-22 with a linux prism copied into two
+  beams, no config): with standing roles, `prism usage` shows usage
+  against the cluster's limits. With `--roles beam-user` it shows the
+  limits alone, saying why. `prism status --json` and `doctor` follow, and
+  statusline gets `limits: null`. Background: beams ship tsh
+  **and tctl** at the cluster's version (19.0.0-dev.beams.launch.2) with
+  `TELEPORT_TOOLS_VERSION=off`, logged in as `bot-beam-<uuid>`, delegated
+  from the owner. So in a beam, `tsh apps ls --format=json` shows the
+  **live limits** (`spec.inference.quota.intervals`), and that needs only
+  access to the apps (a `beam-user`-only beam sees them). `tctl get
+  llm_endpoint_quota` works when the beam carries the owner's standing
+  roles (`editor`): its delegation isn't resource-restricted, so the
+  `create` check passes. A `--roles beam-user` beam is refused the usage.
+  Live values seen: fresh-beans daily 5M out / 35M in, odd-firefly lifetime
+  30M / 90M, which match the defaults. Outside a beam, a v19 tctl built
+  from core reads the same limits from `app_servers`
+  (`spec.app.spec.inference.quota`); only the pinned 18.x drops them.
 
 ## Daemon log rotation
 
@@ -1234,7 +1622,10 @@ closes that from inside the daemon:
   proxy sends to the Anthropic tunnel. It doesn't count blind-tunneled
   CONNECTs, or what the forward proxy passes on to the real
   api.anthropic.com, because a long-lived one (Remote Control) would
-  keep the daemon from ever restarting. Once a replacement qualifies,
+  keep the daemon from ever restarting. The daemon passes the higher of
+  that and the egress Switch's count (`Switch.InFlight`, what
+  `Status.Busy` reports), which also covers a request held while its beam
+  starts and a stream until its body closes. Once a replacement qualifies,
   the watch reads the count every second (`idlePoll`), which catches the
   gaps between an agent's requests, and logs once that it is waiting.
   After a check interval with no idle moment it checks the file and the
@@ -1651,7 +2042,7 @@ in the cluster.
 The whole loop has been run end to end against a live cluster — fresh
 bootstrap, inference through the new bot, break the identity, doctor,
 reset, inference again — **on the developer machine**, not in a beam. A
-beam cannot do it: beams ship `tsh` but no `tctl` or `tbot`, and the
+beam cannot do it: beams ship `tsh` and `tctl` but no `tbot`, and the
 beam's own identity has no rights to manage bots. The recipe:
 
 ```bash
@@ -1892,9 +2283,10 @@ keeps the old entry when asking fails.
 
 **`prism pi` also routes Pi's own models** (kept by decision alongside the
 "via prism" entries): it mirrors Pi's catalog for the built-in anthropic
-and openai providers and writes them back with only `baseUrl` repointed.
-Only the provider entry's `models` is prism's: anything else the user put
-there (a key of their own, headers) stays, and their key lists the mirror.
+and openai providers and writes them back with `baseUrl` repointed and
+Prism-specific compatibility settings applied. Only the provider entry's
+`models` is prism's: anything else the user put there (a key of their
+own, headers) stays, and their key lists the mirror.
 **The mirror has no key unless `pi_route_own_models` is set** (or the
 provider is narrowed to one id). Pi hides a provider's models without a
 key, and with one it lists the provider's whole catalog (59 models across
@@ -1977,6 +2369,20 @@ narrowed or `--overwrite` config with `prism exec pi`.
   `output_config.effort`, which it accepts. A gateway capability, not a
   model quirk — verified for GPT-6 Luna and 6.1 Sol, including `:high`,
   and from a captured request for claude-opus-5-5 (2026-11-29).
+- **Pi's Messages models routed through prism get
+  `compat.sendSessionAffinityHeaders: true`.** `prism setup pi` and
+  launcher refreshes apply it even to existing entries with no model
+  discovery result, and preserve an explicit per-model `false` in
+  `models.json` during additive setup. Pi's normal API-key flow sends
+  the session ID when caching is enabled; prism uses the header as a
+  beam-selector fallback, without changing Responses configuration.
+  **It overrides a `false` in Pi's catalog, by decision**: that describes
+  the vendor's API, and the header never gets there, because Teleport's
+  LLM proxy sends the provider a header set of its own
+  (`lib/srv/app/llm/anthropic/anthropic.go`). Verified 2026-11-26 with Pi
+  1.6.1 and 1.5.0: the value is Pi's session id (its session file's name),
+  unchanged on `--session-id` resume; two concurrent sessions in one
+  repository got two beams.
 - On a fresh install, or when either provider is absent from the catalog,
   `prism pi` runs `pi update --models` first. Pi fetches a built-in
   provider's catalog only when the provider has a key (Pi 1.7.0), so the
@@ -2037,15 +2443,28 @@ rather than paraphrased from commit subjects:
    marks them pre-release and never latest, uploading to a draft first
    because the repo's releases are immutable once published (v1.0.0-beta.1
    was published empty that way, and its tag can't be reused). Their CHANGELOG section is
-   titled with the full tag, and they skip step 3: Homebrew gets only
-   stable releases.
-3. Update `Formula/prism.rb` in the homebrew-tap repo: `url`, `sha256` of
+   titled with the full tag, and in step 3 they update `prism-rc` only.
+3. Update the homebrew-tap repo: `url`, `sha256` of
    `https://github.com/webvictim/prism/archive/refs/tags/vX.Y.Z.tar.gz`, and
    the `caveats` summary. Commit as `prism X.Y.Z: <summary>`.
+   - **`Formula/prism-rc.rb` gets every release**, stable ones included,
+     so it is never behind `prism`: it is the channel for anyone who
+     doesn't mind the bleeding edge, and testers can stay on it. It
+     `conflicts_with "prism"`, so trying it is `brew unlink prism && brew
+     install webvictim/tap/prism-rc && prism down && prism up`, and going
+     back is `brew uninstall prism-rc && brew link prism && prism down &&
+     prism up`. The `down && up` is needed once per switch, because the
+     service definition records `opt/prism-rc/bin/prism`; after that, a
+     `brew upgrade` brings each new release and the daemon restarts into
+     it by itself.
+   - **`Formula/prism.rb` gets stable releases only.**
 
 ## What not to do
 
-- Don't add beam-related code — that architecture has been removed.
+- Don't bring back the old in-beam architecture (embedded binaries, a
+  proxy running in the beam, beam-hosted tunnels). Beam *egress*
+  (`internal/beam`, `internal/egress`) is the supported way prism uses beams:
+  only the inference leaves through one, and the tunnels work without it.
 - Don't hardcode model names, or per-model behaviour keyed off a name.
   Per-model quirks are learned from the gateway's error messages. The
   probe models are the single exception, with a config lever and the

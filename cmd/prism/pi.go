@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,7 +55,8 @@ func piOffline(args, env []string) bool {
 // Overrides match *by id*, so an entry whose id Pi doesn't already know is
 // simply an extra model nobody selects — it intercepts nothing.
 //
-// So `prism setup pi` does two things to models.json:
+// So `prism setup pi` (and `prism pi`, before each launch) does two things
+// to models.json:
 //
 //   - mirrors Pi's registry for its built-in anthropic and openai
 //     providers and rewrites only baseUrl, so whichever of Pi's own models
@@ -67,6 +69,10 @@ func piOffline(args, env []string) bool {
 //   - adds a "<model> via prism" entry for every model the cluster serves,
 //     under providers of prism's own (see via_prism.go), with Pi's
 //     metadata for that id when its registry has it.
+//
+// Both kinds get the gateway's compat fixes: supportsMidConvoEffort off
+// (piForGateway), and on the Messages entries sendSessionAffinityHeaders
+// on (piSessionAffinity), so each Pi session gets a beam of its own.
 func setupPi(args []string) error {
 	fs := flag.NewFlagSet("setup pi", flag.ExitOnError)
 	anthropicModel := fs.String("anthropic-model", "", "only route this one of Pi's own Anthropic models through prism, under prism's key (default: all of them)")
@@ -461,6 +467,8 @@ type piResult struct {
 // mirror of Pi's own models gets prism's dummy key when routeOwn is set
 // or the provider was narrowed to one id, and none otherwise; the rest of
 // the user's entry for the provider, a key of their own included, stays.
+// Its Messages entries also get sendSessionAffinityHeaders, so each Pi
+// session gets a beam of its own (piSetMessagesAffinity).
 //
 // The "via prism" part only adds: each provider's baseUrl, api and apiKey
 // are kept current, and a model gets an entry only if none of prism's
@@ -494,9 +502,15 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 			piOpenAI:    openaiModel,
 		}
 		for _, provider := range []string{piAnthropic, piOpenAI} {
-			models := piOverrides(store[provider], only[provider], piBaseURL(provider, base))
+			modelBaseURL := piBaseURL(provider, base)
+			models := piOverrides(store[provider], only[provider], modelBaseURL)
 			if len(models) == 0 {
 				continue
+			}
+			if provider == piAnthropic {
+				previous, _ := existing[provider].(map[string]any)
+				// A catalog entry without an api is Pi's built-in Messages.
+				piSetMessagesAffinity(models, piAnthropicMessagesAPI, modelBaseURL, base, piAffinityChoices(previous))
 			}
 			// Only models is prism's: the user's own settings there (a key, headers) stay.
 			entry, _ := existing[provider].(map[string]any)
@@ -537,6 +551,13 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 			providers[id] = p
 			res.ViaPrism += len(p["models"].([]map[string]any))
 		}
+	} else if !overwrite {
+		// Discovery may be unavailable on launch. Update existing Messages
+		// entries in place without rebuilding their provider or probing.
+		p, _ := existing[viaPrismProviderFor(routeMessages).ID].(map[string]any)
+		api, _ := p["api"].(string)
+		url, _ := p["baseUrl"].(string)
+		piSetMessagesAffinity(piConfiguredModels(p), api, url, base, piAffinityChoices(p))
 	}
 
 	if overwrite {
@@ -570,19 +591,17 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 }
 
 // piViaPrismProviders builds prism's providers for models.json. Existing
-// entries under them are kept as they are (unless overwrite), and say
-// which route a model was given, so it isn't probed again.
+// entries retain their settings (except prism's gateway compatibility
+// changes) and say which route a model was given, so it isn't probed again.
 func piViaPrismProviders(existing map[string]any, store map[string]piStoreProvider, base string, via viaPrismSource, overwrite bool, added map[string][]string) map[string]map[string]any {
 	kept := map[string][]map[string]any{}
 	known := map[string]string{}
 	previous := map[string]map[string]any{}
 	for _, p := range viaPrismProviders {
 		prov, _ := existing[p.ID].(map[string]any)
-		models, _ := prov["models"].([]any)
-		for _, m := range models {
-			entry, ok := m.(map[string]any)
+		for _, entry := range piConfiguredModels(prov) {
 			id, _ := entry["id"].(string)
-			if !ok || id == "" {
+			if id == "" {
 				continue
 			}
 			known[id] = p.Route
@@ -619,7 +638,13 @@ func piViaPrismProviders(existing map[string]any, store map[string]piStoreProvid
 		url, api := base+"/v1", "openai-responses"
 		switch p.Route {
 		case routeMessages:
-			url, api = base, "anthropic-messages"
+			url, api = base, piAnthropicMessagesAPI
+			var choices map[string]bool // --overwrite forgets them with the rest
+			if !overwrite {
+				previous, _ := existing[p.ID].(map[string]any)
+				choices = piAffinityChoices(previous)
+			}
+			piSetMessagesAffinity(models, api, url, base, choices)
 		case routeChat:
 			api = "openai-completions"
 		}
@@ -759,11 +784,93 @@ func piForGateway(entry map[string]any) {
 	if on, _ := compat["supportsMidConvoEffort"].(bool); !on {
 		return
 	}
-	cp := make(map[string]any, len(compat))
-	for k, v := range compat {
-		cp[k] = v
+	piSetCompatBool(entry, "supportsMidConvoEffort", false)
+}
+
+// piSessionAffinity is the compat flag that makes Pi send its session id
+// on Anthropic Messages (X-Session-Affinity), which is how prism gives each
+// Pi session a beam of its own (internal/beam, keys.go): without it Pi's
+// Messages traffic carries no session at all.
+//
+// Pi's catalog may say false for a model, and prism overrides that on
+// purpose. The catalog describes the vendor's API, where the header would
+// arrive; through prism it never does, because Teleport's LLM proxy sends
+// the provider a header set of its own. Only a choice the user made in
+// models.json is kept.
+const piSessionAffinity = "sendSessionAffinityHeaders"
+
+// piConfiguredModels reads the model entries from a decoded models.json
+// provider. Writers build their replacement lists as []map[string]any.
+func piConfiguredModels(provider map[string]any) []map[string]any {
+	raw, _ := provider["models"].([]any)
+	var models []map[string]any
+	for _, m := range raw {
+		if entry, ok := m.(map[string]any); ok {
+			models = append(models, entry)
+		}
 	}
-	cp["supportsMidConvoEffort"] = false
+	return models
+}
+
+// piAffinityChoices is the user's explicit piSessionAffinity value per
+// model id in one provider of models.json, set on a `models` entry or in
+// `modelOverrides` (which wins, as it does in Pi).
+func piAffinityChoices(provider map[string]any) map[string]bool {
+	choices := map[string]bool{}
+	read := func(id string, entry any) {
+		e, _ := entry.(map[string]any)
+		compat, _ := e["compat"].(map[string]any)
+		if v, ok := compat[piSessionAffinity].(bool); ok && id != "" {
+			choices[id] = v
+		}
+	}
+	for _, entry := range piConfiguredModels(provider) {
+		id, _ := entry["id"].(string)
+		read(id, entry)
+	}
+	overrides, _ := provider["modelOverrides"].(map[string]any)
+	for id, entry := range overrides {
+		read(id, entry)
+	}
+	return choices
+}
+
+// piSetMessagesAffinity turns piSessionAffinity on for each of models that
+// sends Anthropic Messages to prism's router at base, unless choices holds
+// the user's own value for its id. A model without api or baseUrl inherits
+// the provider's (api, url), as a "via prism" entry does. A model pointed
+// anywhere else is left alone, so this only ever touches prism's models,
+// and nothing but the flag changes.
+func piSetMessagesAffinity(models []map[string]any, api, url, base string, choices map[string]bool) {
+	for _, entry := range models {
+		a, _ := entry["api"].(string)
+		if a == "" {
+			a = api
+		}
+		u, _ := entry["baseUrl"].(string)
+		if u == "" {
+			u = url
+		}
+		if a != piAnthropicMessagesAPI || strings.TrimRight(u, "/") != base {
+			continue
+		}
+		id, _ := entry["id"].(string)
+		on, chosen := choices[id]
+		piSetCompatBool(entry, piSessionAffinity, on || !chosen)
+	}
+}
+
+// A model entry generated for models.json can still share its compat map
+// with the entry read from models-store.json. Copy the map so the change
+// affects only the generated override, not the in-memory source catalog.
+func piSetCompatBool(entry map[string]any, key string, value bool) {
+	compat, _ := entry["compat"].(map[string]any)
+	if got, ok := compat[key].(bool); ok && got == value {
+		return
+	}
+	cp := make(map[string]any, len(compat)+1)
+	maps.Copy(cp, compat)
+	cp[key] = value
 	entry["compat"] = cp
 }
 
@@ -802,6 +909,10 @@ func writeFileAtomic(path string, data []byte) error {
 	}
 	return os.Rename(tmpPath, path)
 }
+
+// piAnthropicMessagesAPI is Pi's models.json API identifier for Anthropic
+// Messages. It selects the request format, not a provider or a model.
+const piAnthropicMessagesAPI = "anthropic-messages"
 
 // backupFile saves orig beside path, as path.bak or, when that is taken, a
 // timestamped name: an earlier backup may be the only copy of what an
@@ -989,7 +1100,7 @@ func piAPIForBase(baseURL string) string {
 	if len(baseURL) >= 3 && baseURL[len(baseURL)-3:] == "/v1" {
 		return "openai-responses"
 	}
-	return "anthropic-messages"
+	return piAnthropicMessagesAPI
 }
 
 func piProviderForBase(baseURL string) string {

@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -55,6 +56,12 @@ type gatewayConfig struct {
 	unavailable bool
 	// loginExpired makes tsh status report the login as expired.
 	loginExpired bool
+	// loggedOutOf are clusters (host:port) with no login at all, for a
+	// tsh aimed at them with --proxy.
+	loggedOutOf []string
+	// beamsRefused makes `tsh beams ls` fail as it does for an account
+	// without a Beams role.
+	beamsRefused bool
 }
 
 // gatewayRequest is one request as it reached the gateway, after prism.
@@ -412,9 +419,11 @@ func (g gatewayConfig) tsh(args []string) tshReply {
 	switch {
 	case has(cmd, "status") && g.loginExpired:
 		return tshReply{Stderr: "ERROR: Active profile expired.\n", Exit: 1}
+	case has(cmd, "status") && slices.Contains(g.loggedOutOf, proxyOf(args)):
+		return tshReply{Stderr: "ERROR: Not logged in.\n", Exit: 1}
 	case has(cmd, "status"):
 		b, _ := json.Marshal(map[string]any{"active": map[string]any{
-			"profile_url": "https://" + fakeProxy,
+			"profile_url": "https://" + cmp.Or(proxyOf(args), fakeProxy),
 			"username":    "alice@example.com",
 			"cluster":     "fake",
 			"valid_until": time.Now().Add(12 * time.Hour).UTC().Format(time.RFC3339),
@@ -428,8 +437,22 @@ func (g gatewayConfig) tsh(args []string) tshReply {
 		return tshReply{Stdout: g.appsJSON()}
 	case has(cmd, "version"):
 		return tshReply{Stdout: `{"version":"18.11.13"}`}
+	case has(cmd, "beams", "ls") && g.beamsRefused:
+		return tshReply{Stderr: "ERROR: access denied to perform action \"list\" on \"beam\"\n", Exit: 1}
+	case has(cmd, "beams", "ls"):
+		return tshReply{Stdout: "[]\n"}
 	}
 	return tshReply{Stderr: fmt.Sprintf("faketsh: no fake answer for %q\n", args), Exit: 1}
+}
+
+// proxyOf is the cluster a tsh command was aimed at with --proxy, or "".
+func proxyOf(args []string) string {
+	for _, a := range args {
+		if p, ok := strings.CutPrefix(a, "--proxy="); ok {
+			return p
+		}
+	}
+	return ""
 }
 
 // commandWords drops tsh's global flags, so a command can be matched

@@ -37,13 +37,14 @@ type Handler struct {
 	CA            *x509.Certificate
 	CAKey         *ecdsa.PrivateKey
 	AnthropicPort int
-	Logger        *log.Logger
-	Debug         bool
-	UsageWriter   *usage.Writer
-	Proxy         string
-	// Transport carries requests to the Anthropic tunnel; nil is
-	// http.DefaultTransport.
-	Transport http.RoundTripper
+	// Transport carries requests to the Anthropic tunnel. Nil means
+	// http.DefaultTransport; the daemon passes the same *egress.Switch
+	// the router uses, so both paths leave from the same place.
+	Transport   http.RoundTripper
+	Logger      *log.Logger
+	Debug       bool
+	UsageWriter *usage.Writer
+	Proxy       string
 
 	// certCache avoids re-issuing certs on every CONNECT.
 	certMu    sync.Mutex

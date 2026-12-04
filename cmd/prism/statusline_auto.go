@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/webvictim/prism/internal/config"
@@ -142,9 +143,19 @@ func applyStatuslineAuto(path, self string) (value string, added bool, err error
 			return "", false, nil // statusline will complain about it itself
 		}
 	}
-	if _, ok := settings["usage_source"]; ok {
+	if src, ok := settings["usage_source"]; ok {
 		// Someone else's source: theirs to keep. prism's own (from
-		// `prism setup statusline`) already applies to every session.
+		// `prism setup statusline`) already applies to every session,
+		// but its segments are kept current: an install from before a
+		// segment was added gains it.
+		// Only where prism's segments still are: ones the user took out
+		// stay out.
+		segs, _ := settings["segments"].([]any)
+		if isPrismUsageSource(src) && slices.ContainsFunc(segs, isPrismSegment) && addStatuslineSegments(settings) {
+			if err := writeStatuslineSettings(path, orig, settings, false, ""); err != nil {
+				return "", false, fmt.Errorf("couldn't update prism's segments in %s: %w", path, err)
+			}
+		}
 		return "", false, nil
 	}
 	if addStatuslineSegments(settings) {

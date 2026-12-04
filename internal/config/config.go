@@ -106,6 +106,46 @@ type Config struct {
 	// has no built-in default: empty sends no model, which a gateway with
 	// a fallback answers with its own choice.
 	OpenAITestModel string `json:"openai_test_model,omitempty"`
+	// BeamMode decides whether inference goes out through a Teleport beam,
+	// which records it as a Beams session (see internal/beam):
+	//
+	//   required  — only through a beam. One is started when the first
+	//               request needs it; with none to be had, requests are
+	//               refused with an error saying how to fix it.
+	//   preferred — through a beam when one can be started, otherwise
+	//               through the tunnels, unrecorded, with a warning.
+	//   off       — default: through the tunnels, unrecorded, unless a
+	//               beam was started with `prism beam start`.
+	//
+	// Empty means off: recording is opt-in, so an upgrade never changes
+	// where anyone's inference goes. `prism setup beams` and `prism move`
+	// switch it to required. The daemon re-reads it, so a change applies
+	// without a restart.
+	BeamMode string `json:"beam_mode,omitempty"`
+	// BeamAutoLogin lets the daemon run `tsh login` itself when a beam is
+	// needed and there is no login, holding the request until the beam is
+	// up. Off by default: a login opens a browser, which is only harmless
+	// where the identity provider signs the user in without a prompt.
+	BeamAutoLogin bool `json:"beam_auto_login,omitempty"`
+	// BeamRoles, when set, are the only roles delegated to the beams prism
+	// starts (`tsh beams add --roles`), instead of all the user's standing
+	// roles. Relaying inference needs only access to the LLM apps; whether
+	// a narrower set also reaches the cluster's MCP servers and other
+	// tools is up to the cluster's roles.
+	BeamRoles []string `json:"beam_roles,omitempty"`
+	// BeamScope is how inference is divided between beams: "session"
+	// (empty; each agent session its own beam) or "repo" (one per
+	// repository).
+	BeamScope string `json:"beam_scope,omitempty"`
+	// BeamMax caps how many beams prism runs at once; zero means the
+	// built-in cap (beam.MaxBeams). At the cap, a session shares a beam
+	// with another session of the same repository.
+	BeamMax int `json:"beam_max,omitempty"`
+	// SkillAuto, when false, stops the launchers keeping the prism-beams
+	// skill installed and current. Nil means on; `prism setup skill
+	// --remove` sets it false, so a removal sticks, and `prism setup skill`
+	// clears it.
+	SkillAuto *bool `json:"skill_auto,omitempty"`
 	// QuotaLimits replaces prism's assumed output-token limits for the
 	// tenant's LLM apps, "anthropic=5M,openai=5M" (internal/quota). The
 	// cluster's own limits can't be read with the tsh/tctl clusters pin,
@@ -119,6 +159,12 @@ type Config struct {
 	// on; `prism setup statusline --remove` sets false so a removal
 	// sticks, and `prism setup statusline` clears it.
 	StatuslineAuto *bool `json:"statusline_auto,omitempty"`
+	// StatuslineBeam is what statusline's account segment shows in a
+	// `prism claude` session (StatuslineBeams): the beam recording it
+	// ("beam: quiet-otter", or "unrecorded"), the cluster's name, or
+	// nothing, the segment kept out of statusline's settings. Empty is
+	// the first.
+	StatuslineBeam string `json:"statusline_beam,omitempty"`
 	// AutoRestart lets a daemon under `prism install` restart itself into
 	// a replaced prism binary (cmd/prism/binary_watch.go). A pointer so
 	// that absent means on; false is for choosing the moment yourself.
@@ -134,6 +180,33 @@ type Config struct {
 	PiRouteOwnModels bool `json:"pi_route_own_models,omitempty"`
 }
 
+// SkillAutoEnabled reports whether the launchers keep the skill current.
+func (c *Config) SkillAutoEnabled() bool { return c == nil || c.SkillAuto == nil || *c.SkillAuto }
+
+// The values BeamMode accepts.
+const (
+	BeamRequired  = "required"
+	BeamPreferred = "preferred"
+	BeamOff       = "off"
+)
+
+// BeamModes are the values BeamMode accepts, default first.
+var BeamModes = []string{BeamOff, BeamRequired, BeamPreferred}
+
+// Beam returns the effective beam mode. Unset means off: recording in
+// Beams is opt-in. An unrecognised value counts as required, so a typo
+// in a mode someone chose can't quietly switch recording off.
+func (c *Config) Beam() string {
+	if c == nil || c.BeamMode == "" {
+		return BeamOff
+	}
+	switch c.BeamMode {
+	case BeamPreferred, BeamOff:
+		return c.BeamMode
+	}
+	return BeamRequired
+}
+
 // ChatCompletionsShimEnabled reports whether the router should translate
 // /v1/chat/completions into Responses API calls. Enabled unless the
 // config explicitly says otherwise.
@@ -143,6 +216,28 @@ func (c *Config) ChatCompletionsShimEnabled() bool {
 
 func (c *Config) StatuslineAutoEnabled() bool {
 	return c == nil || c.StatuslineAuto == nil || *c.StatuslineAuto
+}
+
+// The values StatuslineBeam accepts, default first.
+const (
+	StatuslineBeamOn      = "true"
+	StatuslineBeamCluster = "cluster"
+	StatuslineBeamOff     = "false"
+)
+
+// StatuslineBeams are the values StatuslineBeam accepts, default first.
+var StatuslineBeams = []string{StatuslineBeamOn, StatuslineBeamCluster, StatuslineBeamOff}
+
+// StatuslineBeamShown returns the effective statusline_beam. Unrecognised
+// values count as the default, like beam_mode's.
+func (c *Config) StatuslineBeamShown() string {
+	if c != nil {
+		switch c.StatuslineBeam {
+		case StatuslineBeamCluster, StatuslineBeamOff:
+			return c.StatuslineBeam
+		}
+	}
+	return StatuslineBeamOn
 }
 
 func (c *Config) AutoRestartEnabled() bool {

@@ -1,7 +1,7 @@
 //go:build live && !windows
 
-// Package live runs prism against a real cluster: real inference, real
-// tokens. It is behind the `live` build tag so that
+// Package live runs prism against a real cluster: real beams, real
+// inference, real tokens. It is behind the `live` build tag so that
 // `go test ./...` never runs it, and it skips unless told which cluster
 // and which identity to use:
 //
@@ -61,6 +61,7 @@ type env struct {
 	cfg   string
 	port  int
 	vars  []string
+	seen  map[string]bool // beam UUIDs this test saw, removed at cleanup
 }
 
 func newEnv(t *testing.T) *env {
@@ -84,6 +85,7 @@ func newEnv(t *testing.T) *env {
 		proxy: proxy,
 		cfg:   filepath.Join(root, "config"),
 		port:  freePort(t),
+		seen:  map[string]bool{},
 	}
 	home := filepath.Join(root, "home")
 	if idFile != "" {
@@ -132,9 +134,17 @@ func (e *env) must(args ...string) string {
 	return out
 }
 
-// cleanup stops the daemon.
+// cleanup stops the daemon and removes every beam the test saw, so a
+// failed run leaves nothing billing its owner.
 func (e *env) cleanup() {
 	_, _, _ = e.prism("down")
+	for uuid := range e.seen {
+		cmd := exec.Command("tsh", "--proxy="+e.proxy, "beams", "rm", uuid)
+		cmd.Env = e.vars
+		if out, err := cmd.CombinedOutput(); err != nil && !strings.Contains(string(out), "not found") {
+			e.t.Logf("removing beam %s: %v: %s", uuid, err, out)
+		}
+	}
 }
 
 func (e *env) daemonLog() string {
@@ -159,6 +169,96 @@ func TestLiveTunnels(t *testing.T) {
 	t.Log(errOut)
 	if err != nil {
 		t.Fatalf("prism test: %v\ndaemon log:\n%s", err, e.daemonLog())
+	}
+}
+
+type laneStatus struct {
+	Beam struct {
+		UUID     string `json:"uuid"`
+		Alias    string `json:"alias"`
+		Requests int64  `json:"requests"`
+	} `json:"beam"`
+	Link string `json:"link"`
+}
+
+type beamStatus struct {
+	Mode  string       `json:"mode"`
+	Beams []laneStatus `json:"beams"`
+}
+
+func (e *env) beamStatus() beamStatus {
+	e.t.Helper()
+	var st beamStatus
+	if err := json.Unmarshal([]byte(e.must("beam", "status", "--json")), &st); err != nil {
+		e.t.Fatal(err)
+	}
+	for _, l := range st.Beams {
+		e.seen[l.Beam.UUID] = true
+	}
+	return st
+}
+
+// TestLiveBeamTrial is `prism beam test`: a beam of its own, a forward,
+// one request to each app, and the beam removed.
+func TestLiveBeamTrial(t *testing.T) {
+	e := newEnv(t)
+	_, errOut, err := e.prism("beam", "test")
+	t.Log(errOut)
+	if err != nil || !strings.Contains(errOut, "beam test passed") {
+		t.Fatalf("prism beam test: %v", err)
+	}
+}
+
+// TestLiveRecordedSession is what a user in required mode gets: the
+// daemon starts a beam for a session's first request, carries both
+// APIs through it, and ends it on request.
+func TestLiveRecordedSession(t *testing.T) {
+	e := newEnv(t)
+	e.must("config", "set", "beam_mode", "required")
+	e.up()
+
+	session := fmt.Sprintf("prism-live-%d", time.Now().UnixNano())
+	anthropic := cmp.Or(os.Getenv("PRISM_LIVE_ANTHROPIC_MODEL"), "claude-sonnet-5")
+	openai := cmp.Or(os.Getenv("PRISM_LIVE_OPENAI_MODEL"), "gpt-6-luna")
+	e.post("/v1/messages", map[string]string{"X-Claude-Code-Session-Id": session},
+		fmt.Sprintf(`{"model":%q,"max_tokens":16,"messages":[{"role":"user","content":"Say hi."}]}`, anthropic))
+	e.post("/v1/responses", map[string]string{"Session-Id": session},
+		fmt.Sprintf(`{"model":%q,"input":"Say hi.","max_output_tokens":16}`, openai))
+
+	st := e.beamStatus()
+	if st.Mode != "required" {
+		t.Errorf("mode %q", st.Mode)
+	}
+	var total int64
+	for _, l := range st.Beams {
+		total += l.Beam.Requests
+		t.Logf("beam %s (%s): %d requests, %s", l.Beam.Alias, l.Beam.UUID, l.Beam.Requests, l.Link)
+	}
+	if len(st.Beams) == 0 || total < 2 {
+		t.Fatalf("after two requests, beams %+v\ndaemon log:\n%s", st.Beams, e.daemonLog())
+	}
+
+	// End, then stop at once: the removal happens after the beams drain,
+	// and `prism down` straight after used to leave them running.
+	e.must("beam", "end", "--all")
+	if st := e.beamStatus(); len(st.Beams) > 0 {
+		t.Errorf("beams still listed after prism beam end: %+v", st.Beams)
+	}
+	_, downErr, err := e.prism("down")
+	t.Log(downErr)
+	if err != nil {
+		t.Fatalf("prism down: %v", err)
+	}
+	ls := exec.Command("tsh", "--proxy="+e.proxy, "beams", "ls", "--format=json")
+	ls.Env = e.vars
+	out, err := ls.Output()
+	if err != nil {
+		t.Fatalf("tsh beams ls: %v", err)
+	}
+	for uuid := range e.seen {
+		if strings.Contains(string(out), uuid) {
+			t.Errorf("beam %s still running after prism beam end && prism down\ndaemon log:\n%s", uuid, e.daemonLog())
+		}
 	}
 }
 
@@ -204,8 +304,8 @@ func (e *env) post(path string, headers map[string]string, body string) {
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	// Generous: a cold tunnel and a slow model both take time.
-	resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+	// Generous: a beam start, a cold tunnel and a slow model all take time.
+	resp, err := (&http.Client{Timeout: 3 * time.Minute}).Do(req)
 	if err != nil {
 		e.t.Fatalf("POST %s: %v\ndaemon log:\n%s", path, err, e.daemonLog())
 	}

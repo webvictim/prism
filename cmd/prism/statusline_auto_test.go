@@ -191,3 +191,31 @@ func TestSetupStatuslineRemoveSticks(t *testing.T) {
 		t.Fatalf("setup must restore the default: %v", *c.StatuslineAuto)
 	}
 }
+
+// A file `prism setup statusline` wrote is kept current: one written
+// with statusline_beam false, which took the account segment out, or
+// before the limits had a divider between them, gains both, once.
+func TestStatuslineAutoKeepsPrismsOwnInstallCurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	body := `{"usage_source":{"command":["/x/prism","usage","--statusline"]},"segments":["model","divider",
+	  {"type":"usage_limit","limit_id":"beams_anthropic"},{"type":"usage_limit","limit_id":"beams_openai"}]}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if value, _, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism"); value != "" || err != nil {
+		t.Fatalf("%q %v", value, err)
+	}
+	s := readSettings(t, path)
+	segs := s["segments"].([]any)
+	if len(segs) != 6 || !isAccountSegment(segs[2]) || segs[4] != "divider" {
+		t.Fatalf("segments: %v", segs)
+	}
+	if !isPrismUsageSource(s["usage_source"]) {
+		t.Fatal("prism's source was lost")
+	}
+	before, _ := os.ReadFile(path)
+	applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("a second launch changed the file")
+	}
+}

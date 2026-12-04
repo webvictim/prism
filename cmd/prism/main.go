@@ -18,6 +18,7 @@ func applyConfigEnv() {
 		fmt.Fprintf(os.Stderr, "prism: warning: read config: %v\n", err)
 		return
 	}
+	keepBetaBeamMode(cfg, os.Stderr)
 	if cfg.Proxy != "" && os.Getenv("TELEPORT_PROXY") == "" {
 		_ = os.Setenv("TELEPORT_PROXY", cfg.Proxy)
 	}
@@ -39,6 +40,10 @@ Usage:
   prism opencode [args...]      # up + add "via prism" models + exec opencode
   prism pi [args...]            # up + configure Pi's models + exec pi
   prism exec <cmd> [args...]    # up + exec arbitrary command with prism env
+  prism --no-beam claude|codex [args...]
+                                  # this launch skips the beams: no wait, not recorded
+  prism --beam claude|codex [args...]
+                                  # this launch is recorded in a beam, whatever beam_mode
   prism setup opencode [--overwrite]
                                   # add "via prism" models to OpenCode's config
   prism setup pi [--overwrite] [--anthropic-model <m>] [--openai-model <m>]
@@ -59,6 +64,12 @@ Usage:
   prism doctor [--no-request] [--model <m>]
                                   # check everything and say what is wrong
   prism config [show|set <k> <v>|unset <k>|clear]
+  prism beam [start|status|end|link [--pr]|test]
+                                  # record agent sessions in Teleport Beams
+  prism login [--ttl <minutes>]   # the Teleport login beams need (tsh login)
+  prism setup beams               # record every session in Beams on this cluster
+  prism move <cluster> [--dry-run]
+                                  # move to another cluster (central.beams.run: recording on)
   prism tbot [bootstrap|configure|status|reset]
   prism install                   # install as system service (Linux/macOS)
   prism uninstall                 # remove system service
@@ -69,14 +80,26 @@ Usage:
 }
 
 func main() {
+	// `prism --no-beam claude …` / `prism --beam codex …`: one launch's
+	// beam_mode override, which comes before the command (beam_override.go).
+	override, rest, err := takeBeamOverride(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "prism:", err)
+		os.Exit(2)
+	}
+	os.Args = append(os.Args[:1], rest...)
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
 	}
+	if err := checkBeamOverride(override, os.Args[1]); err != nil {
+		fmt.Fprintln(os.Stderr, "prism:", err)
+		os.Exit(2)
+	}
+	beamOverride = override
 	applyConfigEnv()
 	tshwrap.SetStdio(childStdio())
 	args := os.Args[2:]
-	var err error
 	switch os.Args[1] {
 	case "claude":
 		err = cmdClaude(args)
@@ -116,6 +139,12 @@ func main() {
 		err = cmdPi(args)
 	case "setup":
 		err = cmdSetup(args)
+	case "beam":
+		err = cmdBeam(args)
+	case "login":
+		err = cmdLogin(args)
+	case "move":
+		err = cmdMove(args)
 	case "version", "--version", "-v":
 		fmt.Println("prism", version)
 	case daemonArg:

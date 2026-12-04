@@ -932,6 +932,31 @@ running the agent in the beam (only the inference needs to be there).
   needs the full wildcard — and a beam then carries its owner's standing
   roles, unless `--roles` pins them (`beam_roles`; `beam-user` alone is
   enough for inference, verified 2026-11-22).
+- **Not built, by decision (2026-12-04): beams owned by the machine's
+  bot.** It works, so tbot users (a personal cluster, a VM) could record
+  without a periodic `prism login`, but it is a lot of change for a niche
+  case, and logging in again periodically is the better practice anyway.
+  Verified with published 19.0.2 on fresh-beans: one throwaway bot ran a
+  tbot app tunnel, started beams and carried inference through their
+  forwards, and read usage. If it is ever wanted:
+  - **Opt-in only.** The login stays the default, and the only option on
+    central, where nobody can create a bot. Bot-owned recordings belong
+    to `bot-prism-bot-<host>`, not the person, which is weak attribution
+    for a shared cluster's policy. A plain `beam-user` can't see them
+    either: only someone with `editor`/`auditor` can.
+  - **The bot must be recreated**: `direct_unscoped_role_assignment:
+    true` is immutable (see [Live tests](#live-tests)), so reset and
+    bootstrap would create it with the flag and `beam-user` beside
+    prism's role, and every existing machine would need `prism tbot
+    reset`. That needs v19 tctl and tbot.
+  - **The daemon's identity output** (`tsh-identity/`) needs `allow_reissue:
+    true`; the beam code then runs tsh with `TELEPORT_IDENTITY_FILE` set to
+    it, instead of requiring a login. The login link, `beam_auto_login`
+    and the expiry warnings don't apply. Its 20-minute credential is fine
+    for forwards, which outlive their certificate.
+  - **Usage would be a separate choice**: it needs `create` on
+    `app_server` (the `authorizeView` placeholder), which also lets the
+    holder register app servers.
 - **`isTerminal` excludes the null device**, which is a character device
   too: a child started with no stdin (exec, launchd, `</dev/null`) used
   to count as a terminal, so `prism move` and friends prompted it and ran

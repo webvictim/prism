@@ -4,15 +4,46 @@ package integration
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-const centralProxy = "central.beams.run:443"
+// centralProxy is prism's own centralCluster, read from its source, so
+// the address is written in one place only.
+var centralProxy = func() string {
+	f, err := parser.ParseFile(token.NewFileSet(), "../cmd/prism/move.go", nil, 0)
+	if err != nil {
+		panic(err)
+	}
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range g.Specs {
+			v := spec.(*ast.ValueSpec)
+			if len(v.Names) == 1 && v.Names[0].Name == "centralCluster" {
+				s, err := strconv.Unquote(v.Values[0].(*ast.BasicLit).Value)
+				if err != nil {
+					panic(err)
+				}
+				return s
+			}
+		}
+	}
+	panic("centralCluster not found in cmd/prism/move.go")
+}()
+
+// centralHost is centralProxy as someone would type it.
+var centralHost, _, _ = strings.Cut(centralProxy, ":")
 
 // TestMove drives `prism move` from a running tsh-mode prism on one
 // cluster to another: the checks that must leave everything as it was,
@@ -46,7 +77,7 @@ func TestMove(t *testing.T) {
 	before := readConfig()
 
 	t.Run("dry run prints the plan and changes nothing", func(t *testing.T) {
-		_, errOut, err := e.prism("move", "https://central.beams.run/web", "--dry-run")
+		_, errOut, err := e.prism("move", "https://"+centralHost+"/web", "--dry-run")
 		if err != nil {
 			t.Fatalf("%v\n%s", err, errOut)
 		}
@@ -59,7 +90,7 @@ func TestMove(t *testing.T) {
 	})
 
 	t.Run("without a terminal it wants --yes", func(t *testing.T) {
-		_, errOut, err := e.prism("move", "central.beams.run")
+		_, errOut, err := e.prism("move", centralHost)
 		if err == nil || !strings.Contains(errOut, "--yes") {
 			t.Fatalf("err %v:\n%s", err, errOut)
 		}
@@ -69,7 +100,7 @@ func TestMove(t *testing.T) {
 	t.Run("no login on the new cluster changes nothing", func(t *testing.T) {
 		e.gw.configure(func(c *gatewayConfig) { c.loggedOutOf = []string{centralProxy} })
 		defer e.gw.configure(func(c *gatewayConfig) { c.loggedOutOf = nil })
-		_, errOut, err := e.prism("move", "central.beams.run", "--yes", "--no-test")
+		_, errOut, err := e.prism("move", centralHost, "--yes", "--no-test")
 		if err == nil || !strings.Contains(errOut, "tsh login --proxy="+centralProxy) ||
 			!strings.Contains(errOut, "nothing was changed") {
 			t.Fatalf("err %v:\n%s", err, errOut)
@@ -80,7 +111,7 @@ func TestMove(t *testing.T) {
 	t.Run("no Beams on the new cluster changes nothing", func(t *testing.T) {
 		e.gw.configure(func(c *gatewayConfig) { c.beamsRefused = true })
 		defer e.gw.configure(func(c *gatewayConfig) { c.beamsRefused = false })
-		_, errOut, err := e.prism("move", "central.beams.run", "--yes", "--no-test")
+		_, errOut, err := e.prism("move", centralHost, "--yes", "--no-test")
 		if err == nil || !strings.Contains(errOut, "[3/7] can't use Beams") || !strings.Contains(errOut, "nothing was changed") {
 			t.Fatalf("err %v:\n%s", err, errOut)
 		}
@@ -89,7 +120,7 @@ func TestMove(t *testing.T) {
 
 	t.Run("the move", func(t *testing.T) {
 		calls := len(e.gw.TshCalls())
-		_, errOut, err := e.prism("move", "central.beams.run", "--yes", "--no-test")
+		_, errOut, err := e.prism("move", centralHost, "--yes", "--no-test")
 		if err != nil {
 			t.Fatalf("%v\n%s\ndaemon log:\n%s", err, errOut, e.daemonLog())
 		}

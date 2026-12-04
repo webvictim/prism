@@ -802,7 +802,7 @@ running the agent in the beam (only the inference needs to be there).
   runs once per machine (marker `.beam-mode-upgrade-checked` in the config
   directory), so a later `prism config unset beam_mode` means off, and
   never creates the config directory. `prism setup beams` (this cluster)
-  and `prism move central.beams.run` are the two switches, and both write
+  and `prism move` to the central tenant are the two switches, and both write
   `beam_mode required`; a move to any other cluster keeps the mode. In
   `required` a request no beam can be had for is *refused*, never sent
   unrecorded; `preferred` falls back to the tunnels with a warning; `off`
@@ -811,7 +811,7 @@ running the agent in the beam (only the inference needs to be there).
   (`TestSkillIsWellFormed` guards the skill, `TestAcquireWithoutLogin` the
   refusal): someone in required mode chose it, usually for policy.
 - **`prism move <cluster>`** (cmd/prism/move.go) is the migration to the
-  shared staff tenant (central.beams.run), where nobody can create a bot,
+  shared staff tenant (`centralCluster`), where nobody can create a bot,
   so it always ends on the user's own login. **Only the central tenant
   forces `beam_mode required`** (and clears `beam_roles`), by decision
   (2026-12-04): policy there requires recording. Any other cluster (a

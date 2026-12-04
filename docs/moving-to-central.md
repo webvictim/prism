@@ -1,22 +1,23 @@
 # Moving to the central Beams tenant
 
-Most of the company is moving to **central.beams.run**, the shared staff
-tenant. It has MCP servers connected, the Git integration and Okta
-sign-in, and a beam started there can use all of them. Moving prism there
-is one command:
+Most of the company is moving to the central Beams tenant, the shared
+staff tenant. It has MCP servers connected, the Git integration and
+single sign-on, and a beam started there can use all of them. Moving
+prism there is one command, with the tenant's address from the
+announcement of the move:
 
 ```bash
 brew upgrade prism
-prism move central.beams.run
+prism move <central tenant>
 ```
 
 It shows what will change and asks before doing anything. It takes about
-a minute, most of it the Okta sign-in and a test beam.
+a minute, most of it the sign-in and a test beam.
 
 ## What it does
 
-1. **Logs you in** to central.beams.run with `tsh login`. This opens Okta
-   in your browser, and is skipped if you're already logged in there.
+1. **Logs you in** to the tenant with `tsh login`. This opens the sign-in
+   page in your browser, and is skipped if you're already logged in there.
 2. **Checks the tenant serves the LLM apps** (`anthropic` and `openai`)
    to your account, and lists their models.
 3. **Checks you can use Beams** there.
@@ -36,7 +37,7 @@ failed.
 To see the plan without changing anything:
 
 ```bash
-prism move central.beams.run --dry-run
+prism move <central tenant> --dry-run
 ```
 
 ## What's different afterwards

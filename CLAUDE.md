@@ -20,10 +20,53 @@ There is no linter wired up beyond `go vet`. CI
 `main` and `beam-egress`: gofmt, vet for linux/darwin/windows, a build of
 every release target, `go test -race ./...` on Linux, `go test ./...` on
 macOS, and `tools/unwrap_md_test.py`. Keep it passing locally first; the
-same commands are listed above. End-to-end testing means
-running `prism up && prism test && prism down` against a real cluster.
-`prism test` exercises both backends; `prism test anthropic` and
-`prism test openai` scope it to one tunnel.
+same commands are listed above. `main` has two rulesets: no force
+pushes (nobody bypasses it), and the `linux` and `macos` jobs must pass
+before a merge (repository admins bypass it, so release-notes commits
+can still go straight to `main`).
+
+`go test ./integration/` runs the real prism binary against a fake
+cluster; `go test ./...` includes it. See
+[Integration tests](#integration-tests). Testing against a real cluster
+means running `prism up && prism test && prism down`. `prism test`
+exercises both backends; `prism test anthropic` and `prism test openai`
+scope it to one tunnel.
+
+### Integration tests
+
+`integration/` builds prism and `integration/faketsh` once
+(`TestMain`), then each test gets a scratch `HOME`, `XDG_CONFIG_HOME`
+and `TELEPORT_HOME`, a `PATH` of the fakes then `/usr/bin:/bin`, and
+its own router port, and drives prism with real commands in tsh mode.
+Nothing reaches a real cluster, a real tsh or the developer's own prism.
+
+- **faketsh** has no behaviour of its own. `tsh proxy app <app> --port N`
+  becomes a reverse proxy to the fake gateway, adding `X-Fake-App: <app>`;
+  every other command is POSTed to the gateway's `/_fake/tsh`, which
+  answers it and records the argv (so tests can check every call carried
+  `--proxy=`).
+- **fakeGateway** (`gateway_test.go`) runs in the test process, so tests
+  read exactly what prism sent (`gw.last(t, path)`), and change how the
+  cluster behaves mid-test with `gw.configure`. It is strict where the
+  real gateway is: every refusal this file records (the extra fields,
+  `thread`, `cache_control.scope`, `advisor_` tools, the 8192
+  non-streaming cap, the two wrong-route errors, the refused parameter,
+  Teleport's model refusal and quota 429, the 404 `unsupported
+  endpoint`, a client credential) gets the real error. **When a new
+  gateway quirk is found, add it there** with a test, as well as
+  documenting it here.
+- `e.logLine(parts...)` waits for the daemon's request log line, which
+  is written just after the reply finishes.
+- It is built only off Windows (Unix sessions, a Unix PATH). Under `-race` prism
+  is built with the race detector too, for the daemon; on macOS a race
+  build takes about a second to start, so a local race run is slow.
+- tbot mode and the forward proxy aren't covered yet: they need a fake
+  tbot (tbot.yaml in, two tunnels and a diag port out) and a client that
+  trusts prism's CA.
+
+It found its first bug on its first run: translated chat/completions
+replies recorded no cache reads, because `internal/capture` read chat
+usage without `prompt_tokens_details`.
 
 ## Architecture: direct cluster app tunnels
 
@@ -121,6 +164,9 @@ internal/quota/        the tenant's LLM token quota: parsing tctl's
                        llm_endpoint_quota, assumed limits, quota.json,
                        statusline's external usage protocol
 internal/tshwrap/      thin wrappers around tsh apps/status commands
+integration/           the real binary against a fake cluster
+  faketsh/             a tsh whose tunnels lead to the test's gateway
+  gateway_test.go      the fake gateway, strict where the real one is
 ```
 
 ## State file

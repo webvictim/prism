@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"time"
 
@@ -86,7 +87,11 @@ func runBeamTrial(spec beamTrialSpec, step func(n int, format string, a ...any))
 		logger = log.New(os.Stderr, "prism: ", 0)
 	}
 	trial := beam.NewTrial(beam.NewTshOps(logger, func() []string { return spec.Roles }))
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	// Ctrl-C ends the test through the deferred removal below, rather than
+	// leaving the beam running.
+	ctx, stop := signal.NotifyContext(context.Background(), forwardedSignals()...)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	t0 := time.Now()
 	b, err := trial.Start(ctx)

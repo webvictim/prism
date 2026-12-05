@@ -26,7 +26,7 @@ import (
 // plain HTTPS — prism's router speaks HTTP, not WebSockets.
 const codexProvider = "prism"
 
-// codexConfigArgs splices the `-c` overrides that point codex at prism's
+// codexConfigArgsIn splices the `-c` overrides that point codex at prism's
 // router into its command line.
 //
 // They go immediately after the first non-flag argument, which is the
@@ -42,13 +42,9 @@ const codexProvider = "prism"
 // applies `-c` in order and the last value for a key is the one used, so
 // `prism codex exec -c model_provider=openai` still reaches the real API
 // if that's what someone wants.
-func codexConfigArgs(port int, catalogPath string, args []string) []string {
-	return codexConfigArgsIn(port, catalogPath, "", args)
-}
-
-// codexConfigArgsIn is codexConfigArgs with the provider also sending
-// egress.WorkspaceHeader naming workspace, so the daemon knows which
-// repository the session's work is for.
+//
+// The provider also sends egress.WorkspaceHeader naming workspace, so the
+// daemon knows which repository the session's work is for.
 func codexConfigArgsIn(port int, catalogPath, workspace string, args []string) []string {
 	overrides := []string{
 		"-c", codexProviderOverrideWith(port, workspace, beamOverride),
@@ -67,17 +63,12 @@ func codexConfigArgsIn(port int, catalogPath, workspace string, args []string) [
 
 // codexProviderOverride is the provider definition itself, as the TOML
 // codex's `-c` parses.
-func codexProviderOverride(port int) string { return codexProviderOverrideIn(port, "") }
+func codexProviderOverride(port int) string { return codexProviderOverrideWith(port, "", "") }
 
-// codexProviderOverrideIn adds http_headers carrying the workspace, when
-// there is one. strconv.Quote's escapes are a subset of TOML's basic
-// strings, so any path survives.
-func codexProviderOverrideIn(port int, workspace string) string {
-	return codexProviderOverrideWith(port, workspace, "")
-}
-
-// codexProviderOverrideWith also carries the launch's beam_mode override
-// (`prism --no-beam` / `--beam`, egress.BeamHeader), when there is one.
+// codexProviderOverrideWith adds http_headers carrying the workspace and
+// the launch's beam_mode override (`prism --no-beam` / `--beam`,
+// egress.BeamHeader), when there are any. strconv.Quote's escapes are a
+// subset of TOML's basic strings, so any path survives.
 func codexProviderOverrideWith(port int, workspace, beam string) string {
 	var hs []string
 	if workspace != "" {

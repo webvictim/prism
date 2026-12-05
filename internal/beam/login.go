@@ -84,7 +84,8 @@ const autoLoginTimeout = 3 * time.Minute
 
 // ensureLogin makes sure there's a login to start a beam with. With
 // AutoLogin it runs one — a request waiting meanwhile — at most every
-// autoLoginEvery; otherwise a missing login is ErrNoLogin.
+// autoLoginEvery, and a request arriving during one waits for it;
+// otherwise a missing login is ErrNoLogin.
 func (m *Manager) ensureLogin(ctx context.Context) error {
 	if _, err := m.login(); err == nil {
 		return nil
@@ -92,13 +93,29 @@ func (m *Manager) ensureLogin(ctx context.Context) error {
 		return err
 	}
 	m.loginMu.Lock()
+	if running := m.autoLogin; running != nil {
+		m.loginMu.Unlock()
+		select {
+		case <-running:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return m.ensureLogin(ctx)
+	}
 	if !m.autoLoginAt.IsZero() && m.cfg.Now().Sub(m.autoLoginAt) < autoLoginEvery {
 		m.loginMu.Unlock()
 		return fmt.Errorf("%w (an automatic login was tried at %s; run `prism login`)",
 			tshwrap.ErrNoLogin, m.autoLoginAt.Local().Format("15:04"))
 	}
-	m.autoLoginAt = m.cfg.Now()
+	running := make(chan struct{})
+	m.autoLoginAt, m.autoLogin = m.cfg.Now(), running
 	m.loginMu.Unlock()
+	defer func() {
+		m.loginMu.Lock()
+		m.autoLogin = nil
+		m.loginMu.Unlock()
+		close(running)
+	}()
 	m.cfg.Logger.Printf("beam: no Teleport login; logging in (beam_auto_login)")
 	lctx, cancel := context.WithTimeout(ctx, autoLoginTimeout)
 	defer cancel()

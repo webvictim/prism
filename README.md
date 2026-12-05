@@ -338,8 +338,10 @@ a setting, so the first run after upgrading saves `beam_mode required` for
 you and says so: those sessions carry on being recorded.
 
 Upgrades restart the daemon themselves, at the first launch that finds it
-idle. Upgrading from v0.4 or earlier needs one `prism down && prism up`,
-because that daemon can't tell prism whether it's busy.
+idle. A v0.x daemon can't tell prism whether it's busy, so upgrading from
+v0.x needs one `prism down && prism up`, unless prism runs as a service
+(`prism install`) on v0.6 or later, which restarts into the upgrade by
+itself.
 
 `prism setup beams` logs you in to Teleport with your own account (alongside
 tbot, if you use it, which keeps carrying prism's own checks), checks that
@@ -680,11 +682,12 @@ prism setup statusline --remove  # undo
 This adds a `usage_source` running `prism usage --statusline` to
 `~/.statusline/settings.json` (backing it up first), plus two
 `usage_limit` segments, `beams_anthropic` and `beams_openai`, that render
-as `Claude 3% 2h41m  OpenAI 3% 2h41m`. `prism usage --statusline` reads
-only the daemon's saved copy, so it answers instantly. While an external
-source is configured, statusline stops fetching claude.ai account usage
-(`five_hour` / `seven_day`). Sessions through prism's router have none
-anyway.
+as `Claude 3% 2h41m  OpenAI 3% 2h41m`. `prism usage --statusline`
+answers from the daemon's saved copy, and reads the quota itself only
+when that copy is over 5 minutes old, as in a beam, where no daemon runs.
+While an external source is configured, statusline stops fetching
+claude.ai account usage (`five_hour` / `seven_day`). Sessions through
+prism's router have none anyway.
 
 ### When the gateway serves a different model
 

@@ -92,6 +92,15 @@ func signalKill(p *os.Process) error {
 	return p.Kill()
 }
 
+// isTerminal reports whether f is a console rather than a pipe, file or NUL,
+// which a child started with no stdin gets. Only a console answers
+// GetConsoleMode: Go's Stat gives every console handle file id zero, so
+// NUL and a console look like the same file.
+func isTerminal(f *os.File) bool {
+	var mode uint32
+	return syscall.GetConsoleMode(syscall.Handle(f.Fd()), &mode) == nil
+}
+
 // forwardedSignals lists the signals cmdClaude forwards to the wrapped
 // `claude` child. On Windows os.Interrupt is the moral equivalent of
 // SIGINT — it's what Ctrl-C delivers when the console runtime translates

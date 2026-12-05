@@ -17,15 +17,19 @@
 package beam
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/webvictim/prism/internal/config"
+	"github.com/webvictim/prism/internal/tshwrap"
 )
 
 // Record is one beam prism has sent inference through.
@@ -103,7 +107,7 @@ func (f *File) Running(uuid string) bool {
 	return false
 }
 
-// maxHistory bounds the file: a week of 11-hour beams with room to spare.
+// maxHistory bounds how many beams the file remembers.
 const maxHistory = 64
 
 // Find returns the record for uuid, or nil.
@@ -123,8 +127,14 @@ func (f *File) Put(r Record) {
 		return
 	}
 	f.Beams = append(f.Beams, r)
-	if len(f.Beams) > maxHistory {
-		f.Beams = f.Beams[len(f.Beams)-maxHistory:]
+	// The oldest go first, but never a running lane's record, which a
+	// restarted daemon resumes, nor one still to be removed, nor r.
+	for i := 0; len(f.Beams) > maxHistory && i < len(f.Beams)-1; {
+		if b := f.Beams[i]; f.Running(b.UUID) || b.RemovePending {
+			i++
+		} else {
+			f.Beams = slices.Delete(f.Beams, i, i+1)
+		}
 	}
 }
 
@@ -146,10 +156,17 @@ func (f *File) pendingRemovals(now time.Time) (out []Record, changed bool) {
 	return out, changed
 }
 
-// finishRemovals removes the beams in pending that the cluster still has,
-// and reports the UUIDs that are now gone, either way. A failed list or
-// removal (no login, say) leaves that beam pending for the next attempt.
-func finishRemovals(ctx context.Context, ops Ops, pending []Record, logf func(string, ...any)) (gone []string) {
+// finishRemovals removes the beams in pending that the cluster at proxy
+// still has, and reports the UUIDs that are now gone, either way. A failed
+// list or removal (no login, say) leaves that beam pending for the next
+// attempt, as does a beam of another cluster (left before a `prism move`):
+// this cluster's list can't see it, which doesn't make it gone.
+func finishRemovals(ctx context.Context, ops Ops, proxy string, pending []Record, logf func(string, ...any)) (gone []string) {
+	ph, _, _ := cutPort(proxy)
+	pending = slices.DeleteFunc(pending, func(r Record) bool {
+		rh, _, _ := cutPort(r.Proxy)
+		return rh != "" && ph != "" && !strings.EqualFold(rh, ph)
+	})
 	if len(pending) == 0 {
 		return nil
 	}
@@ -163,7 +180,7 @@ func finishRemovals(ctx context.Context, ops Ops, pending []Record, logf func(st
 		running[b.UUID] = true
 	}
 	for _, r := range pending {
-		name := cmpStr(r.Alias, r.UUID)
+		name := cmp.Or(r.Alias, r.UUID)
 		if !running[r.UUID] {
 			gone = append(gone, r.UUID)
 			continue
@@ -199,7 +216,7 @@ func FinishRemovals(ctx context.Context, logf func(string, ...any)) error {
 	// A lane's beam is left running on purpose, for the next daemon to
 	// resume, so pendingRemovals skips those.
 	pending, changed := f.pendingRemovals(time.Now())
-	gone := finishRemovals(ctx, NewTshOps(nil, nil), pending, logf)
+	gone := finishRemovals(ctx, NewTshOps(nil, nil), tshwrap.Proxy(), pending, logf)
 	if len(gone) == 0 && !changed {
 		return nil
 	}
@@ -207,11 +224,21 @@ func FinishRemovals(ctx context.Context, logf func(string, ...any)) error {
 	return Save(f)
 }
 
+// End is when the beam stopped being used, or zero if it may still be in
+// use at now. A daemon stopped cleanly records no end, so a beam it left
+// ended when it expired.
+func (r Record) End(now time.Time) time.Time {
+	if r.Ended.IsZero() && !r.Expires.IsZero() && !now.Before(r.Expires) {
+		return r.Expires
+	}
+	return r.Ended
+}
+
 // Since returns the beams in use at any point after t, oldest first.
 func (f *File) Since(t time.Time) []Record {
 	var out []Record
 	for _, r := range f.Beams {
-		if r.Ended.IsZero() || r.Ended.After(t) {
+		if end := r.End(t); end.IsZero() || end.After(t) {
 			out = append(out, r)
 		}
 	}

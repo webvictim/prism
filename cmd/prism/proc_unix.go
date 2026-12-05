@@ -49,6 +49,19 @@ func signalKill(p *os.Process) error {
 	return p.Signal(syscall.SIGKILL)
 }
 
+// isTerminal reports whether f is a terminal rather than a pipe or file.
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	// The null device is a character device too, and it is what a child
+	// started with no stdin gets (exec, launchd, `</dev/null`): without
+	// this, prism prompted it and ran an interactive `tsh login` on it.
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(fi, null)
+}
+
 // forwardedSignals lists the signals cmdClaude forwards to the wrapped
 // `claude` child so the TUI sees Ctrl-C / termination requests.
 func forwardedSignals() []os.Signal {

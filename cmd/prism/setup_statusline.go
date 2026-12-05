@@ -193,7 +193,9 @@ func prismUsageSource(self string) map[string]any {
 // source they render nothing, and statusline drops the divider left
 // dangling, so they are harmless in other sessions. The account segment
 // is there whatever statusline_beam says: prism leaves its label empty
-// when there's nothing to show, which statusline renders as nothing.
+// when there's nothing to show, which statusline renders as nothing. One
+// anywhere in the list, the user's own included, shows the same label,
+// so prism adds its own only when there is none.
 func addStatuslineSegments(settings map[string]any) bool {
 	// statusline refuses a settings file without these two, so a file
 	// prism creates carries statusline's own defaults (settings.rs).
@@ -206,9 +208,10 @@ func addStatuslineSegments(settings map[string]any) bool {
 	if !ok {
 		segs = slices.Clone(statuslineDefaultSegments)
 	}
+	hasAccount := slices.ContainsFunc(segs, isAccountSegment)
 	if i := slices.IndexFunc(segs, isPrismSegment); i >= 0 {
 		changed := false
-		if i == 0 || !isAccountSegment(segs[i-1]) {
+		if !hasAccount {
 			// Installed before the account segment carried the beam, or
 			// with statusline_beam false when that took it out.
 			segs = slices.Insert(segs, i, any(prismAccountSegment()))
@@ -222,7 +225,10 @@ func addStatuslineSegments(settings map[string]any) bool {
 	}
 	// The account segment shows the beam recording the session
 	// (beam_statusline.go), and a lapsed login.
-	segs = append(segs, "divider", prismAccountSegment())
+	segs = append(segs, "divider")
+	if !hasAccount {
+		segs = append(segs, prismAccountSegment())
+	}
 	for i, app := range statuslineApps {
 		if i > 0 {
 			// Each app's limit reads as its own section: without colour

@@ -138,11 +138,16 @@ func TestMove(t *testing.T) {
 		if !strings.Contains(errOut, "beam_mode required") || !strings.Contains(errOut, "To go back") {
 			t.Errorf("move output:\n%s", errOut)
 		}
-		// Every tsh call from the move on names the new cluster: none may
-		// fall back to the old one.
+		// Every tsh call from the move on names the new cluster, except
+		// stopping the old daemon, which logs out of the old cluster's apps
+		// (and would remove its leftover beams there).
 		for _, call := range e.gw.TshCalls()[calls:] {
-			if !slices.Contains(call, "--proxy="+centralProxy) {
-				t.Errorf("tsh %q isn't aimed at %s", call, centralProxy)
+			want := centralProxy
+			if slices.Contains(call, "logout") {
+				want = fakeProxy
+			}
+			if !slices.Contains(call, "--proxy="+want) {
+				t.Errorf("tsh %q isn't aimed at %s", call, want)
 			}
 		}
 		if b, err := os.ReadFile(filepath.Join(e.cfg, "prism", "models.json")); err != nil || !strings.Contains(string(b), "claude-opus-5-5") {

@@ -67,6 +67,10 @@ Flags:
 `)
 		fs.PrintDefaults()
 	}
+	if wantsHelp(args) { // `prism move help` would otherwise name a cluster "help"
+		fs.Usage()
+		return nil
+	}
 	target, err := parseMoveArgs(fs, args)
 	if err != nil {
 		return err
@@ -205,7 +209,21 @@ Flags:
 		step(6, "prism isn't running; `prism up` starts it on %s", target)
 	} else {
 		waitUntilIdle(5 * time.Minute)
-		if err := cmdDown(nil); err != nil {
+		// The daemon on the new cluster can't find the old one's beams,
+		// so this one ends them; 409 is none running.
+		if plan.ClusterChanges() {
+			if _, code, err := beamRequestIn(http.MethodPost, "end", 30*time.Second, false); err != nil && code != http.StatusConflict {
+				fmt.Fprintf(os.Stderr, "prism: [6/%d] warning: couldn't end the beams on %s: %v (each expires on its own)\n", moveSteps, plan.from(), err)
+			}
+		}
+		// prism down removes what the old daemon couldn't, and logs out of
+		// the apps, on the old cluster.
+		if plan.From != "" {
+			tshwrap.SetProxy(plan.From)
+		}
+		err := cmdDown(nil)
+		tshwrap.SetProxy(target)
+		if err != nil {
 			return fmt.Errorf("[6/%d] stop prism: %w\nprism move: the config is switched; `prism down && prism up` applies it", moveSteps, err)
 		}
 		if err := withoutStdout(func() error { return cmdUp([]string{"--port", strconv.Itoa(plan.Port)}) }); err != nil {
@@ -440,7 +458,7 @@ func (p movePlan) afterword(cfg *config.Config, served map[string][]string, back
 	}
 	if backup != "" {
 		path, _ := config.Path()
-		fmt.Fprintf(&b, "  - To go back: `cp %s %s && prism down && prism up`\n", backup, path)
+		fmt.Fprintf(&b, "  - To go back: `prism beam end --all; cp %s %s && prism down && prism up`\n", backup, path)
 	}
 	return b.String()
 }

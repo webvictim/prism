@@ -324,14 +324,14 @@ func withClaudeWorkspaceHeader(env []string, workspace string) []string {
 }
 
 // withClaudeHeader sets one header in ANTHROPIC_CUSTOM_HEADERS, replacing
-// any line of the same name and keeping the rest. An empty value adds
-// nothing.
+// any line of the same name and keeping the rest. An empty value only
+// removes the line, which a nested launch inherits from its parent's.
 func withClaudeHeader(env []string, name, value string) []string {
-	if value == "" {
-		return env
-	}
 	const key = "ANTHROPIC_CUSTOM_HEADERS="
-	line := name + ": " + value
+	var line []string
+	if value != "" {
+		line = []string{name + ": " + value}
+	}
 	out := make([]string, 0, len(env)+1)
 	found := false
 	for _, kv := range env {
@@ -343,12 +343,12 @@ func withClaudeHeader(env []string, name, value string) []string {
 					keep = append(keep, l)
 				}
 			}
-			kv = key + strings.Join(append(keep, line), "\n")
+			kv = key + strings.Join(append(keep, line...), "\n")
 		}
 		out = append(out, kv)
 	}
-	if !found {
-		out = append(out, key+line)
+	if !found && len(line) > 0 {
+		out = append(out, key+line[0])
 	}
 	return out
 }

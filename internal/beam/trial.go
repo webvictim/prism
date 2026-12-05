@@ -51,31 +51,12 @@ func (t *Trial) Connect(ctx context.Context) error {
 	if t.Beam == nil {
 		return fmt.Errorf("no beam started")
 	}
-	anth, oai, err := t.ops.AppHosts(ctx)
-	if err != nil {
-		return fmt.Errorf("find the LLM apps: %w", err)
-	}
-	ports, err := freePorts(2)
+	s, err := connect(ctx, t.ops, Record{UUID: t.Beam.UUID, Alias: t.Beam.ID}, trialAnthropicPort, trialOpenAIPort)
 	if err != nil {
 		return err
 	}
-	cctx, cancel := context.WithTimeout(ctx, connectTimeout)
-	defer cancel()
-	conn, err := t.ops.Connect(cctx, Forward{UUID: t.Beam.UUID, AnthropicHost: anth, OpenAIHost: oai,
-		AnthropicPort: ports[0], OpenAIPort: ports[1]})
-	if err != nil {
-		return fmt.Errorf("open forwards: %w", err)
-	}
-	t.conn = conn
-	target, err := egress.NewTarget(t.Beam.ID,
-		egress.Route{TunnelPort: trialAnthropicPort, AppHost: anth, ForwardAddr: fmt.Sprintf("127.0.0.1:%d", ports[0])},
-		egress.Route{TunnelPort: trialOpenAIPort, AppHost: oai, ForwardAddr: fmt.Sprintf("127.0.0.1:%d", ports[1])},
-	)
-	if err != nil {
-		return err
-	}
-	t.target = target
-	t.sw.Activate(target)
+	t.conn, t.target = s.conn, s.target
+	t.sw.Activate(s.target)
 	return nil
 }
 

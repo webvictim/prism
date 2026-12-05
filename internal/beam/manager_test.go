@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/webvictim/prism/internal/config"
@@ -502,12 +504,13 @@ func TestStandbyIsClaimedByTheNextSession(t *testing.T) {
 	if _, err := r.m.Start(t.Context(), "/repo/a"); err != nil || r.added() != 1 {
 		t.Fatalf("a second Start warmed another beam (%v, added %d)", err, r.added())
 	}
-	r.acquire(t, claude(t, "s1", "/repo/a"))
+	// A launch in one repository warmed it; a session in another claims it.
+	r.acquire(t, claude(t, "s1", "/repo/b"))
 	if r.added() != 1 {
 		t.Errorf("the session started its own beam instead of claiming the standby")
 	}
 	st := r.m.Status("")
-	if st.Standby || st.Beams[0].Beam.Key != "claude:s1" {
+	if st.Standby || st.Beams[0].Beam.Key != "claude:s1" || st.Beams[0].Beam.Workspace != "/repo/b" {
 		t.Errorf("status after claim = %+v", st)
 	}
 	f, _ := r.store.Load()
@@ -781,6 +784,13 @@ func TestIdleBeamIsEnded(t *testing.T) {
 	if off.lane(manualLane) == nil {
 		t.Error("off mode ended a beam the user started")
 	}
+	// In any other mode nothing sends it traffic, so it idles out too.
+	off.mode.set(config.BeamRequired)
+	off.step(t)
+	off.m.Wait()
+	if off.lane(manualLane) != nil || off.removed() != 1 {
+		t.Error("the manual beam outlived off mode, unused")
+	}
 }
 
 func TestIdleBeamIsEndedRatherThanReplaced(t *testing.T) {
@@ -797,21 +807,29 @@ func TestIdleBeamIsEndedRatherThanReplaced(t *testing.T) {
 }
 
 func TestLoginExpiryWarnedOnceAcrossBeams(t *testing.T) {
-	r := newRig(t, config.BeamRequired, nil)
-	r.acquire(t, claude(t, "s1", "/repo/a"))
-	r.acquire(t, claude(t, "s2", "/repo/b"))
-	replaceAt := r.clock.now().Add(11*time.Hour - RotateBefore)
-	r.cluster.setLogin(replaceAt.Add(-time.Hour))
-	for r.clock.now().Before(replaceAt.Add(-2 * time.Minute)) {
-		r.carried("claude:s1")
-		r.carried("claude:s2")
-		r.clock.advance(5 * time.Minute)
-		last := r.clock.now().Add(-verifyEvery)
-		r.m.step(t.Context(), &last)
-	}
-	n := r.notes.all()
-	if len(n) != 1 || !strings.Contains(n[0], "prism login") {
-		t.Fatalf("notifications = %q, want exactly one warning naming the fix", n)
+	for _, lapsed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lapsed=%v", lapsed), func(t *testing.T) {
+			r := newRig(t, config.BeamRequired, nil)
+			r.acquire(t, claude(t, "s1", "/repo/a"))
+			r.acquire(t, claude(t, "s2", "/repo/b"))
+			replaceAt := r.clock.now().Add(11*time.Hour - RotateBefore)
+			until := replaceAt.Add(-time.Hour)
+			if lapsed {
+				until = time.Time{} // no login at all
+			}
+			r.cluster.setLogin(until)
+			for r.clock.now().Before(replaceAt.Add(-2 * time.Minute)) {
+				r.carried("claude:s1")
+				r.carried("claude:s2")
+				r.clock.advance(5 * time.Minute)
+				last := r.clock.now().Add(-verifyEvery)
+				r.m.step(t.Context(), &last)
+			}
+			n := r.notes.all()
+			if len(n) != 1 || !strings.Contains(n[0], "prism login") {
+				t.Fatalf("notifications = %q, want exactly one warning naming the fix", n)
+			}
+		})
 	}
 }
 
@@ -951,17 +969,28 @@ func TestRecordLink(t *testing.T) {
 
 func TestFileSinceAndBound(t *testing.T) {
 	base := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
-	f := &File{}
+	// The bound never drops a running lane's record, which a restarted
+	// daemon resumes, nor one still to be removed.
+	f := &File{Lanes: map[string]string{"claude:s1": "running"}}
+	f.Put(Record{UUID: "running", Workspace: "/repo/a"})
+	f.Put(Record{UUID: "pending", Ended: base, RemovePending: true})
 	for i := range maxHistory + 5 {
 		f.Put(Record{UUID: fmt.Sprint(i), Ended: base.Add(time.Duration(i) * time.Hour)})
 	}
-	if len(f.Beams) != maxHistory {
-		t.Errorf("history = %d, want capped at %d", len(f.Beams), maxHistory)
+	if len(f.Beams) != maxHistory || f.Find("running") == nil || f.Find("pending") == nil {
+		t.Errorf("history = %d (want capped at %d), running kept %v, pending kept %v",
+			len(f.Beams), maxHistory, f.Find("running") != nil, f.Find("pending") != nil)
 	}
+	// A daemon stopped cleanly records no end: such a beam ended when it
+	// expired.
+	f.Put(Record{UUID: "expired", Expires: base.Add(time.Hour)})
 	f.Put(Record{UUID: "live"})
-	got := f.Since(base.Add(time.Duration(maxHistory+2) * time.Hour))
-	if len(got) != 3 || got[len(got)-1].UUID != "live" {
-		t.Errorf("Since = %+v", got)
+	var got []string
+	for _, r := range f.Since(base.Add(time.Duration(maxHistory+2) * time.Hour)) {
+		got = append(got, r.UUID)
+	}
+	if want := []string{"running", fmt.Sprint(maxHistory + 3), fmt.Sprint(maxHistory + 4), "live"}; !slices.Equal(got, want) {
+		t.Errorf("Since = %v, want %v", got, want)
 	}
 }
 
@@ -1332,5 +1361,444 @@ func TestNextDaemonRemovesLeftoverBeams(t *testing.T) {
 	}
 	if !store.record("lane").RemovePending {
 		t.Error("a running lane's mark was touched")
+	}
+}
+
+// gatedAdd holds each Add until n are in progress, so n starts overlap.
+type gatedAdd struct {
+	*fakeCluster
+	n       int
+	mu      sync.Mutex
+	waiting int
+	release chan struct{}
+}
+
+func (g *gatedAdd) Add(ctx context.Context) (*tshwrap.Beam, error) {
+	g.mu.Lock()
+	if g.waiting++; g.waiting == g.n {
+		close(g.release)
+	}
+	g.mu.Unlock()
+	<-g.release
+	return g.fakeCluster.Add(ctx)
+}
+
+// Two launches warming the standby at once both start a beam. The one
+// replaced in the lane is ended, not left running unused until it expires.
+func TestABeamReplacedInItsLaneIsEnded(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	r.m.cfg.Ops = &gatedAdd{fakeCluster: r.cluster, n: 2, release: make(chan struct{})}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if _, err := r.m.Start(t.Context(), "/repo/a"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	r.m.Wait()
+	_, removed := r.cluster.snapshot()
+	if r.added() != 2 || len(removed) != 1 || removed[0] == r.lane(standbyLane).rec.UUID {
+		t.Errorf("added %d, removed %v, standby %s: want the replaced beam removed",
+			r.added(), removed, r.lane(standbyLane).rec.UUID)
+	}
+}
+
+// gatedLogin holds the first Login until gate is closed.
+type gatedLogin struct {
+	*fakeCluster
+	once    sync.Once
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func (g *gatedLogin) Login() (time.Time, error) {
+	g.once.Do(func() {
+		close(g.entered)
+		<-g.gate
+	})
+	return g.fakeCluster.Login()
+}
+
+// The warmed standby goes to a session with no beam, never over one whose
+// own beam finished starting while its request was looking.
+func TestStandbyIsntClaimedOverASessionsBeam(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	gl := &gatedLogin{fakeCluster: r.cluster, entered: make(chan struct{}), gate: make(chan struct{})}
+	r.m.cfg.Ops = gl
+	got := make(chan *egress.Target, 1)
+	go func() {
+		target, _ := r.m.Acquire(claude(t, "s1", "/repo/a"))
+		got <- target
+	}()
+	<-gl.entered // the request found no beam, and is checking the login
+	if _, err := r.m.startLane(t.Context(), "claude:s1", "/repo/a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.startLane(t.Context(), standbyLane, "/repo/a"); err != nil {
+		t.Fatal(err)
+	}
+	own := r.lane("claude:s1")
+	close(gl.gate)
+	if target := <-got; target != own.target || r.lane(standbyLane) == nil {
+		t.Error("the standby was claimed over the session's own beam, which was left running unused")
+	}
+}
+
+// resumable is a store recording one lane's beam, as a stopped daemon
+// leaves it, and a rig whose cluster still has that beam.
+func resumable(t *testing.T) (*rig, *memStore) {
+	t.Helper()
+	expires := time.Date(2026, 11, 21, 14, 0, 0, 0, time.UTC)
+	store := &memStore{f: File{Lanes: map[string]string{"claude:s1": "old"},
+		Beams: []Record{{UUID: "old", Alias: "old-beam", Key: "claude:s1", Workspace: "/repo/a", Expires: expires}}}}
+	r := newRig(t, config.BeamRequired, store)
+	r.cluster.beams["old"] = tshwrap.Beam{ID: "old-beam", UUID: "old", Expires: expires}
+	return r, store
+}
+
+// A daemon that can't list beams as it starts (a Mac logging in before its
+// network is up) keeps the beams it was using recorded, and Run resumes
+// them on a later tick, once the cluster answers. Run's ticker is real, so
+// the test runs in a synctest bubble, whose clock is not.
+func TestReattachWaitsForTheClusterToAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, store := resumable(t)
+		r.cluster.listErr = errors.New("network is unreachable")
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			r.m.Run(ctx)
+			close(done)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		synctest.Wait()                          // Run has tried once, and waits for its next tick
+		r.acquire(t, claude(t, "s2", "/repo/b")) // another session's beam is saved meanwhile
+		if f, _ := store.Load(); f.Lanes["claude:s1"] != "old" || !f.Find("old").Ended.IsZero() {
+			t.Fatalf("the beam that couldn't be listed was forgotten: %+v", f)
+		}
+		r.cluster.mu.Lock()
+		r.cluster.listErr = nil
+		r.cluster.mu.Unlock()
+		time.Sleep(tick)
+		synctest.Wait()
+		if s := r.lane("claude:s1"); s == nil || s.rec.UUID != "old" {
+			t.Error("Run didn't resume the beam once the cluster answered")
+		}
+	})
+}
+
+// A recorded beam that still exists but can't be reconnected is removed:
+// its session's next request starts another, and nothing else would end it.
+func TestReattachRemovesABeamItCantReconnect(t *testing.T) {
+	r, store := resumable(t)
+	r.cluster.connErr = errors.New("ssh: handshake failed")
+	r.m.reattach(t.Context())
+	r.m.removeLeftovers()
+	r.m.Wait()
+	if _, removed := r.cluster.snapshot(); len(removed) != 1 || removed[0] != "old" {
+		t.Errorf("removed %v, want the beam that couldn't be reconnected", removed)
+	}
+	if rec := store.record("old"); rec.Ended.IsZero() || rec.RemovePending {
+		t.Errorf("record = %+v, want ended and no longer pending", rec)
+	}
+}
+
+// Two new sessions at beam_max pick the same idle beam to end. One ends it;
+// the other finds it gone and its room taken, and is refused, rather than
+// ending it again and going over the cap.
+func TestBeamMaxReclaimsAnIdleBeamOnce(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	r.max = 2
+	r.acquire(t, claude(t, "s1", "/repo/a"))
+	r.clock.advance(idleToReclaim + time.Minute)
+	r.acquire(t, claude(t, "s2", "/repo/b")) // just started, so not idle
+	checked := make(chan struct{}, 8)
+	r.m.cfg.Max = func() int {
+		select {
+		case checked <- struct{}{}:
+		default:
+		}
+		return r.max
+	}
+	r.m.op.Lock() // so that both pick their victim before either ends it
+	errs := make(chan error, 2)
+	for _, sid := range []string{"s3", "s4"} {
+		go func() {
+			_, err := r.m.Acquire(claude(t, sid, "/repo/"+sid))
+			errs <- err
+		}()
+	}
+	// Each checks the cap under m.mu, and picks its victim before releasing
+	// it; ending one takes m.mu too.
+	<-checked
+	<-checked
+	r.m.op.Unlock()
+	refused := 0
+	for range 2 {
+		if err := <-errs; err != nil {
+			refused++
+		}
+	}
+	r.m.Wait()
+	_, removed := r.cluster.snapshot()
+	if running := len(r.m.Status("").Beams); running > r.max || len(removed) != 1 || refused != 1 {
+		t.Errorf("%d running (beam_max %d), removed %v, %d refused", running, r.max, removed, refused)
+	}
+}
+
+type hookWriter struct{ hook func(string) }
+
+func (h *hookWriter) Write(p []byte) (int, error) {
+	if h.hook != nil {
+		h.hook(string(p))
+	}
+	return len(p), nil
+}
+
+// A beam ended (`prism beam end`, or found gone) the moment it started
+// leaves the requests waiting for it with an error, never with neither a
+// beam nor an error, which sends them to the tunnels unrecorded.
+func TestBeamEndedAsItStartsRefusesItsRequests(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	hw := &hookWriter{}
+	r.m.cfg.Logger = log.New(hw, "", 0) // the log calls are serialised
+	hw.hook = func(line string) {
+		if strings.Contains(line, "now goes through") {
+			hw.hook = nil
+			if s := r.lane("claude:s1"); s != nil {
+				r.m.drop(s) // what End and lose do first
+			}
+		}
+	}
+	if target, err := r.m.Acquire(claude(t, "s1", "/repo/a")); target == nil && err == nil {
+		t.Error("required mode answered with neither a beam nor an error")
+	}
+}
+
+// slowAutoLogin holds the automatic login until finish is closed.
+type slowAutoLogin struct {
+	*fakeCluster
+	started chan struct{}
+	finish  chan struct{}
+}
+
+func (s *slowAutoLogin) LogIn(ctx context.Context, openBrowser bool, onLink func(string)) error {
+	close(s.started)
+	<-s.finish
+	return s.fakeCluster.LogIn(ctx, openBrowser, onLink)
+}
+
+// A session whose first request arrives during another's automatic login
+// waits for it, rather than being told to run `prism login` while the
+// browser is already open.
+func TestAutoLoginInProgressIsShared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, config.BeamRequired, nil)
+		r.m.cfg.AutoLogin = func() bool { return true }
+		r.cluster.setLogin(time.Time{})
+		sl := &slowAutoLogin{fakeCluster: r.cluster, started: make(chan struct{}), finish: make(chan struct{})}
+		r.m.cfg.Ops = sl
+		errs := make(chan error, 2)
+		go func() {
+			_, err := r.m.Acquire(claude(t, "s1", "/repo/a"))
+			errs <- err
+		}()
+		<-sl.started
+		go func() {
+			_, err := r.m.Acquire(claude(t, "s2", "/repo/b"))
+			errs <- err
+		}()
+		synctest.Wait() // both as far as they get while the login runs
+		select {
+		case err := <-errs:
+			t.Fatalf("a request didn't wait for the login in progress: %v", err)
+		default:
+		}
+		close(sl.finish)
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Error(err)
+			}
+		}
+		if r.cluster.autoLogins != 1 {
+			t.Errorf("ran %d logins, want 1", r.cluster.autoLogins)
+		}
+	})
+}
+
+// blockingConnect holds Connect for one beam until release is closed.
+type blockingConnect struct {
+	*fakeCluster
+	uuid    string
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingConnect) Connect(ctx context.Context, f Forward) (Connection, error) {
+	if f.UUID == b.uuid {
+		close(b.entered)
+		<-b.release
+	}
+	return b.fakeCluster.Connect(ctx, f)
+}
+
+// A session whose request starts a new beam while its recorded one is still
+// being reconnected keeps the new one, and the old one is removed.
+func TestReattachLeavesASessionOnTheBeamItStarted(t *testing.T) {
+	r, _ := resumable(t)
+	bc := &blockingConnect{fakeCluster: r.cluster, uuid: "old", entered: make(chan struct{}), release: make(chan struct{})}
+	r.m.cfg.Ops = bc
+	done := make(chan bool)
+	go func() { done <- r.m.reattach(t.Context()) }()
+	<-bc.entered
+	started := r.acquire(t, claude(t, "s1", "/repo/a"))
+	close(bc.release)
+	if !<-done {
+		t.Fatal("reattach didn't finish")
+	}
+	r.m.removeLeftovers()
+	r.m.Wait()
+	_, removed := r.cluster.snapshot()
+	if r.lane("claude:s1").target != started || !slices.Equal(removed, []string{"old"}) {
+		t.Errorf("session on %s, removed %v: want it kept on the beam it started, and the old one removed",
+			r.lane("claude:s1").rec.UUID, removed)
+	}
+	for _, c := range r.cluster.conns {
+		if c.uuid == "old" && c.closes() != 1 {
+			t.Error("the old beam's forward was left open")
+		}
+	}
+}
+
+// `prism beam end` also ends the beams a daemon that can't list them yet is
+// waiting to resume, rather than answering that none is running (or ending
+// another repository's) and resuming them a tick later.
+func TestEndEndsBeamsWaitingToBeResumed(t *testing.T) {
+	r, _ := resumable(t)
+	r.cluster.listErr = errors.New("network is unreachable")
+	r.m.reattach(t.Context())
+	r.acquire(t, claude(t, "s2", "/repo/b"))
+	ended, err := r.m.End(t.Context(), "/repo/a")
+	if err != nil || len(ended) != 1 || ended[0].UUID != "old" {
+		t.Fatalf("End(/repo/a) = %+v, %v; want the beam waiting to be resumed", ended, err)
+	}
+	if r.lane("claude:s2") == nil {
+		t.Error("ended another repository's beam")
+	}
+	r.cluster.mu.Lock()
+	r.cluster.listErr = nil
+	r.cluster.mu.Unlock()
+	if !r.m.reattach(t.Context()) || r.lane("claude:s1") != nil {
+		t.Error("the ended beam was resumed")
+	}
+	r.m.removeLeftovers()
+	r.m.Wait()
+	if _, removed := r.cluster.snapshot(); !slices.Equal(removed, []string{"old"}) {
+		t.Errorf("removed %v, want the ended beam", removed)
+	}
+}
+
+// A daemon that can't list beams says so once, not every tick, and stops
+// waiting to ask about beams whose recorded expiry has passed.
+func TestReattachGivesUpOnExpiredBeams(t *testing.T) {
+	r, store := resumable(t)
+	r.cluster.listErr = errors.New("network is unreachable")
+	for range 3 {
+		if r.m.reattach(t.Context()) {
+			t.Fatal("reattach reported done without listing the beams")
+		}
+	}
+	if n := strings.Count(r.logs.String(), "can't resume"); n != 1 {
+		t.Errorf("logged the listing failure %d times, want once:\n%s", n, r.logs)
+	}
+	r.clock.advance(6 * time.Hour) // past the beam's recorded expiry
+	if !r.m.reattach(t.Context()) {
+		t.Error("reattach still waits to ask about a beam that has expired")
+	}
+	if f, _ := store.Load(); len(f.Lanes) != 0 || f.Find("old").Ended.IsZero() {
+		t.Errorf("store = %+v, want the expired beam forgotten", f)
+	}
+}
+
+// At beam_max, a request that waited to end an idle beam looks again for
+// its session's own beam, which another of its requests may have started
+// meanwhile, before ending a second one to start a third.
+func TestBeamMaxLooksAgainForTheSessionsBeam(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	r.max = 2
+	r.acquire(t, claude(t, "s1", "/repo/a"))
+	r.clock.advance(time.Minute)
+	r.acquire(t, claude(t, "s2", "/repo/b"))
+	r.clock.advance(idleToReclaim) // both idle now, s1's the longest
+	checked := make(chan struct{}, 8)
+	r.m.cfg.Max = func() int {
+		select {
+		case checked <- struct{}{}:
+		default:
+		}
+		return r.max
+	}
+	r.m.op.Lock()
+	got := make(chan *egress.Target, 1)
+	go func() {
+		target, _ := r.m.Acquire(claude(t, "s3", ""))
+		got <- target
+	}()
+	<-checked // it picks s1's beam to end under m.mu, then waits for m.op
+	// Meanwhile s1's beam goes, and another request of s3's starts its beam.
+	r.m.endLocked(r.lane("claude:s1"), "ended elsewhere")
+	if _, err := r.m.startLane(t.Context(), "claude:s3", ""); err != nil {
+		t.Fatal(err)
+	}
+	own := r.lane("claude:s3")
+	r.m.op.Unlock()
+	target := <-got
+	r.m.Wait()
+	if target != own.target || r.lane("claude:s2") == nil || r.removed() != 1 {
+		t.Errorf("got its own beam %v, s2 kept %v, removed %d: want only s1's beam ended",
+			target == own.target, r.lane("claude:s2") != nil, r.removed())
+	}
+}
+
+// A recorded beam whose record an older prism trimmed from beams.json is
+// still removed once its session has started another.
+func TestReplacedBeamWithoutARecordIsRemoved(t *testing.T) {
+	store := &memStore{f: File{Lanes: map[string]string{"claude:s1": "old"}}}
+	r := newRig(t, config.BeamRequired, store)
+	r.cluster.beams["old"] = tshwrap.Beam{ID: "old-beam", UUID: "old", Expires: r.clock.now().Add(5 * time.Hour)}
+	r.cluster.listErr = errors.New("network is unreachable")
+	r.m.reattach(t.Context())
+	r.acquire(t, claude(t, "s1", "/repo/a")) // the session starts another
+	r.cluster.mu.Lock()
+	r.cluster.listErr = nil
+	r.cluster.mu.Unlock()
+	r.m.reattach(t.Context())
+	r.m.removeLeftovers()
+	r.m.Wait()
+	if _, removed := r.cluster.snapshot(); !slices.Equal(removed, []string{"old"}) {
+		t.Errorf("removed %v, want the replaced beam", removed)
+	}
+}
+
+// A removal left pending on another cluster (by the daemon before a `prism
+// move`) waits for that cluster: this one's list not showing the beam
+// doesn't make it gone.
+func TestRemovalsWaitForTheirCluster(t *testing.T) {
+	expires := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
+	store := &memStore{f: File{Beams: []Record{
+		{UUID: "elsewhere", Proxy: "old-tenant.beams.sh:443", Expires: expires, RemovePending: true},
+		{UUID: "here", Proxy: "odd-firefly.beams.sh:443", Expires: expires, RemovePending: true},
+	}}}
+	r := newRig(t, config.BeamRequired, store)
+	r.m.removeLeftovers()
+	r.m.Wait()
+	if !store.record("elsewhere").RemovePending || store.record("here").RemovePending {
+		t.Errorf("elsewhere pending %v, here pending %v: want only this cluster's checked",
+			store.record("elsewhere").RemovePending, store.record("here").RemovePending)
 	}
 }

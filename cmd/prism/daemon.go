@@ -95,7 +95,12 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	// interface — assigning a nil *mitm.Handler would make router.New
 	// mount a proxy branch that panics on use.
 	var proxyHandler http.Handler
-	cfg, _ := config.Load()
+	// Fail closed: without the config, beam_mode would read as off and a
+	// machine set to record would send its inference unrecorded.
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
 	if cfg != nil && cfg.ClaudeForwardProxyMode {
 		configDir, err := config.Dir()
 		if err != nil {

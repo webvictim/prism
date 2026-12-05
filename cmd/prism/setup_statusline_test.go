@@ -107,3 +107,25 @@ func TestSetupStatuslineSeparatesTheLimits(t *testing.T) {
 		t.Errorf("after remove: %v", segs)
 	}
 }
+
+// A user's own account segment, anywhere, stands in for prism's: neither a
+// fresh install nor a later pass adds a second one.
+func TestSetupStatuslineKeepsTheUsersAccountSegment(t *testing.T) {
+	accounts := func(segs []any) int {
+		n := 0
+		for _, s := range segs {
+			if isAccountSegment(s) {
+				n++
+			}
+		}
+		return n
+	}
+	settings := map[string]any{"segments": []any{"account", "model"}}
+	addStatuslineSegments(settings)
+	if segs := settings["segments"].([]any); accounts(segs) != 1 || !isPrismSegment(segs[len(segs)-1]) {
+		t.Errorf("fresh = %v", segs)
+	}
+	if addStatuslineSegments(settings) {
+		t.Errorf("a second pass changed something: %v", settings["segments"])
+	}
+}

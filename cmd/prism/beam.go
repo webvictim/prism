@@ -26,7 +26,7 @@ import (
 // as if it had run there — while the agent, the code and the tools stay
 // on this machine. See internal/beam.
 func cmdBeam(args []string) error {
-	if len(args) == 0 || wantsHelp(args[:1]) {
+	if len(args) == 0 || wantsHelp(args) {
 		return printCommandHelp("beam")
 	}
 	switch args[0] {
@@ -168,6 +168,7 @@ func beamStatus(args []string) error {
 		}
 	}
 	cfg, _ := config.Load()
+	cfg = cmp.Or(cfg, &config.Config{})
 	_, loggedIn := loginUsable()
 	switch {
 	case mode == config.BeamOff && len(st.Beams) == 0:
@@ -303,7 +304,7 @@ func beamLink(args []string, w io.Writer) error {
 		}
 		return nil
 	}
-	writeBeamPR(w, mine, untagged, f)
+	writeBeamPR(w, mine, untagged)
 	return nil
 }
 
@@ -324,8 +325,8 @@ func pickWorkspace(recs []beam.Record, ws string) (mine, untagged []beam.Record)
 
 func beamSpan(r beam.Record) string {
 	end := "now"
-	if !r.Ended.IsZero() {
-		end = r.Ended.UTC().Format("15:04")
+	if e := r.End(time.Now()); !e.IsZero() {
+		end = e.UTC().Format("15:04")
 	}
 	return r.Started.UTC().Format("2006-01-02 15:04") + "–" + end + " UTC"
 }
@@ -333,7 +334,7 @@ func beamSpan(r beam.Record) string {
 // writeBeamPR writes the PR section. It states only what prism knows: which
 // beams carried the inference, and where their recordings are. The human
 // review the policy asks for is the author's to describe.
-func writeBeamPR(w io.Writer, mine, untagged []beam.Record, f *beam.File) {
+func writeBeamPR(w io.Writer, mine, untagged []beam.Record) {
 	fmt.Fprintln(w, "### AI session recordings")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "AI agents' inference for this change was recorded in Teleport Beams (sent through each beam by [prism](https://github.com/webvictim/prism)):")
@@ -344,7 +345,7 @@ func writeBeamPR(w io.Writer, mine, untagged []beam.Record, f *beam.File) {
 		fmt.Fprintln(w, "| --- | --- | --- | --- |")
 		for _, r := range recs {
 			note := ""
-			if f.Running(r.UUID) || r.Ended.IsZero() {
+			if r.End(time.Now()).IsZero() {
 				note = " (in use)"
 				pending = true
 			}

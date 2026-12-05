@@ -799,13 +799,16 @@ running the agent in the beam (only the inference needs to be there).
   anyone's inference goes. It used to be `required` (with tbot machines
   exempt and reminded on every command). **A beta machine that relied on
   that keeps it**: `keepBetaBeamMode` (cmd/prism/beam_upgrade.go, run from
-  `applyConfigEnv` on every command) saves `beam_mode required` when the
+  `applyConfigEnv` on every command but `version`, which an older daemon
+  runs to check an upgrade, and help) saves `beam_mode required` when the
   mode is unset, identity isn't tbot (the beta's own rule) and
   `beams.json` exists, which only a beta writes since 0.6.x has no beam
   code. No version is recorded anywhere, so that file is the evidence. It
   runs once per machine (marker `.beam-mode-upgrade-checked` in the config
-  directory), so a later `prism config unset beam_mode` means off, and
-  never creates the config directory. `prism setup beams` (this cluster)
+  directory, which also holds a notice nobody saw, such as the daemon's,
+  until a command whose stderr is a terminal prints it), so a later
+  `prism config unset beam_mode` means off, and never creates the config
+  directory. `prism setup beams` (this cluster)
   and `prism move` to the central tenant are the two switches, and both write
   `beam_mode required`; a move to any other cluster keeps the mode. In
   `required` a request no beam can be had for is *refused*, never sent
@@ -836,7 +839,13 @@ running the agent in the beam (only the inference needs to be there).
     MCP servers, the reason to move), the models cache rewritten from the new cluster's
     list (it records no cluster, so probes and Codex would keep the old
     one's), the skill kept current, and the daemon restarted on its port
-    once `Status.Busy` is zero (at most 5 minutes).
+    once `Status.Busy` is zero (at most 5 minutes), after it ends its
+    beams when the cluster changes: the next daemon can't find them on
+    the new cluster. The `prism down` in between runs with tsh aimed at
+    the old cluster, so it removes what the old daemon couldn't, and a
+    removal still pending afterwards waits for its own cluster
+    (`finishRemovals` skips a record whose `proxy` names another), rather
+    than being cleared because the new cluster's list lacks it.
   - **Left alone**: the old cluster's bot, role and token and the tbot
     directory, so restoring the backup goes back. The afterword names the
     `tctl bots rm` for later, and any `*_test_model` the new cluster
@@ -861,7 +870,9 @@ running the agent in the beam (only the inference needs to be there).
   everything. The lifecycle checks (idle end, idle-at-rotation, lose,
   login warning) therefore ask "is this the manual beam" (`rec.Key ==
   manualLane`), not "is the mode off": otherwise a `--beam` session's
-  beam would never idle out. Like `beam_mode off`, `--no-beam` is
+  beam would never idle out. Idle end and idle-at-rotation spare the
+  manual beam only while the mode is off (`leftToOwner`): in any other
+  mode nothing sends it traffic. Like `beam_mode off`, `--no-beam` is
   README-only for power users and never suggested by a refusal, fix line
   or the skill.
 - **`--beam` launches share a beam per repository.** Each `claude -p`
@@ -931,14 +942,22 @@ running the agent in the beam (only the inference needs to be there).
   2026-11-22). `beam_auto_login` drops `--browser=none` instead and holds
   the request — for an identity provider that signs in without a prompt;
   at most one attempt per 5 min, so an abandoned login can't open a tab
-  per request.
+  per request. A session arriving during one waits for it.
 - **Lifecycle per lane**: **rotate** (11h beams; the successor starts
   `RotateBefore` = 10m ahead, the old one is removed once drained, unless
   the lane is idle ≥30m, when it is just ended); **idle end** after
   `IdleEnd` = 2h unused (which also triggers the summary — but removing
   needs a login, so a beam idled out after the login lapsed is only
   summarised when it expires); **lose** (vanished or expired); **reattach**
-  every lane in `beams.json` `lanes` after a daemon restart.
+  every lane in `beams.json` `lanes` after a daemon restart, retried each
+  tick while the cluster can't be listed, the lanes kept recorded
+  meanwhile (`resume`) and the failure logged once; one whose recorded
+  expiry has passed is forgotten without asking. One that exists but
+  can't be reconnected, or whose session started another beam meanwhile,
+  is marked `remove_pending` and not resumed. `prism beam end` ends those
+  waiting too.
+  Whatever a new beam replaces in its lane is ended (`activate`), so two
+  starts racing for one lane never leave a beam running unused.
 - **Warnings**: one desktop notification (`notify.go`: osascript /
   notify-send; none in a VM) per outage, and one per login expiry when it
   lands before a busy beam's replacement.
@@ -986,17 +1005,22 @@ running the agent in the beam (only the inference needs to be there).
 - **`isTerminal` excludes the null device**, which is a character device
   too: a child started with no stdin (exec, launchd, `</dev/null`) used
   to count as a terminal, so `prism move` and friends prompted it and ran
-  an interactive `tsh login` on it. Found by `TestMove`.
+  an interactive `tsh login` on it. Found by `TestMove`. On Windows,
+  where every console handle has file id zero and so matches NUL, it asks
+  `GetConsoleMode` instead (proc_windows.go).
 - **Zero-effort upgrades.** The launchers run `keepSkillCurrent` (the
   `prism setup skill` install, quietly: missing → installed, a stale
   prism copy → updated, a file without the marker → untouched) whenever
   recording is on, unless `skill_auto` is false, which `prism setup skill
-  --remove` sets so a removal sticks. `restartIfOutdated` restarts a daemon
-  whose `Status.Version` differs from the CLI's, keeping its port, **only
-  when `Status.Busy` (the Switch's in-flight count, every route) is
-  zero** and only on an interactive launch: a restart cuts every stream,
-  the user's own prism-hosted sessions included. A v0.4 daemon has no
-  `/_prism/beam`, so the first upgrade still needs `prism down && prism up`.
+  --remove` sets so a removal sticks (`prism setup beams` honours it too).
+  `restartIfOutdated` restarts a daemon whose `Status.Version` is an older
+  release than the CLI's (`daemonOutdated`, semver order; a build that
+  isn't a release, such as `git describe`'s, never counts), keeping its
+  port, **only when `Status.Busy` (the Switch's in-flight count, every
+  route) is zero** and only on an interactive launch: a restart cuts every stream,
+  the user's own prism-hosted sessions included. No v0.x daemon has
+  `/_prism/beam`, so the first upgrade still needs `prism down && prism up`,
+  unless a v0.6 service's binary watch restarts it.
 - `/_prism/beam/*` POSTs require `X-Prism-Control`, which a web page can't
   send cross-origin without a preflight prism never answers — beams are
   billed to their owner.
@@ -1552,6 +1576,11 @@ exits 0, never 1: either manager would restart a failure forever
 also succeeds for a job that is loaded and not running, and `prism up`
 and the launchers don't treat an active service as a session unless the
 state file exists.
+
+A `config.json` that doesn't parse is the opposite case, on purpose: the
+daemon exits 1 with the parse error, and the manager retries until the
+file is fixed. Running on without it would mean `beam_mode` off, and
+inference sent unrecorded on a machine set to record.
 
 ### Service definitions record a path that survives upgrades
 

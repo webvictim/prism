@@ -69,12 +69,3 @@ func checkBeamOverride(override, command string) error {
 	return fmt.Errorf("%s works only with `prism %s`: it rides on a header prism adds to that tool's requests, "+
 		"and `prism %s` can't add one", flag, strings.Join(beamOverrideTools, "` and `prism "), command)
 }
-
-// claudeBeamHeaderLine is the ANTHROPIC_CUSTOM_HEADERS line for the
-// override, or "".
-func beamHeaderLine(override string) string {
-	if override == "" {
-		return ""
-	}
-	return egress.BeamHeader + ": " + override
-}

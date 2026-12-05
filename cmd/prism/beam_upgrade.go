@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/webvictim/prism/internal/beam"
 	"github.com/webvictim/prism/internal/config"
@@ -31,8 +32,11 @@ const betaBeamModeMarker = ".beam-mode-upgrade-checked"
 // it has, so a later `prism config unset beam_mode` means the default, off,
 // rather than bringing the beta's mode back. Every failure leaves things
 // as they were: this never stops a command.
+//
+// A nil notice means nobody would read it, as for the daemon: the marker
+// then records it as pending, for the next command with someone to see it.
 func keepBetaBeamMode(cfg *config.Config, notice io.Writer) {
-	if cfg == nil || cfg.BeamMode != "" {
+	if cfg == nil {
 		return
 	}
 	dir, err := config.Dir()
@@ -40,7 +44,15 @@ func keepBetaBeamMode(cfg *config.Config, notice io.Writer) {
 		return
 	}
 	marker := filepath.Join(dir, betaBeamModeMarker)
-	if _, err := os.Stat(marker); err == nil {
+	if b, err := os.ReadFile(marker); err == nil {
+		// Once: printed only after the marker stops saying it's pending.
+		if m := string(b); notice != nil && strings.HasSuffix(m, betaNoticePending) &&
+			os.WriteFile(marker, []byte(strings.TrimSuffix(m, betaNoticePending)), 0o600) == nil {
+			fmt.Fprint(notice, betaNotice)
+		}
+		return
+	}
+	if cfg.BeamMode != "" {
 		return
 	}
 	p, err := beam.Path()
@@ -60,11 +72,20 @@ func keepBetaBeamMode(cfg *config.Config, notice io.Writer) {
 	// config yet has nothing to upgrade, and shouldn't have the directory
 	// created by a command that only reads.
 	if _, err := os.Stat(dir); err == nil {
-		_ = os.WriteFile(marker, []byte("checked by prism "+version+"\n"), 0o600)
+		body := "checked by prism " + version + "\n"
+		if beta && notice == nil {
+			body += betaNoticePending
+		}
+		_ = os.WriteFile(marker, []byte(body), 0o600)
 	}
-	if !beta {
-		return
+	if beta && notice != nil {
+		fmt.Fprint(notice, betaNotice)
 	}
-	fmt.Fprintln(notice, "prism: recording in Beams is now opt-in, and this machine was recording under a 1.0 beta,")
-	fmt.Fprintln(notice, "prism: so its choice is now saved in the config: beam_mode required. Nothing else changes.")
 }
+
+const (
+	betaNotice = "prism: recording in Beams is now opt-in, and this machine was recording under a 1.0 beta,\n" +
+		"prism: so its choice is now saved in the config: beam_mode required. Nothing else changes.\n"
+	// betaNoticePending, in the marker, is a notice nobody has seen yet.
+	betaNoticePending = "notice pending\n"
+)

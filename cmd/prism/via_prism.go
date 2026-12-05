@@ -298,6 +298,9 @@ func chatThinksAt(port int, body []byte) (bool, error) {
 		return false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	setProbeHeaders(req, "thinking-probe")
+	// Off the beam, as the route probe is.
+	req.Header.Set(egress.InternalHeader, "1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return false, err

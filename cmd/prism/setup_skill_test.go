@@ -139,6 +139,10 @@ func TestKeepSkillCurrent(t *testing.T) {
 }
 
 func TestRestartIfOutdatedLeavesCurrentOrBusyDaemons(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	defer func(v string) { version = v }(version)
+	version = "v1.0.0" // a release, or no daemon counts as older
 	for _, st := range []beam.Status{
 		{Version: version},           // same build
 		{},                           // too old to say
@@ -146,6 +150,66 @@ func TestRestartIfOutdatedLeavesCurrentOrBusyDaemons(t *testing.T) {
 	} {
 		if restarted, err := restartIfOutdated(st); restarted || err != nil {
 			t.Errorf("restartIfOutdated(%+v) = %v, %v; want left alone", st, restarted, err)
+		}
+	}
+}
+
+// A launch restarts the daemon only into a newer release. A Homebrew prism
+// and a `make` build used one after the other restarted it on every launch,
+// each time rewriting the service definition, sometimes to the older one.
+func TestDaemonOutdated(t *testing.T) {
+	for _, c := range []struct {
+		daemon, cli string
+		want        bool
+	}{
+		{"v0.6.3", "v1.0.0-rc.2", true},
+		{"v1.0.0-rc.2", "v1.0.0", true},
+		{"v1.0.0-beta.2", "v1.0.0-rc.1", true},
+		{"v1.0.0-rc.2", "v1.0.0-rc.10", true},
+		{"0.6.3", "v0.6.4", true}, // Homebrew's version has no v
+		{"v1.9.0", "v1.10.0", true},
+		{"v1.0.0", "v1.0.0", false},
+		{"1.0.0", "v1.0.0", false},
+		{"v1.0.0", "v1.0.0-rc.2", false}, // the daemon is newer
+		{"v1.10.0", "v1.9.0", false},
+		{"v0.9.0", "v1.0.0-rc.2-3-gabcdef", false}, // not releases: git describe,
+		{"v0.9.0", "v1.0.0-dirty", false},
+		{"v0.9.0", "822b521", false},
+		{"v0.9.0", "dev", false},
+		{"v1.0.0-rc.2-3-gabcdef", "v1.0.0", false},
+		{"dev", "v1.0.0", false},
+		{"", "v1.0.0", false}, // a daemon too old to say
+	} {
+		if got := daemonOutdated(c.daemon, c.cli); got != c.want {
+			t.Errorf("daemonOutdated(%q, %q) = %v, want %v", c.daemon, c.cli, got, c.want)
+		}
+	}
+}
+
+// `prism setup beams` installs the skill, unless `prism setup skill
+// --remove` said not to.
+func TestSetupBeamsKeepsARemovedSkillRemoved(t *testing.T) {
+	e := newStatusTestEnv(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	e.stub(t, "tsh", `case "$*" in
+*"beams ls"*) echo '[]' ;;
+*) echo '{"active":{"profile_url":"https://example.teleport.sh:443","username":"alice","cluster":"example.teleport.sh","valid_until":"2099-01-01T00:00:00Z"}}' ;;
+esac
+`)
+	off := false
+	if err := config.Save(&config.Config{Proxy: statusTestProxy, SkillAuto: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if err := setupBeams(nil); err != nil {
+		t.Fatal(err)
+	}
+	if saved, _ := config.Load(); saved.Beam() != config.BeamRequired {
+		t.Fatalf("beam_mode = %q", saved.BeamMode)
+	}
+	dirs, _ := skillDirs()
+	for _, d := range dirs {
+		if _, err := os.Stat(filepath.Join(d, skillName, "SKILL.md")); err == nil {
+			t.Errorf("reinstalled in %s after the user removed it", d)
 		}
 	}
 }

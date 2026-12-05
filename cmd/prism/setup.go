@@ -32,6 +32,10 @@ func cmdSetup(args []string) error {
 	}
 	for _, t := range setupTools {
 		if t.name == args[0] {
+			if wantsHelp(args[1:]) {
+				// A bare `help` isn't a flag, so the tool would act.
+				return t.run([]string{"--help"})
+			}
 			return t.run(args[1:])
 		}
 	}

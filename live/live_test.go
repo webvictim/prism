@@ -134,9 +134,11 @@ func (e *env) must(args ...string) string {
 	return out
 }
 
-// cleanup stops the daemon and removes every beam the test saw, so a
-// failed run leaves nothing billing its owner.
+// cleanup ends the daemon's beams, including any a failed test never read
+// the status of, stops the daemon, and removes every beam the test saw,
+// so a failed run leaves nothing billing its owner.
 func (e *env) cleanup() {
+	_, _, _ = e.prism("beam", "end", "--all")
 	_, _, _ = e.prism("down")
 	for uuid := range e.seen {
 		cmd := exec.Command("tsh", "--proxy="+e.proxy, "beams", "rm", uuid)

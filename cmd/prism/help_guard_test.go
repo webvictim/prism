@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,5 +58,34 @@ func TestInstallHelpWritesNothing(t *testing.T) {
 		if _, err := os.Stat(definition); err == nil {
 			t.Errorf("asking for help installed %s", definition)
 		}
+	}
+}
+
+// A bare `help` after a command is a request for help too. `prism beam
+// end help` ended this repository's beams, `prism setup beams help`
+// switched recording on and `prism login help` ran `tsh login help`.
+func TestHelpWordAfterACommandDoesNothing(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", dir) // no tsh to run
+	for _, c := range []struct {
+		run  func([]string) error
+		args []string
+	}{
+		{cmdBeam, []string{"end", "help"}},
+		{cmdBeam, []string{"start", "help"}},
+		{cmdBeam, []string{"test", "help"}},
+		{cmdSetup, []string{"beams", "help"}},
+		{cmdLogin, []string{"help"}},
+		{cmdLogin, []string{"--help"}},
+		{cmdMove, []string{"help"}},
+	} {
+		if err := c.run(c.args); err != nil && !errors.Is(err, flag.ErrHelp) {
+			t.Errorf("%v: %v, want help", c.args, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "prism", "config.json")); err == nil {
+		t.Error("asking for help wrote the config")
 	}
 }

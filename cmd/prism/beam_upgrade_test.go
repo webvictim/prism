@@ -101,3 +101,40 @@ func TestKeepBetaBeamModeRunsOnce(t *testing.T) {
 		t.Errorf("unset beam_mode came back as %q", saved.BeamMode)
 	}
 }
+
+// An older daemon checks an upgrade by running `<new binary> version`, with
+// its output discarded, so that must change nothing. The daemon itself does
+// apply it, where nobody reads the notice either: the next command with a
+// reader shows it, once.
+func TestKeepBetaBeamModeNoticeReachesSomeone(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", base)
+	t.Setenv("HOME", base)
+	dir, _ := config.Dir()
+	if err := config.Save(&config.Config{Identity: "tsh"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "beams.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer func(args []string) { os.Args = args }(os.Args)
+	os.Args = []string{"prism", "version"}
+	applyConfigEnv()
+	if saved, _ := config.Load(); saved.BeamMode != "" {
+		t.Fatalf("`prism version` saved beam_mode %q", saved.BeamMode)
+	}
+
+	cfg, _ := config.Load()
+	keepBetaBeamMode(cfg, nil) // the daemon
+	if saved, _ := config.Load(); saved.BeamMode != "required" {
+		t.Fatalf("the daemon didn't keep the beta's mode: %q", saved.BeamMode)
+	}
+	for i, want := range []bool{true, false} {
+		var notice bytes.Buffer
+		cfg, _ := config.Load()
+		keepBetaBeamMode(cfg, &notice)
+		if got := strings.Contains(notice.String(), "beam_mode required"); got != want {
+			t.Errorf("command %d after the daemon: notice %q, want one: %v", i+1, notice.String(), want)
+		}
+	}
+}

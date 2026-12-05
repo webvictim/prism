@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/webvictim/prism/internal/beam"
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/state"
 )
@@ -235,6 +237,20 @@ func TestWaitForInferenceStopsOnRefusedModel(t *testing.T) {
 		}
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("model %q: took %s, waiting on a refusal that never clears", model, d)
+		}
+	}
+}
+
+// With beam_auto_login the daemon logs in by itself when a beam needs it,
+// so a lapsed login isn't a failure.
+func TestCheckBeamWithAutoLoginAndNoLogin(t *testing.T) {
+	newStatusTestEnv(t) // no tsh, so no login
+	beamDaemon(t, beam.Status{Mode: config.BeamRequired})
+	for _, mode := range []string{config.BeamRequired, config.BeamPreferred} {
+		r := &report{out: io.Discard}
+		checkBeam(r, &config.Config{BeamMode: mode, BeamAutoLogin: true})
+		if r.count(statusFail)+r.count(statusWarn) > 0 {
+			t.Errorf("mode %s: %+v, want no complaint", mode, r.checks)
 		}
 	}
 }

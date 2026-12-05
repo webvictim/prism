@@ -71,8 +71,11 @@ func setupBeams(args []string) error {
 	if cfg.BeamAutoLogin {
 		fmt.Fprintln(os.Stderr, "prism:       beam_auto_login=true — when a login is needed, prism runs it and holds the request")
 	}
-	if err := setupSkill(nil); err != nil {
-		fmt.Fprintf(os.Stderr, "prism: warning: couldn't install the prism-beams skill: %v (`prism setup skill` retries)\n", err)
+	// Not after `prism setup skill --remove`.
+	if cfg.SkillAutoEnabled() {
+		if err := setupSkill(nil); err != nil {
+			fmt.Fprintf(os.Stderr, "prism: warning: couldn't install the prism-beams skill: %v (`prism setup skill` retries)\n", err)
+		}
 	}
 
 	fmt.Fprintln(os.Stderr, `

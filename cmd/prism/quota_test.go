@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -611,5 +612,27 @@ func TestConfiguredLimitMarksTheAssumedInputLimit(t *testing.T) {
 	printQuotaSection(&buf, &config.Config{Proxy: proxy, QuotaLimits: "openai=5M"}, now)
 	if out := buf.String(); !strings.Contains(out, "/ 35.0M*)") || !strings.Contains(out, "* assumed") {
 		t.Errorf("the assumed input limit isn't marked:\n%s", out)
+	}
+}
+
+// model_discovery=false switches the apps listing off, and the daemon
+// reads the quota every 2 minutes: the read must not list the cluster
+// instead of the cache it may not use.
+func TestQuotaAppsListsNothingWithDiscoveryOff(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell fixtures")
+	}
+	bin := t.TempDir()
+	log := fakeTsh(t, bin, true, true)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	prev := tshwrap.Proxy()
+	tshwrap.SetProxy("cluster.example.com:443")
+	t.Cleanup(func() { tshwrap.SetProxy(prev) })
+	off := false
+	apps, err := quotaApps(&config.Config{ModelDiscovery: &off})
+	calls, _ := os.ReadFile(log)
+	if err != nil || len(apps) != 0 || len(calls) != 0 {
+		t.Errorf("apps %v, err %v, tsh calls:\n%s", apps, err, calls)
 	}
 }

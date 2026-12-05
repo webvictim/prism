@@ -130,3 +130,24 @@ func TestDaemonOutsideItsServiceLogsToItsLogFile(t *testing.T) {
 		t.Errorf("daemon log %s has no startup line (err %v): %q", logfile.CurrentPath(logDir), err, b)
 	}
 }
+
+// A config.json that doesn't parse, such as a hand edit's trailing comma,
+// stops the daemon: running on without it would mean beam_mode off, and a
+// machine set to record would send its inference unrecorded.
+func TestDaemonRefusesAConfigThatDoesNotParse(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if err := os.MkdirAll(filepath.Join(cfg, "prism"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "prism", "config.json"), []byte(`{"beam_mode":"required",}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A session the daemon would otherwise give up on later, for want of
+	// a tbot directory.
+	s := &state.State{LocalPort: 1, AnthropicPort: 2, OpenAIPort: 3, IdentitySource: state.IdentitySourceTbot}
+	if err := runDaemon(s, log.New(io.Discard, "", 0)); err == nil || !strings.Contains(err.Error(), "config.json") {
+		t.Errorf("runDaemon with a config that doesn't parse = %v, want the parse error", err)
+	}
+}

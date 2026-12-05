@@ -60,6 +60,11 @@ func TestBeamOverrideReachesBothTools(t *testing.T) {
 	if env := withClaudeHeader([]string{"A=1"}, egress.BeamHeader, ""); !slices.Equal(env, []string{"A=1"}) {
 		t.Errorf("no override must add nothing: %q", env)
 	}
+	// A launch from inside a `prism --no-beam claude` session inherits its
+	// headers; without a flag of its own, the parent's override goes.
+	if env := withClaudeHeader(env, egress.BeamHeader, ""); !slices.Contains(env, "ANTHROPIC_CUSTOM_HEADERS=X-Mine: yes\nX-Prism-Workspace: /repo") {
+		t.Errorf("a nested launch kept the parent's override: %q", env)
+	}
 	got := codexProviderOverrideWith(7331, "/repo", egress.BeamRequired)
 	if !strings.Contains(got, `http_headers={"X-Prism-Workspace"="/repo","X-Prism-Beam"="required"}`) {
 		t.Errorf("codex: %s", got)

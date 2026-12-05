@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/webvictim/prism/internal/beam"
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/logfile"
 	"github.com/webvictim/prism/internal/state"
@@ -507,4 +508,32 @@ func notReadyReport(mod func(*statusReport)) statusReport {
 	}
 	mod(&r)
 	return r
+}
+
+// beamDaemon is a daemon, recorded in the state file, whose beam status
+// is st.
+func beamDaemon(tb testing.TB, st beam.Status) {
+	tb.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(st)
+	}))
+	tb.Cleanup(srv.Close)
+	saveState(tb, state.State{LocalPort: srv.Listener.Addr().(*net.TCPAddr).Port})
+}
+
+// With beam_mode off, a beam started by hand (`prism beam start`) records
+// everything, and status has to say so rather than "isn't recorded".
+func TestStatusBeamLineAsksTheDaemonInOffMode(t *testing.T) {
+	newStatusTestEnv(t)
+	manual := beam.LaneStatus{Beam: beam.Record{Alias: "steady-sector", Key: "manual", Requests: 3}}
+	session := beam.LaneStatus{Beam: beam.Record{Alias: "one-session", Key: "claude:s1", Requests: 5}}
+	beamDaemon(t, beam.Status{Mode: config.BeamOff, Active: true, Beam: &session.Beam, Beams: []beam.LaneStatus{session, manual}})
+	if line, ok := statusBeamLine(0); !ok || !strings.Contains(line, "recording in steady-sector") {
+		t.Errorf("statusBeamLine = %q, %v; want the beam that is recording", line, ok)
+	}
+	// A `prism --beam` session's beam records that session, nothing else.
+	beamDaemon(t, beam.Status{Mode: config.BeamOff, Active: true, Beam: &session.Beam, Beams: []beam.LaneStatus{session}})
+	if line, _ := statusBeamLine(0); !strings.HasPrefix(line, "off") {
+		t.Errorf("statusBeamLine = %q; want off, since only one session is recorded", line)
+	}
 }

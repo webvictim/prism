@@ -76,8 +76,12 @@ var liveQuotaDeps = quotaDeps{status: tshwrap.StatusJSON, tctl: captureTctlQuiet
 // quotaApps is the apps listing the limits are read from: the daemon's
 // model cache when there is one, which is refreshed hourly and limits
 // rarely change; else a listing now (tbot identity, then a live login —
-// clusterAppsFrom never starts a login), written back to the cache.
+// clusterAppsFrom never starts a login), written back to the cache. With
+// model_discovery off there is neither, and the default limits apply.
 func quotaApps(cfg *config.Config) ([]tshwrap.App, error) {
+	if !cfg.ModelDiscoveryEnabled() {
+		return nil, nil
+	}
 	if apps, err := cachedApps(cfg); err == nil && len(apps) > 0 {
 		return apps, nil
 	}
@@ -85,9 +89,7 @@ func quotaApps(cfg *config.Config) ([]tshwrap.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.ModelDiscoveryEnabled() {
-		_ = saveModelsCache(apps, listedAs, time.Now())
-	}
+	_ = saveModelsCache(apps, listedAs, time.Now())
 	return apps, nil
 }
 

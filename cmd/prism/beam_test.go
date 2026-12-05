@@ -17,7 +17,7 @@ func TestWriteBeamPR(t *testing.T) {
 			Started: start.Add(9 * time.Minute), Requests: 4},
 	}
 	var b strings.Builder
-	writeBeamPR(&b, recs, nil, &beam.File{Lanes: map[string]string{"claude:s": "u-2"}})
+	writeBeamPR(&b, recs, nil)
 	out := b.String()
 	for _, want := range []string{
 		"### AI session recordings",
@@ -51,7 +51,7 @@ func TestPickWorkspace(t *testing.T) {
 		t.Errorf("untagged = %+v, want only the shared beam that carried requests", untagged)
 	}
 	var b strings.Builder
-	writeBeamPR(&b, mine, untagged, &beam.File{})
+	writeBeamPR(&b, mine, untagged)
 	if out := b.String(); strings.Contains(out, "/repo/b") || !strings.Contains(out, "couldn't attribute") {
 		t.Errorf("PR section:\n%s", out)
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/tshwrap"
@@ -18,7 +19,15 @@ func applyConfigEnv() {
 		fmt.Fprintf(os.Stderr, "prism: warning: read config: %v\n", err)
 		return
 	}
-	keepBetaBeamMode(cfg, os.Stderr)
+	// Not for `version`, which an older daemon runs to check an upgrade, or
+	// help. The notice waits for someone to read it.
+	if args := os.Args[1:]; len(args) > 0 && !slices.Contains([]string{"version", "--version", "-v"}, args[0]) && !wantsHelp(args) {
+		var notice io.Writer
+		if isTerminal(os.Stderr) {
+			notice = os.Stderr
+		}
+		keepBetaBeamMode(cfg, notice)
+	}
 	if cfg.Proxy != "" && os.Getenv("TELEPORT_PROXY") == "" {
 		_ = os.Setenv("TELEPORT_PROXY", cfg.Proxy)
 	}

@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/webvictim/prism/internal/beam"
@@ -23,6 +25,10 @@ import (
 // sessions in Beams needs the user's own login even when tbot carries the
 // tunnels; this is the one command to remember when prism says so.
 func cmdLogin(args []string) error {
+	// Arguments that aren't flags go to `tsh login`, a bare `help` included.
+	if wantsHelp(args) {
+		return printCommandHelp("login")
+	}
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	ttl := fs.Int("ttl", tshwrap.LoginTTLMinutes, "minutes the login should last (your roles cap it: Teleport shortens a longer request rather than refusing it)")
 	if err := fs.Parse(args); err != nil {
@@ -155,7 +161,7 @@ func prepareBeamForLaunch(tool, override string) error {
 // stream included. Otherwise it says so and leaves it be; the next launch
 // tries again. It keeps the router's port, which running agents point at.
 func restartIfOutdated(st beam.Status) (bool, error) {
-	if st.Version == "" || st.Version == version {
+	if !daemonOutdated(st.Version, version) {
 		return false, nil
 	}
 	if st.Busy > 0 {
@@ -189,4 +195,44 @@ func withoutStdout(f func() error) error {
 	os.Stdout = null
 	defer func() { os.Stdout = orig }()
 	return f()
+}
+
+// releaseVersion is a release's tag, v1.2.3 or a pre-release such as
+// v1.0.0-rc.2; Homebrew's builds drop the v. A `git describe` build adds
+// hyphens (v1.0.0-rc.2-3-gabcdef) or -dirty, and isn't one.
+var releaseVersion = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$`)
+
+// daemonOutdated reports whether the daemon runs an older release than
+// this prism, in semver order. A build that isn't a release is never
+// older or newer: restarting into it could as well be a downgrade.
+func daemonOutdated(daemon, cli string) bool {
+	for _, v := range []string{daemon, cli} {
+		if !releaseVersion.MatchString(v) || strings.HasSuffix(v, "-dirty") {
+			return false
+		}
+	}
+	if versionTriple(daemon) != versionTriple(cli) {
+		return versionLess(daemon, cli)
+	}
+	_, a, _ := strings.Cut(daemon, "-")
+	_, b, _ := strings.Cut(cli, "-")
+	if a == "" || b == "" {
+		return a != "" && b == "" // a pre-release precedes its release
+	}
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(x) && i < len(y); i++ {
+		if x[i] == y[i] {
+			continue
+		}
+		n, errX := strconv.Atoi(x[i])
+		m, errY := strconv.Atoi(y[i])
+		switch {
+		case errX == nil && errY == nil:
+			return n < m
+		case errX == nil || errY == nil:
+			return errX == nil // numbers sort before words
+		}
+		return x[i] < y[i]
+	}
+	return len(x) < len(y)
 }

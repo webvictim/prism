@@ -26,7 +26,8 @@ a minute, most of it the sign-in and a test beam.
 5. **Switches prism over**: your own login instead of tbot, and every
    session recorded in Beams. Your old config is backed up first.
 6. **Restarts prism** on the same port, once nothing is in flight, so
-   anything pointed at prism keeps working. Agent sessions running
+   anything pointed at prism keeps working. The beams it was running on
+   your old cluster are ended first. Agent sessions running
    through prism lose their connection, so pick a quiet moment.
 7. **Checks the restarted prism** is recording.
 
@@ -63,7 +64,7 @@ prism move <central tenant> --dry-run
 The move prints the exact command, which puts the old config back:
 
 ```bash
-cp ~/.config/prism/config.json.bak ~/.config/prism/config.json && prism down && prism up
+prism beam end --all; cp ~/.config/prism/config.json.bak ~/.config/prism/config.json && prism down && prism up
 ```
 
 Your old cluster's bot and the local tbot directory are left as they

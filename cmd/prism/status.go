@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,18 +116,30 @@ func cmdStatus(args []string) error {
 func statusBeamLine(port int) (string, bool) {
 	cfg, _ := config.Load()
 	mode := cfg.Beam()
-	if mode == config.BeamOff {
-		return "off — inference isn't recorded in Beams (`prism setup beams` to record it)", true
-	}
-	_, loggedIn := loginUsable()
+	// The daemon first: in off mode, `prism beam start` may have a beam
+	// recording everything.
 	b, _, err := beamRequest(http.MethodGet, "", 3*time.Second)
 	var st beam.Status
+	if err == nil {
+		err = json.Unmarshal(b, &st)
+	}
+	if err == nil && mode == config.BeamOff {
+		// Only the manual beam records everything in off mode; a `prism
+		// --beam` session's beam records that session alone.
+		st.Beam = nil
+		if i := slices.IndexFunc(st.Beams, func(l beam.LaneStatus) bool { return l.Beam.Key == "manual" }); i >= 0 {
+			st.Beam = &st.Beams[i].Beam
+		}
+	}
 	switch {
-	case err != nil || json.Unmarshal(b, &st) != nil:
-		return fmt.Sprintf("mode %s; daemon status unavailable", mode), false
-	case st.Active && st.Beam != nil:
+	case err == nil && st.Active && st.Beam != nil:
 		return fmt.Sprintf("recording in %s (mode %s, %d requests)", st.Beam.Alias, mode, st.Beam.Requests), true
-	case !loggedIn && !cfg.BeamAutoLogin:
+	case mode == config.BeamOff:
+		return "off — inference isn't recorded in Beams (`prism setup beams` to record it)", true
+	case err != nil:
+		return fmt.Sprintf("mode %s; daemon status unavailable", mode), false
+	}
+	if _, loggedIn := loginUsable(); !loggedIn && !cfg.BeamAutoLogin {
 		if mode == config.BeamRequired {
 			return "no Teleport login, so no beam: inference is refused until `prism login`", false
 		}

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/webvictim/prism/internal/config"
+	"github.com/webvictim/prism/internal/egress"
 	"github.com/webvictim/prism/internal/jsonc"
 )
 
@@ -222,6 +223,11 @@ func TestProbeChatThinking(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
 			t.Errorf("probe went to %s", r.URL.Path)
+		}
+		// Setup's own requests: without these, required mode with a lapsed
+		// login refuses every level with a 400, saved as "doesn't think".
+		if r.Header.Get(egress.InternalHeader) == "" || r.Header.Get(egress.NoStartHeader) == "" {
+			t.Errorf("probe headers: %v", r.Header)
 		}
 		var body struct {
 			Model  string `json:"model"`

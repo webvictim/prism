@@ -292,7 +292,7 @@ func BenchmarkStatusJSON(b *testing.B) {
 	}
 }
 
-// statusJSONKeys is schema 2, the same keys as schema 1. Removing or renaming a key bumps the schema.
+// statusJSONKeys is schema 1. Removing or renaming a key bumps the schema.
 var statusJSONKeys = []string{
 	"apps", "apps.anthropic", "apps.anthropic.healthy", "apps.openai", "apps.openai.healthy",
 	"daemon", "daemon.managed_by", "daemon.pid", "daemon.running",
@@ -487,7 +487,7 @@ func runStatusJSON(t *testing.T) (statusReport, string) {
 		t.Fatalf("output is not one JSON object: %v\n%s", err, out)
 	}
 	if got := flattenKeys("", raw); !slices.Equal(got, statusJSONKeys) {
-		t.Errorf("keys differ from schema 2\n got: %v\nwant: %v", got, statusJSONKeys)
+		t.Errorf("keys differ from schema 1\n got: %v\nwant: %v", got, statusJSONKeys)
 	}
 	var r statusReport
 	if err := json.Unmarshal([]byte(out), &r); err != nil {

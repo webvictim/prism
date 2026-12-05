@@ -19,9 +19,11 @@ import (
 )
 
 // statusSchema goes up only when a field is removed or changes meaning.
-// 2 (prism 1.0): a quota's output_tokens and input_tokens can be null,
-// when the limits could be read but the usage couldn't.
-const statusSchema = 2
+// prism 1.0 made a quota's output_tokens and input_tokens nullable (the
+// limits read without the usage) and left it at 1, by decision: only a
+// script reading those two fields on a login without editor would see
+// it, and a bump would turn away every caller that checks for 1.
+const statusSchema = 1
 
 // The router is local and its health handler does no I/O, so a slower
 // answer is as good as none.

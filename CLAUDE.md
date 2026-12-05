@@ -2072,9 +2072,10 @@ Other tools parse it to decide whether to start work, and run it before
 every batch, so keep it cheap. Adding a field is fine. Removing one or
 changing what it means bumps `schema`. Every key is printed on every
 run (`null` when unknown), and `prism status` without the flag doesn't
-change. Schema 2 (1.0): a quota's `output_tokens` and `input_tokens`
-became nullable, for limits read without usage; 0.6.x always gave
-numbers.
+change. 1.0 made a quota's `output_tokens` and `input_tokens`
+nullable, for limits read without usage, and kept schema 1 by decision
+(2026-12-05): only a script reading those two fields on a login without
+`editor` would notice, and a bump would turn away callers checking for 1.
 
 ### `--help` must never act
 

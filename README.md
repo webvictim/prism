@@ -972,7 +972,7 @@ in tsh mode:
 
 ```json
 {
-  "schema": 2,
+  "schema": 1,
   "version": "1.0.0",
   "ready": true,
   "reason": null,
@@ -1004,9 +1004,9 @@ in tsh mode:
   [The tenant's token quota](#the-tenants-token-quota).
 - Anything prism can't tell is `null`, and no key is ever left out.
   `schema` goes up only when a field is removed or changes meaning, so
-  ignore keys you don't know. Schema 2 (prism 1.0) changed one meaning:
-  a quota's `output_tokens` and `input_tokens` can be `null`, where
-  schema 1 always gave numbers.
+  ignore keys you don't know. Since prism 1.0 a quota's `output_tokens`
+  and `input_tokens` can be `null`, when the limits could be read but
+  the usage couldn't.
 
 ---
 

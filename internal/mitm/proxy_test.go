@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -647,5 +648,27 @@ func TestErrorHandlersClientCancel(t *testing.T) {
 				t.Errorf("log line should report the upstream failure: %q", got)
 			}
 		})
+	}
+}
+
+// Requests the forward proxy passes to the real api.anthropic.com keep
+// the client's own headers but lose prism's: X-Prism-Workspace is a local
+// repository path.
+func TestUpstreamDropsPrismHeaders(t *testing.T) {
+	h := &Handler{}
+	in := httptest.NewRequest(http.MethodGet, "https://api.anthropic.com/api/oauth/profile", nil)
+	in.Header.Set("X-Prism-Workspace", "/Users/me/secret-repo")
+	in.Header.Set("x-prism-beam", "off")
+	in.Header.Set("Authorization", "Bearer real-token")
+	in.Header.Set("Anthropic-Beta", "oauth-2025-04-20")
+	pr := &httputil.ProxyRequest{In: in, Out: in.Clone(context.Background())}
+	h.getUpstreamProxy().Rewrite(pr)
+	for k := range pr.Out.Header {
+		if strings.HasPrefix(http.CanonicalHeaderKey(k), "X-Prism-") {
+			t.Errorf("%s reached api.anthropic.com", k)
+		}
+	}
+	if pr.Out.Header.Get("Authorization") == "" || pr.Out.Header.Get("Anthropic-Beta") == "" {
+		t.Errorf("client headers lost: %v", pr.Out.Header)
 	}
 }

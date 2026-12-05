@@ -419,29 +419,36 @@ func (m *Manager) startLane(ctx context.Context, key, workspace string) (Record,
 }
 
 // End is `prism beam end`: it ends the beams for workspace (every session
-// of that repository), or every beam when workspace is empty or none
-// matches it, counting those still waiting to be resumed. Each is removed
-// once its in-flight requests have finished, which starts its summary.
+// of that repository) and the manual beam, which carries everything, or
+// every beam when workspace is empty (`--all`), counting those still
+// waiting to be resumed. Each is removed once its in-flight requests have
+// finished, which starts its summary. A workspace with no beam ends
+// nothing: run from the wrong directory, it would otherwise end every
+// other session's beam.
 func (m *Manager) End(ctx context.Context, workspace string) ([]Record, error) {
 	m.op.Lock()
 	defer m.op.Unlock()
 	m.mu.Lock()
-	var all, mine []*session
+	others := 0
+	var mine []*session
 	for _, s := range m.lanes {
-		all = append(all, s)
-		if workspace != "" && s.rec.Workspace == workspace {
+		if workspace == "" || s.rec.Workspace == workspace || s.rec.Key == ManualLane {
 			mine = append(mine, s)
+		} else {
+			others++
 		}
 	}
-	var waiting, waitingMine []string
+	var waitingMine []string
 	for k, uuid := range m.resume {
-		waiting = append(waiting, k)
-		if r := m.file.Find(uuid); workspace != "" && r != nil && r.Workspace == workspace {
+		if r := m.file.Find(uuid); workspace == "" || k == ManualLane || (r != nil && r.Workspace == workspace) {
 			waitingMine = append(waitingMine, k)
+		} else {
+			others++
 		}
 	}
-	if len(mine)+len(waitingMine) == 0 {
-		mine, waitingMine = all, waiting
+	if len(mine)+len(waitingMine) == 0 && others > 0 {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w for this repository (%d other beams are running; `prism beam end --all` ends them)", ErrNoBeam, others)
 	}
 	var out []Record
 	for _, k := range waitingMine {

@@ -915,8 +915,16 @@ running the agent in the beam (only the inference needs to be there).
   `ANTHROPIC_CUSTOM_HEADERS` (verified sent in router and platform mode),
   Codex via its provider's `http_headers` — and **stripped by the
   `egress.Switch` from everything it sends**: a local path never reaches a
-  recording (verified in a chunk). It drives cap-time sharing and which
-  beams `prism beam link --pr` and `prism beam end` pick.
+  recording (verified in a chunk). The forward proxy's passthrough to the
+  real api.anthropic.com (`forwardUpstream`, every path but
+  `/v1/messages*`) bypasses the Switch, so it drops every `X-Prism-*`
+  header itself (`dropPrismHeaders`): Claude Code sends its custom
+  headers to whatever it takes for the API. It drives cap-time sharing
+  and which beams `prism beam link --pr` and `prism beam end` pick.
+  **`prism beam end` ends this repository's beams and the manual one, and
+  nothing else**: with none for the repository it says how many others
+  run and points at `--all`. It used to end every beam then, so an agent
+  following the skill from the wrong directory ended every session's.
 - `egress.Switch` is the `Transport` of the router's proxies, chatcompat's
   client and the MITM tunnel proxy. Its base, what reaches the tunnels
   directly, is `router.TunnelTransport` (main's pooled transport, with 64
@@ -2064,7 +2072,9 @@ Other tools parse it to decide whether to start work, and run it before
 every batch, so keep it cheap. Adding a field is fine. Removing one or
 changing what it means bumps `schema`. Every key is printed on every
 run (`null` when unknown), and `prism status` without the flag doesn't
-change.
+change. Schema 2 (1.0): a quota's `output_tokens` and `input_tokens`
+became nullable, for limits read without usage; 0.6.x always gave
+numbers.
 
 ### `--help` must never act
 

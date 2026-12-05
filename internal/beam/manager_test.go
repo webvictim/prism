@@ -566,6 +566,38 @@ func TestEndByWorkspace(t *testing.T) {
 	}
 }
 
+// Run from a repository with no beam (or the wrong directory), `prism beam
+// end` used to end every other session's beam.
+func TestEndInAnotherRepositoryEndsNothing(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	r.acquire(t, claude(t, "s1", "/repo/a"))
+	r.acquire(t, claude(t, "s2", "/repo/b"))
+	ended, err := r.m.End(t.Context(), "/repo/c")
+	if !errors.Is(err, ErrNoBeam) || len(ended) != 0 {
+		t.Fatalf("End(/repo/c) = %v, %v; want nothing ended", ended, err)
+	}
+	if !strings.Contains(err.Error(), "2 other beams") || !strings.Contains(err.Error(), "--all") {
+		t.Errorf("error %q doesn't point at the others and --all", err)
+	}
+	r.m.Wait()
+	if r.removed() != 0 || len(r.m.Status("").Beams) != 2 {
+		t.Errorf("removed %d, left %d; want 0 and 2", r.removed(), len(r.m.Status("").Beams))
+	}
+}
+
+// The manual beam carries everything, so ending it from any repository
+// is what its owner means.
+func TestEndAlwaysIncludesTheManualBeam(t *testing.T) {
+	r := newRig(t, config.BeamOff, nil)
+	if _, err := r.m.Start(t.Context(), "/repo/a"); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := r.m.End(t.Context(), "/repo/b")
+	if err != nil || len(ended) != 1 || ended[0].Key != ManualLane {
+		t.Fatalf("End(/repo/b) = %v, %v; want the manual beam", ended, err)
+	}
+}
+
 func TestRotationReplacesEachLaneBeforeExpiry(t *testing.T) {
 	r := newRig(t, config.BeamRequired, nil)
 	first := r.acquire(t, claude(t, "s1", "/repo/a"))

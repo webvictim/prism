@@ -237,7 +237,12 @@ func beamEnd(args []string) error {
 	// Without a repository named, the daemon ends every beam.
 	b, code, err := beamRequestIn(http.MethodPost, "end", 30*time.Second, !*all)
 	if code == http.StatusConflict {
-		fmt.Fprintln(os.Stderr, "prism: no beam is in use")
+		// None for this repository, or none at all; the daemon says which.
+		msg := "no beam is in use"
+		if err != nil {
+			msg = err.Error()
+		}
+		fmt.Fprintln(os.Stderr, "prism: "+msg)
 		return nil
 	}
 	if err != nil {

@@ -278,6 +278,19 @@ func (h *Handler) forwardUpstream(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
+// dropPrismHeaders removes prism's own headers (X-Prism-*), which are for
+// the daemon alone. Claude Code sends ANTHROPIC_CUSTOM_HEADERS, and with it
+// X-Prism-Workspace, a local repository path, to the host it thinks is
+// the API. The paths that go to the gateway lose them in egress.Switch;
+// these go to the real api.anthropic.com.
+func dropPrismHeaders(h http.Header) {
+	for k := range h {
+		if strings.HasPrefix(http.CanonicalHeaderKey(k), "X-Prism-") {
+			h.Del(k)
+		}
+	}
+}
+
 // getUpstreamProxy lazily builds the proxy to the real api.anthropic.com.
 func (h *Handler) getUpstreamProxy() *httputil.ReverseProxy {
 	h.upstreamOnce.Do(func() {
@@ -286,6 +299,7 @@ func (h *Handler) getUpstreamProxy() *httputil.ReverseProxy {
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(target)
 				pr.Out.Host = "api.anthropic.com"
+				dropPrismHeaders(pr.Out.Header)
 			},
 			FlushInterval: -1,
 			Transport: &http.Transport{

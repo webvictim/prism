@@ -289,6 +289,9 @@ To move to the company's central Beams tenant and record there,
 keeps your recording settings): see
 [Moving to the central Beams tenant](docs/moving-to-central.md).
 
+Recording in Beams and `prism move` are supported on macOS and Linux.
+They build for Windows, but haven't been tested there.
+
 Once it's on, prism sends inference only through a beam, so every session
 is recorded without you doing anything:
 
@@ -969,8 +972,8 @@ in tsh mode:
 
 ```json
 {
-  "schema": 1,
-  "version": "0.2.2",
+  "schema": 2,
+  "version": "1.0.0",
   "ready": true,
   "reason": null,
   "daemon": { "running": true, "pid": 4242, "managed_by": null },
@@ -1001,7 +1004,9 @@ in tsh mode:
   [The tenant's token quota](#the-tenants-token-quota).
 - Anything prism can't tell is `null`, and no key is ever left out.
   `schema` goes up only when a field is removed or changes meaning, so
-  ignore keys you don't know.
+  ignore keys you don't know. Schema 2 (prism 1.0) changed one meaning:
+  a quota's `output_tokens` and `input_tokens` can be `null`, where
+  schema 1 always gave numbers.
 
 ---
 

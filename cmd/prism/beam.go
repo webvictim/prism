@@ -198,11 +198,11 @@ func beamStatus(args []string) error {
 func laneLabel(r beam.Record) string {
 	k := r.Key
 	switch {
-	case k == "standby":
+	case k == beam.StandbyLane:
 		return "standby (unclaimed)"
-	case k == "shared":
+	case k == beam.SharedLane:
 		return "untagged traffic"
-	case k == "manual":
+	case k == beam.ManualLane:
 		return "everything (beam start)"
 	case strings.HasPrefix(k, "repo:"):
 		return "repository"

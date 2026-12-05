@@ -869,7 +869,7 @@ running the agent in the beam (only the inference needs to be there).
   started beam in off mode is the manual one, which would carry
   everything. The lifecycle checks (idle end, idle-at-rotation, lose,
   login warning) therefore ask "is this the manual beam" (`rec.Key ==
-  manualLane`), not "is the mode off": otherwise a `--beam` session's
+  ManualLane`), not "is the mode off": otherwise a `--beam` session's
   beam would never idle out. Idle end and idle-at-rotation spare the
   manual beam only while the mode is off (`leftToOwner`): in any other
   mode nothing sends it traffic. Like `beam_mode off`, `--no-beam` is

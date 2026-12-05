@@ -18,15 +18,15 @@ const (
 
 // Lane keys that aren't a session's or a repository's.
 const (
-	// sharedLane carries requests with neither a session nor a workspace
+	// SharedLane carries requests with neither a session nor a workspace
 	// header, such as Pi's Messages traffic when affinity is disabled.
-	sharedLane = "shared"
-	// manualLane is the beam `prism beam start` starts in off mode, which
+	SharedLane = "shared"
+	// ManualLane is the beam `prism beam start` starts in off mode, which
 	// carries everything until `prism beam end`.
-	manualLane = "manual"
-	// standbyLane is a beam a launcher warmed before its session had an
+	ManualLane = "manual"
+	// StandbyLane is a beam a launcher warmed before its session had an
 	// id; the first new session to need a beam claims it.
-	standbyLane = "standby"
+	StandbyLane = "standby"
 )
 
 // requestKey is what a request says about its origin: the agent session,
@@ -106,5 +106,5 @@ func (k requestKey) lane(scope string) string {
 	if k.Session != "" {
 		return k.Session
 	}
-	return sharedLane
+	return SharedLane
 }

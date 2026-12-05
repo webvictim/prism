@@ -127,7 +127,7 @@ func statusBeamLine(port int) (string, bool) {
 		// Only the manual beam records everything in off mode; a `prism
 		// --beam` session's beam records that session alone.
 		st.Beam = nil
-		if i := slices.IndexFunc(st.Beams, func(l beam.LaneStatus) bool { return l.Beam.Key == "manual" }); i >= 0 {
+		if i := slices.IndexFunc(st.Beams, func(l beam.LaneStatus) bool { return l.Beam.Key == beam.ManualLane }); i >= 0 {
 			st.Beam = &st.Beams[i].Beam
 		}
 	}

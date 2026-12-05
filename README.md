@@ -289,6 +289,9 @@ To move to the company's central Beams tenant and record there,
 keeps your recording settings): see
 [Moving to the central Beams tenant](docs/moving-to-central.md).
 
+Recording in Beams and `prism move` are supported on macOS and Linux.
+They build for Windows, but haven't been tested there.
+
 Once it's on, prism sends inference only through a beam, so every session
 is recorded without you doing anything:
 
@@ -333,9 +336,10 @@ to you.
 Upgrading never changes where your inference goes: whether prism uses your
 `tsh login` or tbot, it carries on unrecorded until you run `prism setup
 beams` or `prism move` to the central tenant. A machine that already chose
-(`beam_mode` set) keeps its choice. On a 1.0 beta with your `tsh login`, recording was on without
-a setting, so the first run after upgrading saves `beam_mode required` for
-you and says so: those sessions carry on being recorded.
+(`beam_mode` set) keeps its choice. On a 1.0 beta with your `tsh login`,
+recording was on without a setting, so the first run after upgrading saves
+`beam_mode required` for you and says so: those sessions carry on being
+recorded.
 
 Upgrades restart the daemon themselves, at the first launch that finds it
 idle. A v0.x daemon can't tell prism whether it's busy, so upgrading from
@@ -668,8 +672,8 @@ beam: quiet-otter • prism login expired (stale) • Claude ≈ 18% 12h23m (sta
 ```
 
 statusline adds `(stale)` and dims the value once the tenant's own
-reading is more than 35 minutes old. `prism login` fixes it: the daemon reads the quota again within a couple of minutes,
-and the marks go.
+reading is more than 35 minutes old. `prism login` fixes it: the daemon
+reads the quota again within a couple of minutes, and the marks go.
 
 To use prism as the source in every session instead (a bare `claude`
 under `prism env`, say):
@@ -968,8 +972,8 @@ in tsh mode:
 
 ```json
 {
-  "schema": 1,
-  "version": "0.2.2",
+  "schema": 2,
+  "version": "1.0.0",
   "ready": true,
   "reason": null,
   "daemon": { "running": true, "pid": 4242, "managed_by": null },
@@ -1000,7 +1004,9 @@ in tsh mode:
   [The tenant's token quota](#the-tenants-token-quota).
 - Anything prism can't tell is `null`, and no key is ever left out.
   `schema` goes up only when a field is removed or changes meaning, so
-  ignore keys you don't know.
+  ignore keys you don't know. Schema 2 (prism 1.0) changed one meaning:
+  a quota's `output_tokens` and `input_tokens` can be `null`, where
+  schema 1 always gave numbers.
 
 ---
 

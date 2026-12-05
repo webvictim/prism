@@ -347,7 +347,7 @@ func (m *Manager) Status(workspace string) Status {
 		}
 		sort.Strings(ls.Joined)
 		st.Beams = append(st.Beams, ls)
-		if s.rec.Key == standbyLane {
+		if s.rec.Key == StandbyLane {
 			st.Standby = true
 		}
 		if best == nil || (workspace != "" && s.rec.Workspace == workspace && best.rec.Workspace != workspace) {
@@ -384,9 +384,9 @@ var ErrNoBeam = errors.New("no beam is in use")
 // then carries everything; otherwise it warms a standby beam that the next
 // new session claims, so that session's first request needn't wait.
 func (m *Manager) Start(ctx context.Context, workspace string) (Record, error) {
-	key := standbyLane
+	key := StandbyLane
 	if m.cfg.Mode() == config.BeamOff {
-		key = manualLane
+		key = ManualLane
 		workspace = ""
 	}
 	if s := m.lane(key); s != nil {
@@ -419,29 +419,36 @@ func (m *Manager) startLane(ctx context.Context, key, workspace string) (Record,
 }
 
 // End is `prism beam end`: it ends the beams for workspace (every session
-// of that repository), or every beam when workspace is empty or none
-// matches it, counting those still waiting to be resumed. Each is removed
-// once its in-flight requests have finished, which starts its summary.
+// of that repository) and the manual beam, which carries everything, or
+// every beam when workspace is empty (`--all`), counting those still
+// waiting to be resumed. Each is removed once its in-flight requests have
+// finished, which starts its summary. A workspace with no beam ends
+// nothing: run from the wrong directory, it would otherwise end every
+// other session's beam.
 func (m *Manager) End(ctx context.Context, workspace string) ([]Record, error) {
 	m.op.Lock()
 	defer m.op.Unlock()
 	m.mu.Lock()
-	var all, mine []*session
+	others := 0
+	var mine []*session
 	for _, s := range m.lanes {
-		all = append(all, s)
-		if workspace != "" && s.rec.Workspace == workspace {
+		if workspace == "" || s.rec.Workspace == workspace || s.rec.Key == ManualLane {
 			mine = append(mine, s)
+		} else {
+			others++
 		}
 	}
-	var waiting, waitingMine []string
+	var waitingMine []string
 	for k, uuid := range m.resume {
-		waiting = append(waiting, k)
-		if r := m.file.Find(uuid); workspace != "" && r != nil && r.Workspace == workspace {
+		if r := m.file.Find(uuid); workspace == "" || k == ManualLane || (r != nil && r.Workspace == workspace) {
 			waitingMine = append(waitingMine, k)
+		} else {
+			others++
 		}
 	}
-	if len(mine)+len(waitingMine) == 0 {
-		mine, waitingMine = all, waiting
+	if len(mine)+len(waitingMine) == 0 && others > 0 {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w for this repository (%d other beams are running; `prism beam end --all` ends them)", ErrNoBeam, others)
 	}
 	var out []Record
 	for _, k := range waitingMine {
@@ -539,7 +546,7 @@ func (m *Manager) Session(h http.Header) SessionStatus {
 	k := keyOf(h, messagesPath)
 	st := SessionStatus{Mode: mode, Lane: k.lane(m.cfg.Scope())}
 	if mode == config.BeamOff {
-		st.Lane = manualLane
+		st.Lane = ManualLane
 	}
 	if s := m.laneFor(k, mode); s != nil {
 		rec := s.rec
@@ -564,7 +571,7 @@ func (m *Manager) laneFor(k requestKey, mode string) *session {
 // laneForLocked is laneFor for callers holding m.mu.
 func (m *Manager) laneForLocked(k requestKey, mode string) *session {
 	if mode == config.BeamOff {
-		return m.lanes[manualLane]
+		return m.lanes[ManualLane]
 	}
 	key := k.lane(m.cfg.Scope())
 	if s := m.lanes[key]; s != nil {
@@ -629,7 +636,7 @@ func (m *Manager) Acquire(req *http.Request) (*egress.Target, error) {
 	}
 	if call == nil {
 		// A warmed standby beam goes to the first session that needs one.
-		if sb := m.lanes[standbyLane]; sb != nil {
+		if sb := m.lanes[StandbyLane]; sb != nil {
 			claimed := m.claimLocked(sb, key, k.Workspace)
 			if forced {
 				claimed.rec.Adoptable = true
@@ -689,7 +696,7 @@ func (m *Manager) Acquire(req *http.Request) (*egress.Target, error) {
 // the copy's record changes under nobody. Callers hold m.mu, and save
 // once they release it.
 func (m *Manager) claimLocked(sb *session, key, workspace string) *session {
-	delete(m.lanes, standbyLane)
+	delete(m.lanes, StandbyLane)
 	claimed := *sb
 	claimed.rec.Key = key
 	if workspace != "" {
@@ -727,7 +734,7 @@ func (m *Manager) joinLocked(key, workspace string) *session {
 		return nil
 	}
 	for _, s := range m.lanesByActivity() {
-		if s.rec.Workspace == workspace && s.rec.Key != standbyLane {
+		if s.rec.Workspace == workspace && s.rec.Key != StandbyLane {
 			m.joined[key] = s.rec.Key
 			m.cfg.Logger.Printf("beam: %d beams are running (beam_max), so %s shares %s with %s, from the same repository",
 				len(m.lanes), key, s.rec.Alias, s.rec.Key)
@@ -943,7 +950,7 @@ func (m *Manager) endIfIdle(s *session) {
 // nothing would start the next one, so its owner ends it. In any other
 // mode nothing sends it traffic.
 func (m *Manager) leftToOwner(s *session) bool {
-	return s.rec.Key == manualLane && m.cfg.Mode() == config.BeamOff
+	return s.rec.Key == ManualLane && m.cfg.Mode() == config.BeamOff
 }
 
 // warnLoginExpiry tells the user, once per login, when it runs out before
@@ -956,7 +963,7 @@ func (m *Manager) warnLoginExpiry() {
 	now := m.cfg.Now()
 	var first *session
 	for _, s := range m.snapshot() {
-		if s.rec.Key == manualLane {
+		if s.rec.Key == ManualLane {
 			continue // started by hand; its owner looks after it
 		}
 		if now.Sub(s.lastActive) >= idleAtRotation {
@@ -1243,7 +1250,7 @@ func (m *Manager) lose(cur *session, why string) {
 	m.drop(cur)
 	m.setErr(fmt.Errorf("beam %s was lost: %s", cur.rec.Alias, why))
 	switch {
-	case cur.rec.Key == manualLane:
+	case cur.rec.Key == ManualLane:
 		m.cfg.Logger.Printf("beam: WARNING: lost %s (%s) — inference goes through the tunnels and is NOT recorded under a beam until another starts",
 			cur.rec.Alias, why)
 		m.cfg.Notify(fmt.Sprintf("Beam %s was lost (%s), so inference is no longer recorded in Beams. Run `prism beam start` to record again.", cur.rec.Alias, why))

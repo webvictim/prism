@@ -31,10 +31,11 @@ even when tbot carries prism's tunnels.`,
                                beam_mode off: start the one beam)
 
 Once switched on (` + "`prism setup beams`" + `, or ` + "`prism move`" + ` to the
-central Beams tenant, which switches it on as policy there requires), prism sends inference only through a beam (beam_mode
-required), so every agent session is recorded, summarised and classified
-in Beams as if it had run there. Recording is off until then. The agent, the code and the tools stay on
-this machine; only the LLM traffic passes through the beam.
+central Beams tenant, which switches it on as policy there requires),
+prism sends inference only through a beam (beam_mode required), so every
+agent session is recorded, summarised and classified in Beams as if it
+had run there. Recording is off until then. The agent, the code and the
+tools stay on this machine; only the LLM traffic passes through the beam.
 
 Each session gets a beam of its own when it first sends a request, ended
 after two hours unused; at most beam_max (10) run at once, and at the limit

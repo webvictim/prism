@@ -419,7 +419,7 @@ func TestUntaggedTrafficSharesOneBeam(t *testing.T) {
 	r := newRig(t, config.BeamRequired, nil)
 	a := r.acquire(t, req(t, "User-Agent", "pi/1.6.0"))
 	b := r.acquire(t, req(t, "User-Agent", "curl"))
-	if a != b || r.lane(sharedLane) == nil {
+	if a != b || r.lane(SharedLane) == nil {
 		t.Error("requests with no session or repository didn't share the shared beam")
 	}
 }
@@ -514,7 +514,7 @@ func TestStandbyIsClaimedByTheNextSession(t *testing.T) {
 		t.Errorf("status after claim = %+v", st)
 	}
 	f, _ := r.store.Load()
-	if f.Lanes["claude:s1"] == "" || f.Lanes[standbyLane] != "" {
+	if f.Lanes["claude:s1"] == "" || f.Lanes[StandbyLane] != "" {
 		t.Errorf("lanes after claim = %v", f.Lanes)
 	}
 }
@@ -563,6 +563,38 @@ func TestEndByWorkspace(t *testing.T) {
 	f, _ := r.store.Load()
 	if len(f.Lanes) != 0 || f.Find("uuid-1").Ended.IsZero() {
 		t.Errorf("store after End = %+v", f)
+	}
+}
+
+// Run from a repository with no beam (or the wrong directory), `prism beam
+// end` used to end every other session's beam.
+func TestEndInAnotherRepositoryEndsNothing(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	r.acquire(t, claude(t, "s1", "/repo/a"))
+	r.acquire(t, claude(t, "s2", "/repo/b"))
+	ended, err := r.m.End(t.Context(), "/repo/c")
+	if !errors.Is(err, ErrNoBeam) || len(ended) != 0 {
+		t.Fatalf("End(/repo/c) = %v, %v; want nothing ended", ended, err)
+	}
+	if !strings.Contains(err.Error(), "2 other beams") || !strings.Contains(err.Error(), "--all") {
+		t.Errorf("error %q doesn't point at the others and --all", err)
+	}
+	r.m.Wait()
+	if r.removed() != 0 || len(r.m.Status("").Beams) != 2 {
+		t.Errorf("removed %d, left %d; want 0 and 2", r.removed(), len(r.m.Status("").Beams))
+	}
+}
+
+// The manual beam carries everything, so ending it from any repository
+// is what its owner means.
+func TestEndAlwaysIncludesTheManualBeam(t *testing.T) {
+	r := newRig(t, config.BeamOff, nil)
+	if _, err := r.m.Start(t.Context(), "/repo/a"); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := r.m.End(t.Context(), "/repo/b")
+	if err != nil || len(ended) != 1 || ended[0].Key != ManualLane {
+		t.Fatalf("End(/repo/b) = %v, %v; want the manual beam", ended, err)
 	}
 }
 
@@ -781,14 +813,14 @@ func TestIdleBeamIsEnded(t *testing.T) {
 	}
 	off.clock.advance(IdleEnd + time.Hour)
 	off.step(t)
-	if off.lane(manualLane) == nil {
+	if off.lane(ManualLane) == nil {
 		t.Error("off mode ended a beam the user started")
 	}
 	// In any other mode nothing sends it traffic, so it idles out too.
 	off.mode.set(config.BeamRequired)
 	off.step(t)
 	off.m.Wait()
-	if off.lane(manualLane) != nil || off.removed() != 1 {
+	if off.lane(ManualLane) != nil || off.removed() != 1 {
 		t.Error("the manual beam outlived off mode, unused")
 	}
 }
@@ -912,7 +944,7 @@ func TestKeyOf(t *testing.T) {
 		{[]string{"X-Session-Id", "pi2", "X-Opencode-Parent-Session-Id", "parent"}, ScopeSession, "opencode:parent"},
 		{[]string{"X-Session-Affinity", "pi1", egress.WorkspaceHeader, "/r"}, ScopeRepo, "repo:/r"},
 		{[]string{"X-Opencode-Session-Id", "o1", "X-Opencode-Project", "p"}, ScopeRepo, "repo:opencode-project:p"},
-		{[]string{"User-Agent", "pi"}, ScopeSession, sharedLane},
+		{[]string{"User-Agent", "pi"}, ScopeSession, SharedLane},
 		{[]string{egress.WorkspaceHeader, "/r"}, ScopeSession, "repo:/r"},
 	} {
 		r := req(t, tt.headers...)
@@ -930,8 +962,8 @@ func TestAffinityHeadersCountOnMessagesOnly(t *testing.T) {
 		for _, h := range []string{"X-Session-Affinity", "X-Session-Id"} {
 			hdr := http.Header{}
 			hdr.Set(h, "per-request")
-			if got := keyOf(hdr, path).lane(ScopeSession); got != sharedLane {
-				t.Errorf("%s on %s = %q, want %q", h, path, got, sharedLane)
+			if got := keyOf(hdr, path).lane(ScopeSession); got != SharedLane {
+				t.Errorf("%s on %s = %q, want %q", h, path, got, SharedLane)
 			}
 			hdr.Set(egress.WorkspaceHeader, "/r")
 			if got := keyOf(hdr, path).lane(ScopeSession); got != "repo:/r" {
@@ -1399,9 +1431,9 @@ func TestABeamReplacedInItsLaneIsEnded(t *testing.T) {
 	wg.Wait()
 	r.m.Wait()
 	_, removed := r.cluster.snapshot()
-	if r.added() != 2 || len(removed) != 1 || removed[0] == r.lane(standbyLane).rec.UUID {
+	if r.added() != 2 || len(removed) != 1 || removed[0] == r.lane(StandbyLane).rec.UUID {
 		t.Errorf("added %d, removed %v, standby %s: want the replaced beam removed",
-			r.added(), removed, r.lane(standbyLane).rec.UUID)
+			r.added(), removed, r.lane(StandbyLane).rec.UUID)
 	}
 }
 
@@ -1436,12 +1468,12 @@ func TestStandbyIsntClaimedOverASessionsBeam(t *testing.T) {
 	if _, err := r.m.startLane(t.Context(), "claude:s1", "/repo/a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.m.startLane(t.Context(), standbyLane, "/repo/a"); err != nil {
+	if _, err := r.m.startLane(t.Context(), StandbyLane, "/repo/a"); err != nil {
 		t.Fatal(err)
 	}
 	own := r.lane("claude:s1")
 	close(gl.gate)
-	if target := <-got; target != own.target || r.lane(standbyLane) == nil {
+	if target := <-got; target != own.target || r.lane(StandbyLane) == nil {
 		t.Error("the standby was claimed over the session's own beam, which was left running unused")
 	}
 }

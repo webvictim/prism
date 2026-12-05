@@ -210,9 +210,11 @@ Flags:
 	} else {
 		waitUntilIdle(5 * time.Minute)
 		// The daemon on the new cluster can't find the old one's beams,
-		// so this one ends them; 409 is none running.
+		// so this one ends them; 409 is none running, and 404 a daemon
+		// from before beams, which has none.
 		if plan.ClusterChanges() {
-			if _, code, err := beamRequestIn(http.MethodPost, "end", 30*time.Second, false); err != nil && code != http.StatusConflict {
+			if _, code, err := beamRequestIn(http.MethodPost, "end", 30*time.Second, false); err != nil &&
+				code != http.StatusConflict && code != http.StatusNotFound {
 				fmt.Fprintf(os.Stderr, "prism: [6/%d] warning: couldn't end the beams on %s: %v (each expires on its own)\n", moveSteps, plan.from(), err)
 			}
 		}

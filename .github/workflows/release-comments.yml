@@ -1,0 +1,47 @@
+name: Release comments
+
+# Tells contributors which release has their merged pull request
+# (tools/release-pr-comments.py). The Release workflow calls it once a
+# release is published; run it by hand for a release that predates it, or
+# to retry. At most one comment per pull request per release, so a
+# re-run posts nothing twice.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0-rc.4)'
+        required: true
+      dry_run:
+        description: 'Print the comments instead of posting them'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment-prs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      # The script comes from the workflow's own commit, not the tag: a
+      # release older than the script doesn't have it.
+      - uses: actions/checkout@v7
+        with:
+          path: .tooling
+          sparse-checkout: tools
+      - name: Comment on contributors' pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: python3 .tooling/tools/release-pr-comments.py "$TAG" --repo "${{ github.repository }}" $DRY_RUN

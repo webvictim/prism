@@ -2555,7 +2555,12 @@ rather than paraphrased from commit subjects:
    already linking that release's page is skipped, so a re-run (or the
    comment posted by hand on #34 before this existed) gets no duplicate.
    Check the job's log after a release; `--dry-run` shows what it would
-   post for any tag.
+   post for any tag. The job is its own workflow (`release-comments.yml`),
+   so it can be re-run without the release:
+   `gh workflow run release-comments.yml -f tag=vX.Y.Z [-f dry_run=true]`.
+   It runs the script from the workflow's commit, not the tag, so it works
+   for releases older than the script. (Re-running Release itself fails:
+   its release already exists, and published releases are immutable.)
 
 ## What not to do
 

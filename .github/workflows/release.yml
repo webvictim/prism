@@ -82,23 +82,13 @@ jobs:
 
   # Once the release is out, tell everyone but the owner whose pull
   # request it contains which version it shipped in. A job of its own, so
-  # nothing here can affect the release, and with only the permissions it
-  # needs. Comments come from github-actions[bot], at most one per pull
-  # request per release (tools/release-pr-comments.py).
+  # nothing there can affect the release, with only the permissions it
+  # needs (release-comments.yml, which can also be run by hand).
   comment-prs:
     needs: release
-    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release.outputs.tag }}
-          fetch-depth: 0
-
-      - name: Comment on contributors' pull requests
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: python3 tools/release-pr-comments.py "$TAG" --repo "${{ github.repository }}"
+    uses: ./.github/workflows/release-comments.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}

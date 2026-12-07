@@ -14,9 +14,14 @@ on:
 permissions:
   contents: read
 
+# A pull request's new push cancels its older run. A push to main never
+# cancels anything: runs can be queued out of order (a merge and the
+# CHANGELOG commit after it, during an Actions outage), and the older
+# commit's run then cancelled the newer one's, leaving main's head with
+# no result.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:

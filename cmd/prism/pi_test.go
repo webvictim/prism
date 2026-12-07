@@ -803,6 +803,7 @@ func writePiStoreFixture(t *testing.T, piDir string) {
 			"api":      "anthropic-messages",
 			"baseUrl":  "https://api.anthropic.com",
 			"compat": map[string]any{
+				"supportsMessageThreads":         true,
 				"supportsMidConvoSystemMessages": true,
 				"supportsMidConvoToolChanges":    true,
 			},

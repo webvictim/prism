@@ -855,6 +855,9 @@ func piSetMessagesCompat(models []map[string]any, api, url, base string, choices
 		// The gateway rejects Pi's inline tool_addition blocks. Keep
 		// tool definitions in the top-level tools list instead.
 		piSetCompatBool(entry, "supportsMidConvoToolChanges", false)
+		// Message threads require a beta header and upstream state. Do
+		// not let catalog metadata opt in to sending only new messages.
+		piSetCompatBool(entry, "supportsMessageThreads", false)
 		id, _ := entry["id"].(string)
 		on, chosen := choices[id]
 		piSetCompatBool(entry, piSessionAffinity, on || !chosen)

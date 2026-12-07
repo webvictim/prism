@@ -591,6 +591,14 @@ func TestWritePiModelsConfigAddsViaPrismProviders(t *testing.T) {
 	}
 	for _, entry := range piConfiguredModels(anth) {
 		checkPiAffinity(t, entry, true)
+		checkPiCompat(t, entry, "supportsMessageThreads", false)
+		checkPiCompat(t, entry, "supportsMidConvoToolChanges", false)
+	}
+	checkPiCompat(t, first, "supportsMidConvoSystemMessages", true)
+	for _, entry := range piConfiguredModels(providers[piAnthropic].(map[string]any)) {
+		checkPiCompat(t, entry, "supportsMessageThreads", false)
+		checkPiCompat(t, entry, "supportsMidConvoToolChanges", false)
+		checkPiCompat(t, entry, "supportsMidConvoSystemMessages", true)
 	}
 	chat := providers["prism-openai-chat"].(map[string]any)
 	if chat["api"] != "openai-completions" || chat["baseUrl"] != "http://127.0.0.1:7331/v1" {
@@ -598,6 +606,8 @@ func TestWritePiModelsConfigAddsViaPrismProviders(t *testing.T) {
 	}
 	for _, entry := range piConfiguredModels(chat) {
 		checkPiAffinity(t, entry, nil)
+		checkPiCompat(t, entry, "supportsMessageThreads", nil)
+		checkPiCompat(t, entry, "supportsMidConvoToolChanges", nil)
 	}
 
 	*probed = nil
@@ -622,7 +632,7 @@ func TestWritePiModelsConfigAddsViaPrismProviders(t *testing.T) {
 	}
 }
 
-func TestWritePiModelsConfigRefreshesRetainedMessagesAffinity(t *testing.T) {
+func TestWritePiModelsConfigRefreshesRetainedMessagesCompat(t *testing.T) {
 	for _, discovery := range []string{"offline", "with-discovery"} {
 		t.Run(discovery, func(t *testing.T) {
 			piDir := t.TempDir()
@@ -635,16 +645,18 @@ func TestWritePiModelsConfigRefreshesRetainedMessagesAffinity(t *testing.T) {
 						"api":     "anthropic-messages",
 						"baseUrl": "http://127.0.0.1:7331",
 						"models": []map[string]any{
-							{"id": "retained", "compat": map[string]any{"supportsTemperature": false}},
-							{"id": "disabled", "compat": map[string]any{piSessionAffinity: false}},
+							{"id": "retained", "compat": map[string]any{"supportsMessageThreads": true, "supportsMidConvoToolChanges": true, "supportsTemperature": false}},
+							{"id": "disabled", "compat": map[string]any{piSessionAffinity: false, "supportsMidConvoToolChanges": true}},
 							{"id": "other-api", "api": "openai-responses"},
-							{"id": "other-url", "baseUrl": "https://elsewhere.example"},
+							{"id": "other-url", "baseUrl": "https://elsewhere.example", "compat": map[string]any{"supportsMessageThreads": true, "supportsMidConvoToolChanges": true}},
 						},
 					},
 					"custom": map[string]any{
 						"api":     "anthropic-messages",
 						"baseUrl": "https://elsewhere.example",
-						"models":  []map[string]any{{"id": "custom"}},
+						"models": []map[string]any{
+							{"id": "custom", "compat": map[string]any{"supportsMidConvoToolChanges": true}},
+						},
 					},
 				},
 			})
@@ -680,13 +692,19 @@ func TestWritePiModelsConfigRefreshesRetainedMessagesAffinity(t *testing.T) {
 				t.Fatalf("retained models = %v, want four", models)
 			}
 			checkPiAffinity(t, models[0], true)
-			if got := models[0]["compat"].(map[string]any)["supportsTemperature"]; got != false {
-				t.Errorf("unrelated compat setting changed to %v", got)
-			}
+			checkPiCompat(t, models[0], "supportsMessageThreads", false)
+			checkPiCompat(t, models[0], "supportsTemperature", false)
+			checkPiCompat(t, models[0], "supportsMidConvoToolChanges", false)
 			checkPiAffinity(t, models[1], false)
+			checkPiCompat(t, models[1], "supportsMidConvoToolChanges", false)
 			checkPiAffinity(t, models[2], nil)
+			checkPiCompat(t, models[2], "supportsMidConvoToolChanges", nil)
 			checkPiAffinity(t, models[3], nil)
-			checkPiAffinity(t, piConfiguredModels(providers["custom"].(map[string]any))[0], nil)
+			checkPiCompat(t, models[3], "supportsMessageThreads", true)
+			checkPiCompat(t, models[3], "supportsMidConvoToolChanges", true)
+			custom := piConfiguredModels(providers["custom"].(map[string]any))[0]
+			checkPiAffinity(t, custom, nil)
+			checkPiCompat(t, custom, "supportsMidConvoToolChanges", true)
 		})
 	}
 }

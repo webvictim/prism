@@ -70,9 +70,9 @@ func piOffline(args, env []string) bool {
 //     under providers of prism's own (see via_prism.go), with Pi's
 //     metadata for that id when its registry has it.
 //
-// Both kinds get the gateway's compat fixes: supportsMidConvoEffort off
-// (piForGateway), and on the Messages entries sendSessionAffinityHeaders
-// on (piSessionAffinity), so each Pi session gets a beam of its own.
+// Both kinds get the gateway's compat fixes. Messages entries routed
+// through prism also disable native tool changes and enable session
+// affinity by default (piSetMessagesCompat).
 func setupPi(args []string) error {
 	fs := flag.NewFlagSet("setup pi", flag.ExitOnError)
 	anthropicModel := fs.String("anthropic-model", "", "only route this one of Pi's own Anthropic models through prism, under prism's key (default: all of them)")
@@ -467,8 +467,8 @@ type piResult struct {
 // mirror of Pi's own models gets prism's dummy key when routeOwn is set
 // or the provider was narrowed to one id, and none otherwise; the rest of
 // the user's entry for the provider, a key of their own included, stays.
-// Its Messages entries also get sendSessionAffinityHeaders, so each Pi
-// session gets a beam of its own (piSetMessagesAffinity).
+// Its Messages entries also get the Messages-specific settings for tool
+// changes and session affinity (piSetMessagesCompat).
 //
 // The "via prism" part only adds: each provider's baseUrl, api and apiKey
 // are kept current, and a model gets an entry only if none of prism's
@@ -510,7 +510,7 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 			if provider == piAnthropic {
 				previous, _ := existing[provider].(map[string]any)
 				// A catalog entry without an api is Pi's built-in Messages.
-				piSetMessagesAffinity(models, piAnthropicMessagesAPI, modelBaseURL, base, piAffinityChoices(previous))
+				piSetMessagesCompat(models, piAnthropicMessagesAPI, modelBaseURL, base, piAffinityChoices(previous))
 			}
 			// Only models is prism's: the user's own settings there (a key, headers) stay.
 			entry, _ := existing[provider].(map[string]any)
@@ -557,7 +557,7 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 		p, _ := existing[viaPrismProviderFor(routeMessages).ID].(map[string]any)
 		api, _ := p["api"].(string)
 		url, _ := p["baseUrl"].(string)
-		piSetMessagesAffinity(piConfiguredModels(p), api, url, base, piAffinityChoices(p))
+		piSetMessagesCompat(piConfiguredModels(p), api, url, base, piAffinityChoices(p))
 	}
 
 	if overwrite {
@@ -644,7 +644,7 @@ func piViaPrismProviders(existing map[string]any, store map[string]piStoreProvid
 				previous, _ := existing[p.ID].(map[string]any)
 				choices = piAffinityChoices(previous)
 			}
-			piSetMessagesAffinity(models, api, url, base, choices)
+			piSetMessagesCompat(models, api, url, base, choices)
 		case routeChat:
 			api = "openai-completions"
 		}
@@ -835,13 +835,11 @@ func piAffinityChoices(provider map[string]any) map[string]bool {
 	return choices
 }
 
-// piSetMessagesAffinity turns piSessionAffinity on for each of models that
-// sends Anthropic Messages to prism's router at base, unless choices holds
-// the user's own value for its id. A model without api or baseUrl inherits
-// the provider's (api, url), as a "via prism" entry does. A model pointed
-// anywhere else is left alone, so this only ever touches prism's models,
-// and nothing but the flag changes.
-func piSetMessagesAffinity(models []map[string]any, api, url, base string, choices map[string]bool) {
+// piSetMessagesCompat configures models that send Anthropic Messages to
+// prism's router at base. Models inherit the provider's api and url unless
+// they override them. Session affinity defaults to on unless the user
+// chose a value for the model.
+func piSetMessagesCompat(models []map[string]any, api, url, base string, choices map[string]bool) {
 	for _, entry := range models {
 		a, _ := entry["api"].(string)
 		if a == "" {
@@ -854,6 +852,12 @@ func piSetMessagesAffinity(models []map[string]any, api, url, base string, choic
 		if a != piAnthropicMessagesAPI || strings.TrimRight(u, "/") != base {
 			continue
 		}
+		// The gateway rejects Pi's inline tool_addition blocks. Keep
+		// tool definitions in the top-level tools list instead.
+		piSetCompatBool(entry, "supportsMidConvoToolChanges", false)
+		// Message threads require a beta header and upstream state. Do
+		// not let catalog metadata opt in to sending only new messages.
+		piSetCompatBool(entry, "supportsMessageThreads", false)
 		id, _ := entry["id"].(string)
 		on, chosen := choices[id]
 		piSetCompatBool(entry, piSessionAffinity, on || !chosen)

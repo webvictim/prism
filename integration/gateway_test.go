@@ -62,6 +62,10 @@ type gatewayConfig struct {
 	// beamsRefused makes `tsh beams ls` fail as it does for an account
 	// without a Beams role.
 	beamsRefused bool
+	// endedAppSessions are apps whose app session has ended: Teleport
+	// refuses their tunnel's certificate with a plain-text 403 "invalid
+	// session" until `tsh app login <app>` issues a new one.
+	endedAppSessions []string
 }
 
 // gatewayRequest is one request as it reached the gateway, after prism.
@@ -154,6 +158,13 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	// prism's dummy, which the gateway rejects.
 	if r.Header.Get("Authorization") != "" || r.Header.Get("X-Api-Key") != "" {
 		apiError(w, http.StatusUnauthorized, "invalid x-api-key")
+		return
+	}
+	if slices.Contains(c.endedAppSessions, req.App) {
+		// lib/web/app/handler.go: trace.AccessDenied("invalid session").
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, "invalid session\n")
 		return
 	}
 	if c.unavailable {
@@ -407,6 +418,11 @@ func (g *fakeGateway) serveTsh(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	g.mu.Lock()
 	g.tshCalls = append(g.tshCalls, in.Args)
+	// A new app certificate comes with a new app session.
+	if cmd := commandWords(in.Args); has(cmd, "app", "login") {
+		app := cmd[len(cmd)-1]
+		g.cfg.endedAppSessions = slices.DeleteFunc(slices.Clone(g.cfg.endedAppSessions), func(a string) bool { return a == app })
+	}
 	c := g.cfg
 	g.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")

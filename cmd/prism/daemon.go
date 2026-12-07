@@ -88,7 +88,10 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	// one, carries all of it (see internal/egress and internal/beam).
 	// Requests for the tunnels themselves go through the shared transport,
 	// which keeps enough idle connections for several agents at once.
-	egressSwitch := egress.NewSwitch(router.TunnelTransport)
+	// The watch spots the tunnels' app certificate going stale (tsh mode
+	// sets what it does about it).
+	sessions := &tunnel.SessionWatch{Base: router.TunnelTransport}
+	egressSwitch := egress.NewSwitch(sessions)
 
 	// Build the forward-proxy handler if enabled. The variable is a
 	// plain http.Handler so a disabled forward proxy stays a true nil
@@ -224,7 +227,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 		<-beamsDone
 	}()
 
-	d := daemonDeps{egress: egressSwitch, beams: beams.Handler()}
+	d := daemonDeps{egress: egressSwitch, beams: beams.Handler(), sessions: sessions}
 
 	// In tbot mode, a single tbot process manages both tunnels via
 	// multi-service yaml. In tsh mode, we run two tsh proxy app subprocesses.
@@ -242,8 +245,9 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 
 // daemonDeps are what both identity modes hand the router unchanged.
 type daemonDeps struct {
-	egress http.RoundTripper
-	beams  http.Handler
+	egress   http.RoundTripper
+	beams    http.Handler
+	sessions *tunnel.SessionWatch
 }
 
 func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *usagepkg.Writer, proxy string, proxyHandler http.Handler, chatShim bool, d daemonDeps) error {
@@ -265,6 +269,17 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 	if err != nil {
 		return fmt.Errorf("openai tunnel: %w", err)
 	}
+
+	// Teleport refusing a tunnel's app certificate ("invalid session")
+	// means its app session has ended; a new `tsh app login` is the cure.
+	d.sessions.OnInvalid(func(port int) {
+		switch port {
+		case s.AnthropicPort:
+			anthropicSvc.RefreshCredentials("the cluster answered \"invalid session\"")
+		case s.OpenAIPort:
+			openaiSvc.RefreshCredentials("the cluster answered \"invalid session\"")
+		}
+	})
 
 	// Local HTTP router with scrubbing — also serves /_prism/health.
 	rtr, err := router.New(router.Config{

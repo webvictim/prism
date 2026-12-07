@@ -576,12 +576,22 @@ func checkGateway(r *report, s *state.State, model string) {
 			"`prism config set anthropic_test_model <id>` names one it does (`--model <id>` for one run)")
 		return
 	}
+	if errors.Is(err, errInvalidAppSession) {
+		r.fail("inference", err.Error()+": the cluster no longer accepts the app certificate prism's tunnel holds, although your login may be fine",
+			"the daemon logs in to the app again when it sees this, so run `prism doctor` again in a few seconds; if it still fails, `prism down && prism up` does it")
+		return
+	}
 	if err != nil {
 		r.fail("inference", err.Error(), "the lines above usually say why; `prism logs` has the request")
 		return
 	}
 	r.ok("inference", "the gateway answered as "+served)
 }
+
+// errInvalidAppSession is Teleport refusing the tunnel's app certificate
+// because the app session it names has ended (tunnel.SessionWatch). The
+// daemon renews it, but doctor may run before that has happened.
+var errInvalidAppSession = errors.New("the cluster answered 403: invalid session")
 
 // modelRefusedError is the gateway turning away the model a request
 // named, or the lack of one. Teleport's LLM proxy checks the name against
@@ -667,6 +677,9 @@ func probeInference(port int, model string, timeout time.Duration) (string, erro
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if refused, ok := gatewayRefusedModel(resp.StatusCode, reply); ok {
 		return "", refused
+	}
+	if resp.StatusCode == http.StatusForbidden && strings.TrimSpace(string(reply)) == "invalid session" {
+		return "", errInvalidAppSession
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("the gateway answered %d: %s", resp.StatusCode, oneLine(string(reply)))

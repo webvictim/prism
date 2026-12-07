@@ -338,6 +338,25 @@ hands out or calls itself uses `127.0.0.1`.
   hours, as `prism login`): otherwise `tsh app login` logs in by itself for
   tsh's default 12 hours. It goes through tshwrap's stdio like the app
   logins, so a quiet launch keeps tsh's output off the tool's stdout.
+  - **A restart alone doesn't renew the app certificate.** `tsh proxy
+    app` presents the certificate `tsh app login` left on disk, which
+    names an app session on the cluster. Once that session has ended,
+    Teleport refuses every request with a plain-text 403 `invalid session`
+    (`lib/web/app/handler.go`) while the login looks fine, and a restarted
+    `tsh proxy app` picks up the same certificate. Seen on a 0.6.1 machine
+    (2026-12-07) after a re-login: every request refused until a `tsh
+    logout`, with doctor reporting the login ok. So the tsh runtime runs
+    `tsh app login` again (`AppLoginQuiet`: no stdin, 30s) before a start
+    marked stale: on the identity watcher's recovery, and when
+    `tunnel.SessionWatch`, under the egress Switch, sees that 403 from a
+    tunnel (`RefreshCredentials`, at most once a minute). Never without a
+    live login, since an app login would then start an SSO login from the
+    daemon, and a failed one starts the tunnel with the old certificate.
+    `prism doctor` names the refusal and the fix. faketsh's gateway
+    reproduces it (`endedAppSessions`, cleared by `app login`).
+  - **The supervisor waits for the subprocess alongside its port**, so
+    one killed before it listens restarts at once. It used to wait out the
+    full 60 seconds first, which the test for the above found.
 - **tbot** (recommended for unattended use): Machine ID with bound-keypair
   join. Self-refreshing. Configure via `prism tbot bootstrap` +
   `prism tbot configure`. Resource names include the hostname

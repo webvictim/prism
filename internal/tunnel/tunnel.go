@@ -48,10 +48,11 @@ type Service struct {
 	job      *processJob
 	identity *identity.Watcher
 
-	mu        sync.Mutex
-	proc      *exec.Cmd
-	lastError error
-	lastOK    time.Time
+	mu          sync.Mutex
+	proc        *exec.Cmd
+	lastError   error
+	lastOK      time.Time
+	lastRefresh time.Time
 }
 
 // New constructs a Service.
@@ -66,7 +67,7 @@ func New(cfg Config) (*Service, error) {
 		cfg.Logger = log.New(io.Discard, "", 0)
 	}
 	if cfg.Runtime == nil {
-		cfg.Runtime = newTshRuntime()
+		cfg.Runtime = newTshRuntime(cfg.Logger)
 	}
 	job, err := newProcessJob()
 	if err != nil {
@@ -82,11 +83,49 @@ func New(cfg Config) (*Service, error) {
 			},
 			OnRecovered: func() {
 				cfg.Logger.Printf("tunnel: restarting subprocess to pick up refreshed identity")
+				// A new login can leave the app session behind the
+				// certificate on disk ended (see tshRuntime).
+				s.markStale()
 				s.killSubprocess("identity restored")
 			},
 		})
 	}
 	return s, nil
+}
+
+// staleMarker is a Runtime whose credentials can be renewed before its
+// next start (tshRuntime).
+type staleMarker interface{ MarkStale() }
+
+func (s *Service) markStale() bool {
+	m, ok := s.cfg.Runtime.(staleMarker)
+	if ok {
+		m.MarkStale()
+	}
+	return ok
+}
+
+// refreshEvery limits RefreshCredentials, so a refusal that a new app
+// login doesn't cure can't restart the tunnel on every request.
+const refreshEvery = time.Minute
+
+// RefreshCredentials renews the runtime's credentials and restarts the
+// subprocess with them, at most once per refreshEvery. It is for a
+// refusal that says they are no longer good, such as Teleport's 403
+// "invalid session". A runtime with nothing to renew (tbot) is left alone.
+func (s *Service) RefreshCredentials(reason string) {
+	s.mu.Lock()
+	if !s.lastRefresh.IsZero() && time.Since(s.lastRefresh) < refreshEvery {
+		s.mu.Unlock()
+		return
+	}
+	s.lastRefresh = time.Now()
+	s.mu.Unlock()
+	if !s.markStale() {
+		return
+	}
+	s.cfg.Logger.Printf("tunnel(%s): %s — logging in to the app again and restarting", s.cfg.AppName, reason)
+	s.killSubprocess(reason)
 }
 
 // Serve runs the supervisor until ctx is cancelled.
@@ -161,15 +200,30 @@ func (s *Service) superviseSubprocess(ctx context.Context) {
 		s.proc = cmd
 		s.mu.Unlock()
 
-		if !waitPortListening(ctx, s.cfg.LocalPort, 60*time.Second) {
-			s.cfg.Logger.Printf("tunnel: 127.0.0.1:%d did not become reachable in 60s; killing subprocess", s.cfg.LocalPort)
-			_ = cmd.Process.Kill()
-		} else {
+		// Waited for alongside the port, so a subprocess that exits or is
+		// killed before it listens (a restart for a new login, say) is
+		// restarted at once rather than after the 60s wait.
+		var err error
+		exited := make(chan struct{})
+		go func() {
+			err = cmd.Wait()
+			close(exited)
+		}()
+		if waitPortListening(ctx, s.cfg.LocalPort, 60*time.Second, exited) {
 			s.cfg.Logger.Printf("tunnel: 127.0.0.1:%d up", s.cfg.LocalPort)
 			backoff = minBackoff
+		} else {
+			select {
+			case <-exited:
+			default:
+				if ctx.Err() == nil {
+					s.cfg.Logger.Printf("tunnel: 127.0.0.1:%d did not become reachable in 60s; killing subprocess", s.cfg.LocalPort)
+				}
+				_ = cmd.Process.Kill()
+			}
 		}
 
-		err := cmd.Wait()
+		<-exited
 		s.mu.Lock()
 		s.proc = nil
 		s.mu.Unlock()
@@ -297,12 +351,19 @@ func (s *Service) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 // --- helpers ---
 
-func waitPortListening(ctx context.Context, port int, timeout time.Duration) bool {
+// waitPortListening reports whether port accepts a connection within
+// timeout, giving up early when ctx ends or exited is closed.
+func waitPortListening(ctx context.Context, port int, timeout time.Duration, exited <-chan struct{}) bool {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return false
+		}
+		select {
+		case <-exited:
+			return false
+		default:
 		}
 		c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
 		if err == nil {

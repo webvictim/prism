@@ -312,6 +312,20 @@ func AppLogin(name string) error {
 	return runStream("app", "login", name)
 }
 
+// appLoginTimeout bounds the daemon's own `tsh app login`.
+const appLoginTimeout = 30 * time.Second
+
+// AppLoginQuiet runs `tsh app login <name>` for the daemon: no stdin, its
+// output captured, and bounded. Check for a live login first: without
+// one tsh starts an SSO login, which from the daemon is a browser window
+// nobody asked for.
+func AppLoginQuiet(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, appLoginTimeout)
+	defer cancel()
+	_, err := runCtx(ctx, "app", "login", name)
+	return err
+}
+
 // AppLogout drops cached app credentials. Best-effort.
 func AppLogout(name string) {
 	_, _ = run("app", "logout", name)

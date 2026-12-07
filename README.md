@@ -830,6 +830,10 @@ Pi gets these extras:
   levels of one that has them and asks about one with no recorded answer.
   To re-ask without `--overwrite`, delete the entry and run `prism setup
   pi` again.
+- **Native mid-conversation tool changes are disabled** for Anthropic
+  Messages models routed through prism, including existing entries. Pi
+  sends updated tool definitions in the top-level `tools` list instead
+  of `tool_addition` blocks that the gateway rejects.
 - **Session affinity is enabled** for Anthropic Messages models routed
   through prism, so each Pi session gets a beam of its own: with it, Pi
   sends its session id on Anthropic requests, which it otherwise doesn't.

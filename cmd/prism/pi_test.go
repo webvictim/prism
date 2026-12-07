@@ -227,9 +227,14 @@ func TestWritePiModelsConfigPreservesBuiltInAffinityOptOut(t *testing.T) {
 
 func checkPiAffinity(t *testing.T, model map[string]any, want any) {
 	t.Helper()
+	checkPiCompat(t, model, piSessionAffinity, want)
+}
+
+func checkPiCompat(t *testing.T, model map[string]any, key string, want any) {
+	t.Helper()
 	compat, _ := model["compat"].(map[string]any)
-	if got := compat[piSessionAffinity]; got != want {
-		t.Errorf("model %v: %s = %v, want %v", model["id"], piSessionAffinity, got, want)
+	if got := compat[key]; got != want {
+		t.Errorf("model %v: %s = %v, want %v", model["id"], key, got, want)
 	}
 }
 
@@ -797,6 +802,10 @@ func writePiStoreFixture(t *testing.T, piDir string) {
 			"provider": piAnthropic,
 			"api":      "anthropic-messages",
 			"baseUrl":  "https://api.anthropic.com",
+			"compat": map[string]any{
+				"supportsMidConvoSystemMessages": true,
+				"supportsMidConvoToolChanges":    true,
+			},
 		}}, CheckedAt: checked},
 		piOpenAI: {Models: []map[string]any{{
 			"id":       "openai-model",

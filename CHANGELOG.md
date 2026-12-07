@@ -6,7 +6,17 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
-## [Unreleased]
+## [v1.0.0-rc.4] — 2026-12-07
+
+**A release candidate for 1.0, on Homebrew as `prism-rc`.** On an
+earlier rc, `brew upgrade` brings it, and a service installed with
+`prism install` restarts into it by itself once nothing is going through
+prism. To try it from v0.6.x, see
+[v1.0.0-rc.1](https://github.com/webvictim/prism/releases/tag/v1.0.0-rc.1),
+which also describes everything new in 1.0.
+
+Two fixes: Pi on Claude models after a tool is enabled mid-session, and
+tsh mode after logging in to Teleport again.
 
 ### Fixed
 
@@ -27,9 +37,10 @@ call out when more than that is needed.
   renews it (`tsh app login`) when your login comes back after
   expiring, and when the cluster answers `invalid session` anyway, at
   most once a minute per app. It does this only while you have a live
-  login, so it never opens a browser by itself. `prism doctor` now explains that 403 when it
-  sees it. Restarting a tunnel that was stopped before it started
-  listening no longer waits a minute first (#33).
+  login, so it never opens a browser by itself. `prism doctor` now
+  explains that 403 when it sees it. Restarting a tunnel that was
+  stopped before it started listening no longer waits a minute first
+  (#33).
 
 ## [v1.0.0-rc.3] — 2026-12-07
 
@@ -1916,7 +1927,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
-[Unreleased]: https://github.com/webvictim/prism/compare/v1.0.0-rc.3...HEAD
+[v1.0.0-rc.4]: https://github.com/webvictim/prism/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [v1.0.0-rc.3]: https://github.com/webvictim/prism/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [v1.0.0-rc.2]: https://github.com/webvictim/prism/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [v1.0.0-rc.1]: https://github.com/webvictim/prism/compare/v0.6.3...v1.0.0-rc.1

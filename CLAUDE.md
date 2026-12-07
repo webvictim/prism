@@ -2440,6 +2440,21 @@ narrowed or `--overwrite` config with `prism exec pi`.
   model quirk — verified for GPT-6 Luna and 6.1 Sol, including `:high`,
   and from a captured request for claude-opus-5-5 (2026-11-29).
 - **Pi's Messages models routed through prism get
+  `compat.supportsMidConvoToolChanges` and `supportsMessageThreads`
+  false** (`piSetMessagesCompat`, #34), kept entries included, and even
+  over a user's own `true`. Pi's catalog marks claude-opus-5-5 and
+  claude-sonnet-5-5 for tool changes, which prism copies, so a tool
+  enabled mid-session (an extension's `pi.setActiveTools`) went out as a
+  `tool_addition` content block, and the gateway refused the request
+  ("Input tag 'tool_addition' found using 'type' does not match any of
+  the expected tags"). Off, Pi puts the tool in the top-level `tools`.
+  Threads (the `thread` field, sending only new messages) are off in Pi
+  for anything but api.anthropic.com unless the catalog says otherwise,
+  and the gateway refuses them too. `supportsMidConvoSystemMessages`
+  stays on, and the test below passed with it on. Verified
+  with Pi 1.8.0 on claude-opus-5-5 (2026-12-07): an extension tool that
+  activates a second one fails on the old config and works on this one.
+- **Pi's Messages models routed through prism get
   `compat.sendSessionAffinityHeaders: true`.** `prism setup pi` and
   launcher refreshes apply it even to existing entries with no model
   discovery result, and preserve an explicit per-model `false` in

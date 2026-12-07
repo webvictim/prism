@@ -838,7 +838,9 @@ func piAffinityChoices(provider map[string]any) map[string]bool {
 // piSetMessagesCompat configures models that send Anthropic Messages to
 // prism's router at base. Models inherit the provider's api and url unless
 // they override them. Session affinity defaults to on unless the user
-// chose a value for the model.
+// chose a value for the model. Native tool changes and message threads
+// are forced off even over a user's own true, unlike affinity: the gateway
+// refuses both, so a true there could only break the session.
 func piSetMessagesCompat(models []map[string]any, api, url, base string, choices map[string]bool) {
 	for _, entry := range models {
 		a, _ := entry["api"].(string)

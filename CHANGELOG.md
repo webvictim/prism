@@ -6,6 +6,73 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.0.0-rc.3] — 2026-12-07
+
+**A release candidate for 1.0, on Homebrew as `prism-rc`.** On an
+earlier rc, `brew upgrade` brings it, and a service installed with
+`prism install` restarts into it by itself once nothing is going through
+prism. To try it from v0.6.x, see
+[v1.0.0-rc.1](https://github.com/webvictim/prism/releases/tag/v1.0.0-rc.1),
+which also describes everything new in 1.0.
+
+Mostly fixes from a review of the beam code: beams that could be left
+running with nothing to end them, and a few ways a request could get
+past `beam_mode required` unrecorded.
+
+### Changed
+
+- **`prism beam end` ends only this repository's beams**, plus the one
+  `prism beam start` runs with recording off. In a repository with no
+  beam it ends nothing, says how many other beams are running, and
+  points at `prism beam end --all`. Before, it ended every beam there,
+  so running it from the wrong directory ended every session's.
+- **A `config.json` that doesn't parse stops the daemon**, with the
+  parse error in its log. Before, the daemon ran as if recording were
+  off, which with `beam_mode required` sent inference unrecorded. Under
+  `prism install` the service retries every few seconds until the file
+  is fixed; every prism command already warns about it.
+- **A launch restarts the daemon only for a newer release.** A daemon
+  from a later release, or from a source build, is left running.
+
+### Fixed
+
+- **Beams left running.** A beam replaced in its session's slot (two
+  launches at once, a request during reattach, a standby claimed over a
+  session's own beam) is now ended, not left to expire. After a restart
+  with no network yet, the daemon keeps its beams' records and retries,
+  instead of losing track of them. `prism beam end` also ends beams
+  still waiting to be resumed, and `prism move` ends the old cluster's
+  beams before switching.
+- **Requests sent unrecorded in `beam_mode required`.** A request whose
+  beam was ended while it started is refused rather than sent straight
+  to the cluster.
+- **The local repository path no longer reaches Anthropic.** In
+  forward-proxy mode (`claude_forward_proxy_mode`), requests prism
+  passes on to api.anthropic.com itself (every path but
+  `/v1/messages`) no longer carry prism's `X-Prism-*` headers.
+- **`help` never acts.** `prism beam end help` ended the repository's
+  beams; `prism beam`, `login`, `setup` and `move` now print help for a
+  bare `help`, as they already did for `--help`.
+- **Pi thinking levels.** With a lapsed login, `prism setup pi` (or a
+  launch) recorded a Kimi or GLM model as having no thinking levels, and
+  never asked again. It now leaves the model to ask about next time.
+- **Beam limits and idling.** At `beam_max`, prism ends one idle beam and
+  stays within the cap. Time asleep counts towards a beam's two idle
+  hours. The login-expiry warning comes once, not every 5 minutes, and a
+  second session waits for a login already in progress instead of being
+  refused.
+- **`prism beam link --pr`** shows an expired beam as ended at its
+  expiry, not "(in use)".
+- **`prism beam test`** removes its beam when interrupted with Ctrl-C.
+- **`prism setup beams`** no longer reinstalls a skill removed with
+  `prism setup skill --remove`.
+- **`prism status --json`**: since 1.0, a quota's `output_tokens` and
+  `input_tokens` can be `null`, when the limits could be read but the
+  usage couldn't. Scripts reading those two fields should allow for it.
+
+Recording in Beams and `prism move` are supported on macOS and Linux.
+They build for Windows, but haven't been tested there.
+
 ## [v1.0.0-rc.2] — 2026-12-04
 
 **A release candidate for 1.0, on Homebrew as `prism-rc`.** On rc.1,
@@ -1824,6 +1891,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.0.0-rc.3]: https://github.com/webvictim/prism/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [v1.0.0-rc.2]: https://github.com/webvictim/prism/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [v1.0.0-rc.1]: https://github.com/webvictim/prism/compare/v0.6.3...v1.0.0-rc.1
 [v0.6.3]: https://github.com/webvictim/prism/compare/v0.6.2...v0.6.3

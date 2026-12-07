@@ -869,7 +869,7 @@ running the agent in the beam (only the inference needs to be there).
   started beam in off mode is the manual one, which would carry
   everything. The lifecycle checks (idle end, idle-at-rotation, lose,
   login warning) therefore ask "is this the manual beam" (`rec.Key ==
-  manualLane`), not "is the mode off": otherwise a `--beam` session's
+  ManualLane`), not "is the mode off": otherwise a `--beam` session's
   beam would never idle out. Idle end and idle-at-rotation spare the
   manual beam only while the mode is off (`leftToOwner`): in any other
   mode nothing sends it traffic. Like `beam_mode off`, `--no-beam` is
@@ -915,8 +915,16 @@ running the agent in the beam (only the inference needs to be there).
   `ANTHROPIC_CUSTOM_HEADERS` (verified sent in router and platform mode),
   Codex via its provider's `http_headers` — and **stripped by the
   `egress.Switch` from everything it sends**: a local path never reaches a
-  recording (verified in a chunk). It drives cap-time sharing and which
-  beams `prism beam link --pr` and `prism beam end` pick.
+  recording (verified in a chunk). The forward proxy's passthrough to the
+  real api.anthropic.com (`forwardUpstream`, every path but
+  `/v1/messages*`) bypasses the Switch, so it drops every `X-Prism-*`
+  header itself (`dropPrismHeaders`): Claude Code sends its custom
+  headers to whatever it takes for the API. It drives cap-time sharing
+  and which beams `prism beam link --pr` and `prism beam end` pick.
+  **`prism beam end` ends this repository's beams and the manual one, and
+  nothing else**: with none for the repository it says how many others
+  run and points at `--all`. It used to end every beam then, so an agent
+  following the skill from the wrong directory ended every session's.
 - `egress.Switch` is the `Transport` of the router's proxies, chatcompat's
   client and the MITM tunnel proxy. Its base, what reaches the tunnels
   directly, is `router.TunnelTransport` (main's pooled transport, with 64
@@ -2064,7 +2072,10 @@ Other tools parse it to decide whether to start work, and run it before
 every batch, so keep it cheap. Adding a field is fine. Removing one or
 changing what it means bumps `schema`. Every key is printed on every
 run (`null` when unknown), and `prism status` without the flag doesn't
-change.
+change. 1.0 made a quota's `output_tokens` and `input_tokens`
+nullable, for limits read without usage, and kept schema 1 by decision
+(2026-12-05): only a script reading those two fields on a login without
+`editor` would notice, and a bump would turn away callers checking for 1.
 
 ### `--help` must never act
 

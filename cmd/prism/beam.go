@@ -198,11 +198,11 @@ func beamStatus(args []string) error {
 func laneLabel(r beam.Record) string {
 	k := r.Key
 	switch {
-	case k == "standby":
+	case k == beam.StandbyLane:
 		return "standby (unclaimed)"
-	case k == "shared":
+	case k == beam.SharedLane:
 		return "untagged traffic"
-	case k == "manual":
+	case k == beam.ManualLane:
 		return "everything (beam start)"
 	case strings.HasPrefix(k, "repo:"):
 		return "repository"
@@ -237,7 +237,12 @@ func beamEnd(args []string) error {
 	// Without a repository named, the daemon ends every beam.
 	b, code, err := beamRequestIn(http.MethodPost, "end", 30*time.Second, !*all)
 	if code == http.StatusConflict {
-		fmt.Fprintln(os.Stderr, "prism: no beam is in use")
+		// None for this repository, or none at all; the daemon says which.
+		msg := "no beam is in use"
+		if err != nil {
+			msg = err.Error()
+		}
+		fmt.Fprintln(os.Stderr, "prism: "+msg)
 		return nil
 	}
 	if err != nil {

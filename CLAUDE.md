@@ -19,7 +19,8 @@ There is no linter wired up beyond `go vet`. CI
 (`.github/workflows/ci.yml`) runs on every pull request and every push to
 `main`: gofmt, vet for linux/darwin/windows, a build of
 every release target, `go test -race ./...` on Linux, `go test ./...` on
-macOS, and `tools/unwrap_md_test.py`. Keep it passing locally first; the
+macOS, and the release tooling's tests (`tools/unwrap_md_test.py`,
+`tools/release_pr_comments_test.py`). Keep it passing locally first; the
 same commands are listed above. `main` has two rulesets: no force
 pushes (nobody bypasses it), and the `linux` and `macos` jobs must pass
 and a pull request needs one approving review (re-approved after any
@@ -2543,6 +2544,18 @@ rather than paraphrased from commit subjects:
      `brew upgrade` brings each new release and the daemon restarts into
      it by itself.
    - **`Formula/prism.rb` gets stable releases only.**
+4. **Contributors are told which release has their change**, by the
+   release workflow's `comment-prs` job (`tools/release-pr-comments.py`)
+   once the release is published: every merged pull request in the
+   release whose author isn't the owner or a bot gets a comment from
+   `github-actions[bot]` naming the version and the `brew upgrade` that
+   brings it. A pre-release counts from the previous tag, a stable release
+   from the previous stable one, so a change that shipped in an rc is
+   announced again when it reaches stable. A pull request with a comment
+   already linking that release's page is skipped, so a re-run (or the
+   comment posted by hand on #34 before this existed) gets no duplicate.
+   Check the job's log after a release; `--dry-run` shows what it would
+   post for any tag.
 
 ## What not to do
 

@@ -16,6 +16,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Determine version
         id: version
@@ -38,7 +40,9 @@ jobs:
         run: go test ./...
 
       - name: Test release-notes tooling
-        run: python3 tools/unwrap_md_test.py
+        run: |
+          python3 tools/unwrap_md_test.py
+          python3 tools/release_pr_comments_test.py
 
       - name: Build binaries
         run: |
@@ -75,3 +79,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "${{ steps.version.outputs.tag }}" --repo "${{ github.repository }}" --draft=false --prerelease --latest=false
+
+  # Once the release is out, tell everyone but the owner whose pull
+  # request it contains which version it shipped in. A job of its own, so
+  # nothing here can affect the release, and with only the permissions it
+  # needs. Comments come from github-actions[bot], at most one per pull
+  # request per release (tools/release-pr-comments.py).
+  comment-prs:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Comment on contributors' pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: python3 tools/release-pr-comments.py "$TAG" --repo "${{ github.repository }}"

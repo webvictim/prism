@@ -55,7 +55,9 @@ jobs:
         run: go test -race ./...
 
       - name: Release-notes tooling
-        run: python3 tools/unwrap_md_test.py
+        run: |
+          python3 tools/unwrap_md_test.py
+          python3 tools/release_pr_comments_test.py
 
   macos:
     runs-on: macos-latest

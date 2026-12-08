@@ -6,6 +6,109 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.0.0] — 2026-12-08
+
+**prism 1.0 can record your agent sessions in Teleport Beams, and it is
+off until you switch it on.** Upgrading changes nothing about where your
+inference goes. Policy asks for every pull request with AI-generated code
+to link to a session recorded in Beams; with recording on you get one
+without working in a beam.
+
+Upgrade with `brew upgrade prism`. A service installed with `prism
+install` restarts into it by itself once nothing is going through prism;
+otherwise run `prism down && prism up`. On `prism-rc`, `brew upgrade`
+brings it too: it is rc.4 plus the Pi fix below.
+
+To record your sessions:
+
+- **On the company's central Beams tenant:** `prism move <cluster>`
+  moves this machine there and switches recording on. See [Moving to the
+  central Beams
+  tenant](https://github.com/webvictim/prism/blob/main/docs/moving-to-central.md).
+- **On the cluster prism already uses:** `prism setup beams`.
+
+Then open a pull request as usual and add the output of `prism beam link
+--pr` to its description. The `prism-beams` skill, which prism installs
+for Claude Code once recording is on, teaches your agents to do it for
+you.
+
+### Added
+
+- **Recording in Beams** (`beam_mode`). Your agent, code and tools stay
+  on this machine; only the LLM traffic goes out through a beam, so the
+  session is recorded, summarised and classified as if it had run there.
+  - Each agent session gets a beam of its own, started with its first
+    request (about 15 seconds; `prism claude` and the other launchers
+    start one ahead). It is ended, and summarised, after two hours
+    unused, and work running past a beam's 11-hour life moves to a
+    successor without a pause.
+  - With recording on, a request no beam can be had for, usually because
+    your Teleport login ran out, is refused rather than sent unrecorded.
+    Your agent shows why, with a link that logs you back in.
+  - `prism beam link --pr` prints the section for a PR description, and
+    the `prism-beams` skill teaches your agents to add it themselves.
+  - `prism beam status`, `end` and `test`, and `prism login`.
+- **`prism setup beams`** switches recording on for the cluster prism
+  already uses, after checking you can start a beam there.
+- **`prism move <cluster>`** moves this machine to another cluster. It
+  logs you in there, checks the cluster serves the LLM apps and, when
+  your sessions will be recorded, that Beams work end to end with a test
+  beam, then switches prism over and restarts it on the same port.
+  Nothing changes if a check fails, and your old config is backed up.
+  Moving to the company's central Beams tenant also switches recording
+  on, as policy there requires; any other cluster keeps your recording
+  settings. Either way prism ends on your own login, since a tbot
+  identity belongs to the old cluster.
+
+### Changed
+
+- **`prism up` logs you in for 30 hours, not 12.** With no Teleport
+  login, `prism up` (and a launcher bringing prism up) let `tsh app
+  login` sign you in for tsh's default 12 hours. It now asks for 30, as
+  `prism login` does (your roles may allow less).
+- **A `config.json` that doesn't parse stops the daemon**, with the
+  parse error in its log, rather than running as if it were empty. Under
+  `prism install` the service retries every few seconds until the file
+  is fixed; every prism command already warns about it.
+- **`prism status --json`**: a quota's `output_tokens` and
+  `input_tokens` can now be `null`, when the limits could be read but
+  the usage couldn't. Scripts reading those two fields should allow for
+  it.
+
+### Fixed
+
+- **Pi showed none of prism's models after its catalog refreshed.** Pi's
+  model catalog changes without a Pi release, and it began carrying a
+  value (`compat.supportsTemperature`) that Pi 1.8.0 refuses in
+  models.json. prism copied it into the entries it writes, and Pi then
+  rejected the whole file ("Invalid models.json schema"), `prism-*`
+  providers included. prism now has the installed Pi check the file
+  before writing it, leaves out whatever Pi refuses, and says what it
+  left out. `prism pi` applies it at the next launch; otherwise run
+  `prism setup pi`. Thanks to Maja Cieślak for the report (#39).
+- **Pi on Claude models failed once a tool was enabled mid-session.**
+  An extension that turns on a tool partway through a session made the
+  next request fail with a 400 naming `tool_addition`. prism now turns
+  that off for the Claude models it routes, and message threads too,
+  which the gateway doesn't accept either. Thanks to Isaiah Becker-Mayer
+  (#34).
+- **In tsh mode, every request failed with a 403 `invalid session` after
+  logging in to Teleport again**, until `tsh logout` and a new login.
+  prism now renews the app certificate when your login comes back, and
+  when the cluster answers `invalid session`, only ever with a live
+  login, so it never opens a browser by itself. `prism doctor` explains
+  that 403 when it sees it (#33).
+- **statusline recovers when the prism it runs is gone.** When the prism
+  binary `prism setup statusline` recorded was removed, statusline kept
+  showing its last quota reading, marked `(stale)`, for good. The next
+  `prism claude` now points it at the current prism.
+- **A command started with no input no longer asks you questions.**
+  prism took `/dev/null` for a terminal, so a prism run from a script or
+  launchd could start an interactive `tsh login`.
+
+Recording in Beams and `prism move` are supported on macOS and Linux.
+They build for Windows, but haven't been tested there.
+
 ## [v1.0.0-rc.4] — 2026-12-07
 
 **A release candidate for 1.0, on Homebrew as `prism-rc`.** On an
@@ -1927,6 +2030,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.0.0]: https://github.com/webvictim/prism/compare/v0.6.3...v1.0.0
 [v1.0.0-rc.4]: https://github.com/webvictim/prism/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [v1.0.0-rc.3]: https://github.com/webvictim/prism/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [v1.0.0-rc.2]: https://github.com/webvictim/prism/compare/v1.0.0-rc.1...v1.0.0-rc.2

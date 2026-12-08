@@ -2455,6 +2455,24 @@ narrowed or `--overwrite` config with `prism exec pi`.
   stays on, and the test below passed with it on. Verified
   with Pi 1.8.0 on claude-opus-5-5 (2026-12-07): an extension tool that
   activates a second one fails on the old config and works on this one.
+- **The installed Pi checks models.json before prism writes it**
+  (cmd/prism/pi_check.go, #39). Pi's catalog is published apart from its
+  releases and loaded without the models.json validator, so it can carry
+  values that the same Pi refuses in models.json, and Pi then rejects the
+  whole file, prism's providers included. On 2026-12-08 the catalog gained
+  `compat.supportsTemperature: "effort-none"` on every OpenAI model, where
+  Pi 1.8.0 takes only a boolean there. So `prism setup pi` and `prism pi`
+  run `pi --list-models` with `PI_OFFLINE=1` on the new file in a scratch
+  `PI_CODING_AGENT_DIR`, read the paths in its "Invalid models.json
+  schema" report, and leave those fields out of prism's providers (the
+  mirror and the "via prism" ones), never a user's own. Pi lists only eight
+  errors a run, so a rejected value is dropped from that field in every
+  one of prism's entries at once. Left out, a field is unset, which is
+  how that Pi reads a value it doesn't know anyway. A check that passes is
+  remembered (`pi-models-check.json`: the file's hash and the Pi's, which
+  for Pi's installer includes `install/current-version`, since its
+  launcher script never changes), so only a new catalog or a new Pi costs
+  the 0.3 s. A Pi that can't be run writes the file as before.
 - **Pi's Messages models routed through prism get
   `compat.sendSessionAffinityHeaders: true`.** `prism setup pi` and
   launcher refreshes apply it even to existing entries with no model

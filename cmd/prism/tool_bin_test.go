@@ -502,7 +502,14 @@ func (s toolSandbox) launch(t *testing.T, launcher func([]string) error, args []
 	if err := launcher(args); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	return s.runs(t)
+	return slices.DeleteFunc(s.runs(t), isPiCheckRun)
+}
+
+// isPiCheckRun is prism asking Pi about the models.json it is about to
+// write (pi_check.go), which launch leaves out of what it returns.
+func isPiCheckRun(r toolRun) bool {
+	dir, _ := envValue(r.env, "PI_CODING_AGENT_DIR")
+	return slices.Equal(r.args, []string{"--list-models"}) && strings.Contains(dir, "prism-pi-check-")
 }
 
 func (s toolSandbox) runs(t *testing.T) []toolRun {

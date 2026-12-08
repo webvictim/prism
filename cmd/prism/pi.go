@@ -31,6 +31,8 @@ func cmdPi(args []string) error {
 		return setupPi(args[1:])
 	}
 	return runToolWithPrismSetup("pi", args, func(bin string, port int, env []string) error {
+		piValidate = newPiValidator(bin, piCheckMemoPath())
+		defer func() { piValidate = nil }()
 		return configurePiForLaunch(bin, port, env, args)
 	})
 }
@@ -115,9 +117,16 @@ func setupPi(args []string) error {
 		return errNoViaPrismModels
 	}
 
+	if bin, err := resolveToolBin("pi"); err == nil {
+		piValidate = newPiValidator(bin, piCheckMemoPath())
+		defer func() { piValidate = nil }()
+	}
 	res, err := writePiModelsConfig(piDir, port, cfg.PiRouteOwnModels, *anthropicModel, *openaiModel, via, *overwrite)
 	if err != nil {
 		return err
+	}
+	if len(res.Dropped) > 0 {
+		fmt.Fprintf(os.Stderr, "prism: left out of %s what this Pi refuses there, copied from its newer model catalog: %s\n", res.Path, piDroppedSummary(res.Dropped))
 	}
 
 	if res.Backup != "" {
@@ -252,6 +261,9 @@ func preparePiForLaunch(piDir string, port int, routeOwn, offline bool, marker s
 	if errors.Is(err, errChangedMeanwhile) || errors.Is(err, errNotWritten) {
 		fmt.Fprintf(os.Stderr, "prism: not refreshing Pi's models: %v\n", err)
 		return res, nil
+	}
+	if err == nil && len(res.Dropped) > 0 {
+		fmt.Fprintf(os.Stderr, "prism: left out of Pi's models.json what this Pi refuses there, copied from its newer model catalog: %s\n", piDroppedSummary(res.Dropped))
 	}
 	return res, err
 }
@@ -459,6 +471,7 @@ type piResult struct {
 	Keyed    map[string]bool     // Pi's own provider → its mirror carries a key, prism's or the user's
 	Added    map[string][]string // prism provider → models added
 	ViaPrism int                 // models under prism's providers afterwards
+	Dropped  []string            // catalog fields left out because Pi rejects them (pi_check.go)
 }
 
 // writePiModelsConfig writes models.json: Pi's own anthropic and openai
@@ -570,6 +583,10 @@ func writePiModelsConfig(piDir string, port int, routeOwn bool, anthropicModel, 
 		return res, err
 	}
 	data = append(data, '\n')
+	// Checked even when it matches the file, which an earlier prism may
+	// have written with what this Pi refuses; remembered, so only a change
+	// costs a check.
+	data, res.Dropped = piCheckModels(piValidate, data, orig)
 	if string(data) == string(orig) {
 		return res, nil
 	}

@@ -1,0 +1,45 @@
+name: Pi compatibility
+
+# Pi publishes its model catalog apart from its releases, so a catalog
+# change can break the models.json prism writes with no release on either
+# side (#39). Every night, and on demand, this builds main's prism, fetches
+# Pi's live catalog with each Pi below, runs `prism setup pi` and checks
+# that Pi accepts the result (tools/pi-compat.sh). No cluster, no tokens.
+# It also warns when prism had to leave catalog values out, which is the
+# early sign of the next such change.
+on:
+  pull_request:
+    paths:
+      - 'cmd/prism/pi*.go'
+      - 'cmd/prism/via_prism*.go'
+      - 'tools/pi-compat.sh'
+      - '.github/workflows/pi-compat.yml'
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pi:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The current release, and the one before it that people still run.
+        pi: ['latest', '1.7.0']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install Pi ${{ matrix.pi }}
+        run: npm install -g "@earendil-works/pi-coding-agent@${{ matrix.pi }}"
+      - name: Build prism
+        run: go build -o "$RUNNER_TEMP/prism" ./cmd/prism
+      - name: Pi accepts prism's models.json
+        run: tools/pi-compat.sh "$RUNNER_TEMP/prism"

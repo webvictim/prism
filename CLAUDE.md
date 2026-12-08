@@ -20,7 +20,13 @@ There is no linter wired up beyond `go vet`. CI
 `main`: gofmt, vet for linux/darwin/windows, a build of
 every release target, `go test -race ./...` on Linux, `go test ./...` on
 macOS, and the release tooling's tests (`tools/unwrap_md_test.py`,
-`tools/release_pr_comments_test.py`). Keep it passing locally first; the
+`tools/release_pr_comments_test.py`). `pi-compat.yml` runs nightly (and
+on pull requests touching prism's Pi code): it builds prism, fetches Pi's
+live catalog with the latest Pi and 1.7.0, runs `prism setup pi` in a
+scratch home and fails if Pi refuses the models.json
+(`tools/pi-compat.sh`, no cluster or tokens), warning when prism had to
+leave catalog values out. Pi's catalog changes without a release (#39),
+so nothing else would notice first. Keep it passing locally first; the
 same commands are listed above. `main` has two rulesets: no force
 pushes (nobody bypasses it), and the `linux` and `macos` jobs must pass
 and a pull request needs one approving review (re-approved after any

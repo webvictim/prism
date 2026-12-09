@@ -26,8 +26,11 @@ live catalog with the latest Pi and 1.7.0, runs `prism setup pi` in a
 scratch home and fails if Pi refuses the models.json
 (`tools/pi-compat.sh`, no cluster or tokens), warning when prism had to
 leave catalog values out. Pi's catalog changes without a release (#39),
-so nothing else would notice first. Keep it passing locally first; the
-same commands are listed above. `main` has two rulesets: no force
+so nothing else would notice first. Keep it passing locally first: the
+block above, plus `gofmt -l .`, `GOOS=darwin GOARCH=arm64 go vet ./...`,
+the darwin builds (`GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/prism`, and amd64),
+`go test -race ./...`, `python3 tools/unwrap_md_test.py` and
+`python3 tools/release_pr_comments_test.py`. `main` has two rulesets: no force
 pushes (nobody bypasses it), and the `linux` and `macos` jobs must pass
 and a pull request needs one approving review (re-approved after any
 later push) before a merge. Repository admins bypass the second, so
@@ -83,12 +86,8 @@ Nothing reaches a real cluster, a real tsh or the developer's own prism.
   `PRISM_NO_DESKTOP_NOTIFY=1`, which `desktopNotify` honours by logging
   the message instead. A scratch `HOME` and `PATH` don't stop it, since
   the daemons run in the developer's login session and osascript is
-  called by absolute path; before this, a test run that hit a beam
-  refusal put "Inference is paused" on the developer's desktop.
-
-It found its first bug on its first run: translated chat/completions
-replies recorded no cache reads, because `internal/capture` read chat
-usage without `prompt_tokens_details`.
+  called by absolute path; without it, a test run that hits a beam
+  refusal puts "Inference is paused" on the developer's desktop.
 
 ### Live tests
 
@@ -288,7 +287,7 @@ live/                  the real binary against a real cluster (`-tags live`)
 ## State file
 
 `~/.config/prism/state.json` stores the daemon PID and port assignments.
-Much simpler than before — no certificates, no bearer tokens. Beam egress
+It holds no certificates or bearer tokens. Beam egress
 keeps its own records in `beams.json` beside it.
 `prism up` holds an exclusive lock on `state.json.lock` (`lockUp`) from
 reading the state until the router answers, so two at once take turns:
@@ -307,6 +306,8 @@ A running prism in tbot mode owns four 127.0.0.1 listeners:
 
 In tsh mode there's no diag port, so three listeners total. There is no
 separate control/health port — `/_prism/health` is hung off the router.
+With beam egress on, each running beam adds two more: its `tsh ssh -L`
+forwards, on free ports (`freePorts(2)` in `internal/beam/manager.go`).
 
 The router takes no credential, so it answers an origin-form request
 with a logged 403 (`router: refused …`) when its Host, or its `Origin`
@@ -326,7 +327,7 @@ any case:
   `host.lima.internal`, are how an agent in a container or VM reaches the
   host's 127.0.0.1, and a web page can't carry them. Lima is the one
   that matters most: prism's own login flow is verified from a Lima VM
-  (see Beam egress). #17 shipped with Docker's alone.
+  (see Beam egress).
 - **`router_allowed_hosts`** (comma-separated, read at daemon startup,
   `router.SetAllowedHosts`) adds names for any other route, such as a
   bare address. It is the escape hatch, so a refused client needs no
@@ -362,8 +363,7 @@ hands out or calls itself uses `127.0.0.1`.
     `prism doctor` names the refusal and the fix. faketsh's gateway
     reproduces it (`endedAppSessions`, cleared by `app login`).
   - **The supervisor waits for the subprocess alongside its port**, so
-    one killed before it listens restarts at once. It used to wait out the
-    full 60 seconds first, which the test for the above found.
+    one killed before it listens restarts at once.
 - **tbot** (recommended for unattended use): Machine ID with bound-keypair
   join. Self-refreshing. Configure via `prism tbot bootstrap` +
   `prism tbot configure`. Resource names include the hostname
@@ -489,7 +489,7 @@ requests, identically for the router and the MITM forward proxy:
   tenant that runs short. Claude Code itself asks for `medium` on
   claude-opus-5-5 and `high` on claude-sonnet-5 when nothing is set
   (captured from 2.1.334 with an empty config directory, 2026-12-02).
-  #11 said it sends `xhigh`; that is a chosen level, not the default. It lives in
+  A request with `xhigh` comes from a chosen setting, not the default. It lives in
   `scrub.Extra` and is read at daemon startup, like the strip lists, and
   runs before the non-streaming cap, so `low` survives that cap. Both
   the lowering and the non-streaming drop log a `scrub:` line in debug
@@ -1053,7 +1053,7 @@ running the agent in the beam (only the inference needs to be there).
   port, **only when `Status.Busy` (the Switch's in-flight count, every
   route) is zero** and only on an interactive launch: a restart cuts every stream,
   the user's own prism-hosted sessions included. No v0.x daemon has
-  `/_prism/beam`, so the first upgrade still needs `prism down && prism up`,
+  `/_prism/beam`, so upgrading from v0.x needs `prism down && prism up`,
   unless a v0.6 service's binary watch restarts it.
 - `/_prism/beam/*` POSTs require `X-Prism-Control`, which a web page can't
   send cross-origin without a preflight prism never answers — beams are
@@ -1082,7 +1082,7 @@ survive `identityHeaderNames` (`sink.go`). **Pi's session headers and
 OpenCode's `x-opencode[-parent]-session-id` aren't recognised by replay**
 (upstream change needed). Prism uses them to pick a beam, but replay
 still shows their traffic within a beam as one undivided conversation.
-chatcompat used to drop every client header; it now forwards
+chatcompat forwards
 `chatcompat.ForwardedHeaders` (identification only, never credentials —
 `TestForwardedHeadersCarryNoCredentials`).
 
@@ -1146,7 +1146,7 @@ claude.ai login — or a lapsed one — stops at
   while still printing the report** — parse stdout, never branch on the
   exit status, or "nobody is logged in" reads as "don't touch the login".
   A probe that genuinely fails leaves auth alone.
-- `claude_auth` (`auto`/`token`/`login`) overrides both. `token` is the
+- `claude_auth` (`auto`/`token`/`login`/`platform`) overrides both. `token` is the
   escape hatch for a login that still *reports* as usable but isn't —
   the report is Claude Code's cached state and survives the network
   being unplugged, so prism can't detect a dead account itself.
@@ -1158,7 +1158,8 @@ key is untrusted until approved, and raises a "Detected a custom API key
 token path has no such gate. That's also why `opencode` keeps the
 dummy `ANTHROPIC_API_KEY` and `claude` doesn't — OpenCode needs a key to
 list a provider's models, and doesn't show that prompt. Pi gets no dummy
-key at all: with one it lists the provider's whole catalog.
+key from `toolEnv`: with one it lists the provider's whole catalog (the
+exceptions are under Pi specifics).
 
 ### Managed settings that pin sign-ins
 
@@ -1247,7 +1248,8 @@ tunnel. The tunnel authenticates via mTLS — dummy tokens from env vars
 (e.g. `teleport`) would otherwise be rejected by the gateway.
 
 `internal/chatcompat` gets there differently: it builds a fresh upstream
-request carrying only `Content-Type` and `Accept`, so client auth headers
+request carrying `Content-Type`, `Accept` and the identification headers in
+`chatcompat.ForwardedHeaders` (never credentials), so client auth headers
 can't leak through by accident.
 
 ## Forward proxy mode (Remote Control compatibility)
@@ -1750,14 +1752,14 @@ few seconds after the router listens (what `prism tbot reset`'s final
 check waits out), and get a 502. A client that retries a 5xx rides it
 out. In tsh mode the tunnels were back within 0.2 s.
 
-**`prism version` output is an interface now.** Every daemon from this
-change on runs the new binary's `version` and looks for a line starting
+**`prism version` output is an interface.** Every daemon with the binary
+watch runs the new binary's `version` and looks for a line starting
 `prism ` before restarting into it. A release that changed that output
 would quietly stop older daemons from restarting into it.
 
-**The first upgrade onto this still needs a manual restart.** The daemon
-already running predates the check, so the upgrade that brings it in
-takes `prism down && prism up` (or a reboot), like every upgrade before.
+**Upgrading from a release without this check needs a manual restart.** The
+daemon already running predates the check, so that upgrade takes
+`prism down && prism up` (or a reboot).
 
 **Why not a path unit or WatchPaths.** A systemd `PathChanged=` on
 `opt/prism/bin/prism` fired for neither the opt symlink swap nor the
@@ -1827,7 +1829,7 @@ Three details worth knowing about:
   as a complaint and must not count towards the verdict. Two tbots on
   prism's own config *is* a hard failure: same duplicate-renewal hazard
   as a cloned machine. The fix for both that and a leftover is `prism
-  up`, since the daemon now stops leftovers itself.
+  up`, since the daemon stops leftovers itself (`stopOrphanedTbots`).
 - **`tbot version`** names the tbot the daemon will run (found the way
   the daemon finds it) and the cluster's version from the proxy's public
   `/webapi/find`. Below the cluster's `min_client_version` is a FAIL; a
@@ -2065,11 +2067,9 @@ papered over.
   in `prism up` so an interactive user gets the message directly.
   Refusing is the whole intervention: neither one touches `storage/`.
 - `prism tbot bootstrap` tells **cloned** and **renamed** apart, because
-  they want opposite advice. It used to print `tctl rm` for the old
-  token/role/bot whenever the sidecar's name lacked the hostname —
-  destructive on a clone, where the old host is alive and using them.
-  Now only the same-machine rename suggests removal, and the clone path
-  says to leave them alone.
+  they want opposite advice: only the same-machine rename suggests
+  `tctl rm` for the old token/role/bot, and the clone path says to leave
+  them alone, since on a clone the old host is alive and using them.
 - **A rename is a `--token-name` the user passed** that differs from the
   sidecar's. The hostname default can't count: the sidecar doesn't say
   which hostname its names came from, so names chosen by hand (which
@@ -2079,9 +2079,7 @@ papered over.
   clone's, so bootstrap stops and asks for `--token-name <old>` to keep
   them or new names to replace them.
 - Flag defaults can't say what the user asked for, so bootstrap reads
-  `fs.Visit` to decide whether an existing sidecar's names win. The old
-  comparison against generic defaults (`"prism-bot-token"`) was dead
-  once names became host-scoped.
+  `fs.Visit` to decide whether an existing sidecar's names win.
 
 ### `prism status` reports, `prism doctor` explains
 
@@ -2234,8 +2232,8 @@ codex exec -c 'model_providers.prism={…,supports_websockets=false}' \
   reading is `websocket`, which should say "not enabled for the active
   provider".
 
-**Model discovery** (`model_discovery`, **on** by default; added by
-an external contributor in #3, `cmd/prism/codex_models.go`) narrows Codex's
+**Model discovery** (`model_discovery`, **on** by default;
+`cmd/prism/codex_models.go`) narrows Codex's
 model picker to what the `openai` app serves. It reads the app's model
 list, asks Codex for its own catalog with `codex debug models`, keeps the
 entries the app serves with their metadata, and passes the result as
@@ -2576,8 +2574,8 @@ rather than paraphrased from commit subjects:
    brings it. A pre-release counts from the previous tag, a stable release
    from the previous stable one, so a change that shipped in an rc is
    announced again when it reaches stable. A pull request with a comment
-   already linking that release's page is skipped, so a re-run (or the
-   comment posted by hand on #34 before this existed) gets no duplicate.
+   already linking that release's page is skipped, so a re-run, or a
+   comment posted by hand, gets no duplicate.
    Check the job's log after a release; `--dry-run` shows what it would
    post for any tag. The job is its own workflow (`release-comments.yml`),
    so it can be re-run without the release:

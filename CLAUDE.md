@@ -28,10 +28,11 @@ scratch home and fails if Pi refuses the models.json
 leave catalog values out. Pi's catalog changes without a release (#39),
 so nothing else would notice first. Keep it passing locally first: the
 block above, plus `gofmt -l .`, `GOOS=darwin GOARCH=arm64 go vet ./...`,
-the darwin builds (`GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/prism`, and amd64),
-`go test -race ./...`, `python3 tools/unwrap_md_test.py` and
-`python3 tools/release_pr_comments_test.py`. `main` has two rulesets: no force
-pushes (nobody bypasses it), and the `linux` and `macos` jobs must pass
+the darwin builds (`GOOS=darwin GOARCH=arm64 go build -o /dev/null
+./cmd/prism`, and amd64), `go test -race ./...`, `python3
+tools/unwrap_md_test.py` and `python3 tools/release_pr_comments_test.py`.
+`main` has two rulesets: no force pushes (nobody bypasses it), and the
+`linux` and `macos` jobs must pass
 and a pull request needs one approving review (re-approved after any
 later push) before a merge. Repository admins bypass the second, so
 release-notes commits can still go straight to `main`; collaborators
@@ -306,8 +307,8 @@ A running prism in tbot mode owns four 127.0.0.1 listeners:
 
 In tsh mode there's no diag port, so three listeners total. There is no
 separate control/health port — `/_prism/health` is hung off the router.
-With beam egress on, each running beam adds two more: its `tsh ssh -L`
-forwards, on free ports (`freePorts(2)` in `internal/beam/manager.go`).
+Each running beam adds two more, whatever `beam_mode` says (a `prism
+beam start` or `--beam` beam too): its `tsh ssh -L` forwards, on free ports (`freePorts(2)` in `internal/beam/manager.go`).
 
 The router takes no credential, so it answers an origin-form request
 with a logged 403 (`router: refused …`) when its Host, or its `Origin`
@@ -489,8 +490,9 @@ requests, identically for the router and the MITM forward proxy:
   tenant that runs short. Claude Code itself asks for `medium` on
   claude-opus-5-5 and `high` on claude-sonnet-5 when nothing is set
   (captured from 2.1.334 with an empty config directory, 2026-12-02).
-  A request with `xhigh` comes from a chosen setting, not the default. It lives in
-  `scrub.Extra` and is read at daemon startup, like the strip lists, and
+  A request with `xhigh` comes from a chosen setting, not the default.
+  The cap lives in `scrub.Extra` and is read at daemon startup, like the
+  strip lists, and
   runs before the non-streaming cap, so `low` survives that cap. Both
   the lowering and the non-streaming drop log a `scrub:` line in debug
   mode, as the `max_tokens` cap does.
@@ -1082,9 +1084,8 @@ survive `identityHeaderNames` (`sink.go`). **Pi's session headers and
 OpenCode's `x-opencode[-parent]-session-id` aren't recognised by replay**
 (upstream change needed). Prism uses them to pick a beam, but replay
 still shows their traffic within a beam as one undivided conversation.
-chatcompat forwards
-`chatcompat.ForwardedHeaders` (identification only, never credentials —
-`TestForwardedHeadersCarryNoCredentials`).
+chatcompat forwards `chatcompat.ForwardedHeaders` (identification only,
+never credentials — `TestForwardedHeadersCarryNoCredentials`).
 
 **Verifying** needs a real beam and must not touch the developer's own
 daemon: scratch `HOME` (so `isServiceManaged()` is false) and

@@ -4,7 +4,7 @@
 Usage: tools/unwrap-md.py < section.md > body.md
 
 Used when turning a CHANGELOG.md section into a GitHub release body; see
-the "Releasing" section of CLAUDE.md.
+docs/dev/releasing.md.
 
 CHANGELOG.md is wrapped to ~80 cols to match the repo's other docs, but a
 GitHub release body is free text and the hard breaks read badly there.

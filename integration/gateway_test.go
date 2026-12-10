@@ -22,7 +22,7 @@ const appHeader = "X-Fake-App"
 // fakeGateway plays the cluster: Teleport's LLM proxy behind both app
 // tunnels, and the answers to every tsh command other than `proxy app`.
 //
-// Its refusals copy what CLAUDE.md records about the real gateway, each
+// Its refusals copy what docs/dev/gateway.md records about the real gateway, each
 // verified live there, so a quirk prism works around is a test here
 // instead of only a paragraph. It is strict where the real one is: a
 // field prism should have scrubbed gets the real gateway's 400.

@@ -9,7 +9,7 @@ import (
 )
 
 // claudeCodeRequest is the shape of a request Claude Code sends, carrying
-// each field CLAUDE.md records the gateway refusing.
+// each field docs/dev/gateway.md records the gateway refusing.
 func claudeCodeRequest() map[string]any {
 	return map[string]any{
 		"model":              "claude-opus-5-5",

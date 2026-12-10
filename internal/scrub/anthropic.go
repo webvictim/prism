@@ -34,7 +34,7 @@ var anthropicStripFields = []string{
 	// Claude Code only stops sending it for the session, so stripping it
 	// saves that round trip. Never add `thread` here: the gateway's 400 is
 	// what tells Claude Code to stop using server-side threads (see
-	// CLAUDE.md), and stripping it would silently lose the conversation.
+	// docs/dev/gateway.md), and stripping it would silently lose the conversation.
 	"data_flow",
 }
 

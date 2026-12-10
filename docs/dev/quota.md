@@ -1,0 +1,183 @@
+# Tenant token quotas
+
+Reading and displaying a Beams tenant's LLM token quota.
+
+## Tenant token quotas
+
+Beams tenants cap tokens per LLM app. The counters are
+`llm_endpoint_quota` resources, one per app (`anthropic`, `openai`), each
+with active windows: `interval_name` (`daily`, `lifetime`, …),
+`starts_at`/`ends_at` (absent for lifetime), and `input_tokens`/
+`output_tokens` (protojson strings). An exhausted window makes the LLM
+proxy answer **429** `tokens quota exceeded. Contact your Teleport
+administrator` (core `lib/srv/app/llm/errors`). The proxy sets no quota
+headers, so polling is the only option. Everything prism does with this is
+display only:
+
+- **Two reads, two permissions, each degrading on its own**
+  (`readQuota`, cmd/prism/quota.go):
+  - **limits** come from the apps listing's `spec.inference.quota`, which
+    needs only access to the apps: tbot identity, login or beam identity,
+    `beam-user` included. They're read from the daemon's model cache
+    (`cachedApps`), else a listing now via `clusterAppsFrom` (written back
+    to the cache). It's a v19 field: an 18.x tsh omits it and the defaults
+    apply. `tshwrap.TokenCount` takes a number or a protojson string and
+    never fails, so a surprise there can't cost prism its model list.
+  - **usage** (`GetLLMEndpointQuota`) wants `create` on `app_server` for a
+    user (`lib/auth/llm/llmv1/usage_service.go`, `authorizeView`, with a
+    TODO for a proper permission). Beams gives a tenant's first user
+    `editor`, which has it. **prism's tbot identity is refused**
+    (verified 2026-11-22), and by decision the bot role is not widened. So
+    it is read as the tsh login.
+
+  Limits with no usage (a login or beam without `editor`) are shown alone,
+  with the reason. `TestReadQuotaKeepsTheLimitsWhenUsageIsRefused` covers
+  it.
+- **Never an SSO login.** `readQuota` (cmd/prism/quota.go) checks
+  `tsh status` first, the same gate as `clusterAppsFrom`, and runs tctl
+  only with a live login. `captureTctlQuiet` has no stdin, captures stderr
+  and has a 10s deadline. No login, no tctl or access denied is a
+  *problem string* saved in the cache and shown dimly, never an error.
+  `TestReadQuotaNeverRunsTctlWithoutALogin` guards it.
+- **Always the configured cluster.** tctl gets `--auth-server=<proxy>` for
+  `quotaProxy(cfg)`: `config.Proxy`, and only inside a beam (`BEAM_ID`
+  set) with none configured, the beam's own `TELEPORT_PROXY`. A beam
+  belongs to one cluster. There's no sidecar or tsh-profile fallback, and
+  nothing at all with no proxy. `captureTctlQuiet` refuses an empty proxy, because
+  `tctlArgs` would drop the flag. `quota.json` records its proxy, and
+  `quota.Load` ignores a file written for another one.
+- **Limit order** (`quota.Resolve`): the cluster's, else compiled-in
+  defaults, with `quota_limits` (`anthropic=5M,…`) replacing the output
+  limit only, so the input limit (`Limit.InputSource`) still applies and
+  is marked assumed when it's the default. The defaults match the
+  live values (daily → 5M output / 35M input, reset at the server's
+  `ends_at`; lifetime → 30M / 90M; others unknown, so no percentage). The
+  defaults are the only constants besides the probe models, and are there
+  for the 18.x tsh that clusters pin today (`quota: null`). **The
+  percentage is the larger of output and input use**, because either
+  running out refuses requests, and which binds depends on the accounting.
+  The Anthropic endpoint counts uncached input alone (cache reads and
+  writes are excluded), so for Claude Code its input barely moves and
+  output binds. OpenAI's input includes cached tokens, and an agent
+  resends its context every turn, so input binds: odd-firefly's openai
+  lifetime window was 12.6M input / 0.6M output, 14% vs 2%. In the cloud
+  repo the values are environment-wide, set by the tenant operator
+  (`deploy/fluxcd/config/**/values.yaml`, `beam.*_tokens_quota`,
+  `quota_interval`), not per tenant.
+- **A stale reading is topped up** (`staleReadingRows`): once the cached
+  reading is older than `quotaReadingStale` (35m, statusline's max_age)
+  and its window is still open, each row is the reading plus this
+  machine's records since `fetched_at`, marked `≈` like an estimate.
+  **Its timestamp stays the reading's**: statusline gets that as
+  `observed_at` and adds `(stale)`, and `status --json` keeps
+  `fetched_at`, by decision, because the stale mark is what gets people to
+  log in again. When the cached problem is a missing login, the account
+  label also carries `• prism login expired`, or `• no prism login` with no
+  earlier reading (`statuslineLoginNote`, `statuslineAccountLabel`):
+  once, after the beam or tenant, rather than on both limits, and even
+  with `statusline_beam false`, which is why prism always installs the
+  account segment and blanks its label instead (statusline renders an
+  empty label as nothing). A divider separates the two limits.
+- **Estimates when the usage can't be read** (`estimatedRows`,
+  `quota.EstimateWindow`): this machine's own usage records for the
+  proxy, over the window the quota would count, shown marked `≈`
+  everywhere. In statusline that's the label `Claude ≈` plus
+  `"approximate": true`, a field statusline ignores today and that a
+  statusline change could render. In `status --json` it's
+  `approximate: true` with `fetched_at: null` (an estimate from this
+  machine alone; a topped-up reading keeps its `fetched_at`). An estimate is a lower
+  bound in principle (other users and beams count too), but it can briefly
+  read above the tenant's counter, which lags about 2 minutes. It is made
+  only on evidence that the tenant has a quota: an earlier reading, whose
+  daily or weekly window is rolled forward (keeping the tenant's reset
+  time; months can't roll), else the cluster's limits (daily from 00:00
+  UTC, since the listing carries no custom reset, or lifetime), else
+  `quota_limits` being set (daily from 00:00 UTC). A successful read finding no windows means no quota, and no
+  estimate. An app with no local records in the window gets no row: where
+  prism carries no traffic, a confident 0% would mislead.
+- **An idle app keeps its old window.** Teleport rewrites
+  `active_windows` only when usage is reported (core
+  `lib/auth/llm/llmv1/report_usage.go`, `activeWindows`), so an app unused
+  since the reset still reports the window that ended: seen on
+  fresh-beans, 2026-11-26, openai's daily window ending 11-25 until a
+  `prism test` rolled it. `measuredRows` shows such a window as the next
+  one, from zero (`quota.Window.Current`), and a stale reading's top-up
+  counts from the later of the reading and the window's start. Only an
+  interval that can't be moved forward (monthly) is still dropped.
+- **Tenant-wide counts.** They include every user and beam, so displays
+  show this machine's output over the same window beside them. On the same
+  window they agree with prism's own Anthropic counts to within a few
+  percent: the app service reports to auth every 2 minutes.
+- **The refresher** (`runQuotaRefresher`) is sleep-aware like the models
+  one. It reads after 20s, then every 2 minutes whether or not this
+  machine sent anything, since other users move the tenant's counts,
+  backing off from 1 to 10 minutes on failure. It ticks once a minute and
+  schedules the next read half a tick short of 2 minutes after the last
+  one finished: a full 2 minutes lands a moment after the tick it was
+  meant for, and every read slipped to 3 minutes until that was measured
+  (`TestQuotaRefresherKeepsItsCadence`). A refusal seen in `internal/capture` (`QuotaNote`, which also
+  adds `quota=exhausted` to the log line) nudges it to read within seconds.
+  `prism usage --refresh` reads it live, like `prism models`.
+- **statusline** (github.com/ryanclark/statusline) runs `prism usage
+  --statusline` as its external usage source (protocol v1,
+  `docs/external-usage.md` there). It answers from the cache, reading the
+  quota first only when that is over 5 minutes old (`quotaInlineStale`).
+  That's the beam case, where no daemon runs: 0.34s cold in a beam, 2ms
+  warm. `prism setup statusline` sets a 20s timeout for it. It answers
+  `limits: null` when there's nothing, and leaves out windows whose
+  `ends_at` has passed. Limit ids are `beams_<app>`. `prism setup
+  statusline` writes the source and two `usage_limit` segments, seeds
+  statusline's two required threshold fields in a new file, and refuses to
+  replace another `usage_source`. An external source turns off
+  statusline's claude.ai `five_hour`/`seven_day` fetching.
+- **`prism claude` sets it up by itself** (`statusline_auto`, on by
+  default; cmd/prism/statusline_auto.go) when Claude Code's user settings
+  run statusline: a `statusLine` command naming a `statusline` binary that
+  exists, or the `statusline@ryanclark` plugin enabled. statusline runs
+  only under Claude Code, so nothing else is wired. **The source never goes
+  in the settings file**, which every Claude Code session on the machine
+  reads: that would take claude.ai usage away from sessions prism didn't
+  start. It goes in `STATUSLINE_USAGE_SOURCE` in that one Claude Code's
+  environment. statusline reads it ahead of the file, and the native
+  status line inherits it (verified 2026-11-23 on a pty). The file only
+  gains the two segments, which render nothing without prism's source, and
+  a divider that statusline drops when nothing follows it. Left alone: an
+  inherited `STATUSLINE_USAGE_SOURCE`, a file with any `usage_source`
+  (someone else's is theirs; prism's own already covers every session) or
+  invalid JSON. **Except a broken path in prism's own source**: when it
+  names a prism that no longer runs (`programPathStale`'s Breaks, the
+  service definitions' rule), the launch points it at this prism
+  (`repairPrismUsageSource`). statusline otherwise fails every call
+  quietly and shows its last answer, marked (stale), for good: seen
+  2026-12-04, a source naming a beta copied into `/usr/local/bin` that
+  was removed for Homebrew's prism-rc. Any failure leaves the launch
+  untouched. `prism setup
+  statusline --remove` sets `statusline_auto false` so the segments stay
+  gone, and `prism setup statusline` clears it. **Plugin mode works the
+  same way** (verified 2026-11-23, statusline 2.5.0, Claude Code
+  2.1.319): the plugin runs the binary through Claude Code's
+  `$.process.run`, which passes the session's environment through. The
+  test was a pty running `claude --plugin-dir
+  <statusline>/crates/statusline/plugin` with the native `statusLine`
+  set to `echo`, which drew prism's segments. `statusline install
+  --plugin` installs at user scope, so the plugin appears in the
+  `enabledPlugins` of `~/.claude/settings.json`, the file prism reads.
+  A fake source must echo the request's `key`, or statusline drops its
+  answer silently.
+- **Inside a beam** (verified 2026-11-22 with a linux prism copied into two
+  beams, no config): with standing roles, `prism usage` shows usage
+  against the cluster's limits. With `--roles beam-user` it shows the
+  limits alone, saying why. `prism status --json` and `doctor` follow, and
+  statusline gets `limits: null`. Background: beams ship tsh
+  **and tctl** at the cluster's version (19.0.0-dev.beams.launch.2) with
+  `TELEPORT_TOOLS_VERSION=off`, logged in as `bot-beam-<uuid>`, delegated
+  from the owner. So in a beam, `tsh apps ls --format=json` shows the
+  **live limits** (`spec.inference.quota.intervals`), and that needs only
+  access to the apps (a `beam-user`-only beam sees them). `tctl get
+  llm_endpoint_quota` works when the beam carries the owner's standing
+  roles (`editor`): its delegation isn't resource-restricted, so the
+  `create` check passes. A `--roles beam-user` beam is refused the usage.
+  Live values seen: fresh-beans daily 5M out / 35M in, odd-firefly lifetime
+  30M / 90M, which match the defaults. Outside a beam, a v19 tctl built
+  from core reads the same limits from `app_servers`
+  (`spec.app.spec.inference.quota`); only the pinned 18.x drops them.

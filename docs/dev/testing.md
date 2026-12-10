@@ -20,6 +20,9 @@ build and test block in CLAUDE.md, plus `gofmt -l .`, `GOOS=darwin GOARCH=arm64 
 the darwin builds (`GOOS=darwin GOARCH=arm64 go build -o /dev/null
 ./cmd/prism`, and amd64), `go test -race ./...`, `python3
 tools/unwrap_md_test.py` and `python3 tools/release_pr_comments_test.py`.
+
+## Branch rules
+
 `main` has two rulesets: no force pushes (nobody bypasses it), and the
 `linux` and `macos` jobs must pass
 and a pull request needs one approving review (re-approved after any

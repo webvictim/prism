@@ -233,24 +233,10 @@ hands out or calls itself uses `127.0.0.1`.
   hours, as `prism login`): otherwise `tsh app login` logs in by itself for
   tsh's default 12 hours. It goes through tshwrap's stdio like the app
   logins, so a quiet launch keeps tsh's output off the tool's stdout.
-  - **A restart alone doesn't renew the app certificate.** `tsh proxy
-    app` presents the certificate `tsh app login` left on disk, which
-    names an app session on the cluster. Once that session has ended,
-    Teleport refuses every request with a plain-text 403 `invalid session`
-    (`lib/web/app/handler.go`) while the login looks fine, and a restarted
-    `tsh proxy app` picks up the same certificate. Seen on a 0.6.1 machine
-    (2026-12-07) after a re-login: every request refused until a `tsh
-    logout`, with doctor reporting the login ok. So the tsh runtime runs
-    `tsh app login` again (`AppLoginQuiet`: no stdin, 30s) before a start
-    marked stale: on the identity watcher's recovery, and when
-    `tunnel.SessionWatch`, under the egress Switch, sees that 403 from a
-    tunnel (`RefreshCredentials`, at most once a minute). Never without a
-    live login, since an app login would then start an SSO login from the
-    daemon, and a failed one starts the tunnel with the old certificate.
-    `prism doctor` names the refusal and the fix. faketsh's gateway
-    reproduces it (`endedAppSessions`, cleared by `app login`).
-  - **The supervisor waits for the subprocess alongside its port**, so
-    one killed before it listens restarts at once.
+  - It re-runs `tsh app login` before restarting a tunnel whose app
+    session ended, and the supervisor restarts a subprocess killed
+    before it listens; see
+    [docs/dev/daemon.md](docs/dev/daemon.md#tsh-mode-tunnels).
 - **tbot** (recommended for unattended use): Machine ID with bound-keypair
   join. Self-refreshing. Configure via `prism tbot bootstrap` +
   `prism tbot configure`. Resource names include the hostname
@@ -268,7 +254,7 @@ request carrying `Content-Type`, `Accept` and the identification headers in
 `chatcompat.ForwardedHeaders` (never credentials), so client auth headers
 can't leak through by accident.
 
-## Token usage tracking
+## Usage capture and the request log
 
 The router captures token usage from API responses (both streaming SSE
 and non-streaming JSON) and appends records to
@@ -289,8 +275,6 @@ identically. Records prefer the model the **response** reports — the
 gateway aliases unknown names and clients may omit the field entirely.
 Don't re-fork this per path; the copies drifted last time and the
 forward proxy spent that time logging `usage: ?`.
-
-## One log line per request
 
 `observeRequests` (`internal/router/capture.go`) does request logging and
 usage capture in a single middleware, emitting one line:

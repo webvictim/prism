@@ -275,7 +275,8 @@ func toolEnv(tool string, port int, forwardProxy bool, caPath string, auth claud
 
 	// Newer Claude Code builds ask the API to run auto mode's safety
 	// classifier server-side (a `safeguards` request field, answered by
-	// `safeguard_results`). The Bedrock-backed gateway never answers, and
+	// `safeguard_results`). Teleport's LLM proxy drops the beta header the
+	// field needs, so the provider refuses it, and
 	// when Claude Code believes it's talking to the first-party API — as
 	// it does in forward-proxy mode — it has no local fallback, so every
 	// Bash call in auto mode is denied with "The server-side auto mode

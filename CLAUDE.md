@@ -543,10 +543,17 @@ requests, identically for the router and the MITM forward proxy:
   immediately; Claude Code strips the field and retries on its own).
 
 Everything else is forwarded untouched — tamper with requests as little
-as possible. The gateway accepts `Anthropic-Version`, `Anthropic-Beta`,
-and `X-Stainless-*` headers, and ignores unknown per-tool keys (e.g.
-Claude Code's `defer_loading`/`eager_input_streaming` advanced-tool-use
-fields), so none of those are stripped.
+as possible. The gateway takes `Anthropic-Version`, `Anthropic-Beta`
+and `X-Stainless-*` headers without complaint, and ignores unknown
+per-tool keys (e.g. Claude Code's `defer_loading`/`eager_input_streaming`
+advanced-tool-use fields), so none of those are stripped. **Taking a
+header isn't passing it on**: Teleport's LLM proxy builds the provider
+request with a header set of its own (`anthropic-version` and
+`content-type`, plus SigV4 for Bedrock; `lib/srv/app/llm/anthropic/
+anthropic.go`, `NewRequest`), so a client's `anthropic-beta` never
+reaches the provider, and a body field that needs a beta is refused
+there ("Extra inputs are not permitted"). The body itself is passed on
+with every unknown field.
 A "The inference provider rejected the request as invalid" 400 is a
 Bedrock-side rejection of some body field — bisect the body (replay it
 through the router with fields removed) rather than guessing.
@@ -1110,19 +1117,43 @@ but any extra role with a shorter `max_session_ttl` wins.
 ## Auto mode classifier
 
 Newer Claude Code builds can run auto mode's safety classifier
-server-side: the request carries a top-level `safeguards` field (plus a
-beta) and the response is expected to carry `safeguard_results`. The
-Bedrock-backed gateway never returns those. When Claude Code thinks it's
-talking to the first-party API (`ANTHROPIC_BASE_URL` unset or
-`api.anthropic.com` — i.e. forward-proxy mode) it has no local fallback,
-and every auto-mode tool call is denied with "The server-side auto mode
-classifier gave no verdict ...".
+server-side: the request carries a top-level `safeguards` field plus
+`anthropic-beta: dangerous-tool-use-2026-09-03`, and the response
+carries `safeguard_results` (top level, or in the last `message_delta`
+when streaming). Bedrock Mantle, behind the gateway, supports it. The
+gateway can't: its LLM proxy drops `anthropic-beta` (see
+[Bedrock scrubbing](#bedrock-scrubbing)), so Mantle refuses the field,
+and the request fails with "safeguards: Extra inputs are not permitted".
+Reproduced 2026-12-10 on fresh-beans with the beta header sent. That's
+an upstream fix (forward the header before signing), reported to the
+Beams team.
+
+Without a verdict, Claude Code falls back to its local classifier, an
+ordinary `/v1/messages` side request per checked action, except when it
+thinks it's talking to the first-party API (`ANTHROPIC_BASE_URL` unset
+or `api.anthropic.com`, i.e. forward-proxy mode): there it has no
+fallback, and every auto-mode tool call is denied with "The server-side
+auto mode classifier gave no verdict ...". In router mode with nothing
+set, the first checked action still fails (`auto_mode_unchecked`) after
+the 400.
 
 `toolEnv` therefore sets `CLAUDE_CODE_AUTO_MODE_SERVER=0` for `claude`
 (unless the user already set it), and `prism env` exports it with a
-`${...:-0}` default. That makes Claude Code use its local classifier — an
-ordinary `/v1/messages` side request. Don't try to fix this by scrubbing
-`safeguards`: the client still waits for a verdict that never comes.
+`${...:-0}` default. Don't try to fix this by scrubbing `safeguards`:
+the client still waits for a verdict that never comes.
+
+**The deprecation warning is kept on purpose.** Claude Code 2.1.341
+warns in gateway mode that the local fallback ends by January 15, 2027,
+naming whatever turned the check off: prism's variable, or a beam's
+managed `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`. On the Mantle
+provider (platform mode, and a stock beam) it shows no warning, with
+either variable, and `/status` reads "Auto mode server: Disabled".
+Whether that provider keeps working after the date couldn't be tested
+(libfaketime hangs Claude Code, and a beam refuses `date -s`). Copying a
+beam's setup would hide the warning for prism users too, and that was
+rejected by decision (2026-12-10): the warning is how more people find
+out, and report it, before the date. Don't switch router mode to the
+Mantle provider to quieten it.
 
 ## Claude Code's login gate
 

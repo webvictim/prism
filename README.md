@@ -49,6 +49,8 @@ the daemon recovers by itself.
 
 ## Unattended use: tbot
 
+Not available on the central Beams tenant, where users can't create bots.
+
 For overnight agents, scripts or CI, give prism a Machine ID identity that
 renews itself. It needs `tctl` rights to create a bot:
 

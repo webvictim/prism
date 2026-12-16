@@ -122,11 +122,15 @@ type Config struct {
 	// switch it to required. The daemon re-reads it, so a change applies
 	// without a restart.
 	BeamMode string `json:"beam_mode,omitempty"`
-	// BeamAutoLogin lets the daemon run `tsh login` itself when a beam is
-	// needed and there is no login, holding the request until the beam is
-	// up. Off by default: a login opens a browser, which is only harmless
-	// where the identity provider signs the user in without a prompt.
-	BeamAutoLogin bool `json:"beam_auto_login,omitempty"`
+	// AutoLogin has a login the daemon runs for a request open the
+	// browser, and holds the request until it's done, rather than giving
+	// the agent a link to open (`tsh login --browser=none`). It covers
+	// both logins the daemon runs: for a beam, and in tsh mode for the
+	// tunnels. Off by default: a browser opening by itself is only
+	// harmless where the identity provider signs the user in without a
+	// prompt. It was beam_auto_login, from when only beams logged in;
+	// that name still reads (UnmarshalJSON) and `prism config` takes it.
+	AutoLogin bool `json:"auto_login,omitempty"`
 	// BeamRoles, when set, are the only roles delegated to the beams prism
 	// starts (`tsh beams add --roles`), instead of all the user's standing
 	// roles. Relaying inference needs only access to the LLM apps; whether
@@ -258,6 +262,8 @@ func (c *Config) UnmarshalJSON(b []byte) error {
 		LegacyTbotDir string `json:"tbot_dir,omitempty"`
 		// The pre-release name, from when it only governed Codex.
 		LegacyModelDiscovery *bool `json:"codex_model_discovery,omitempty"`
+		// From when only a beam's login could open the browser.
+		LegacyAutoLogin bool `json:"beam_auto_login,omitempty"`
 	}{alias: (*alias)(c)}
 	if err := json.Unmarshal(b, &aux); err != nil {
 		return err
@@ -267,6 +273,9 @@ func (c *Config) UnmarshalJSON(b []byte) error {
 	}
 	if c.ModelDiscovery == nil && aux.LegacyModelDiscovery != nil {
 		c.ModelDiscovery = aux.LegacyModelDiscovery
+	}
+	if aux.LegacyAutoLogin {
+		c.AutoLogin = true
 	}
 	return nil
 }
@@ -358,7 +367,7 @@ func Save(c *Config) error {
 // knownKeys are the keys this build reads: Config's, and the legacy ones
 // UnmarshalJSON migrates, which Save drops rather than keeps.
 func knownKeys() map[string]bool {
-	known := map[string]bool{"tbot_dir": true, "codex_model_discovery": true}
+	known := map[string]bool{"tbot_dir": true, "codex_model_discovery": true, "beam_auto_login": true}
 	t := reflect.TypeFor[Config]()
 	for i := range t.NumField() {
 		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")

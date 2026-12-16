@@ -148,7 +148,7 @@ prism beam test        # check the whole path with a beam of its own
 | `beam_scope` | `session` | `repo`: one beam per repository |
 | `beam_max` | `10` | Beams running at once; past it, sessions from one repository share |
 | `beam_roles` | your roles | Roles delegated to each beam; `beam-user` is enough |
-| `beam_auto_login` | `false` | Let the daemon open your browser to log in |
+| `auto_login` | `false` | When a request needs a login, open your browser and hold the request instead of showing a link; for beams, and the tunnels in tsh mode (was `beam_auto_login`) |
 
 In a Lima VM, the login link opens in your Mac's browser and completes the
 login in the VM.

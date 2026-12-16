@@ -197,7 +197,7 @@ running the agent in the beam (only the inference needs to be there).
   [daemon.md](daemon.md#tsh-mode-tunnels)). That is the whole flow in a VM: Lima
   forwards the guest's loopback port to the Mac, so opening the link there
   completes the login inside the VM (verified on Lima 2.3, Ubuntu,
-  2026-11-22). `beam_auto_login` drops `--browser=none` instead and holds
+  2026-11-22). `auto_login` (once `beam_auto_login`, still read) drops `--browser=none` instead and holds
   the request — for an identity provider that signs in without a prompt;
   at most one attempt per 5 min, so an abandoned login can't open a tab
   per request. A session arriving during one waits for it.
@@ -254,7 +254,7 @@ running the agent in the beam (only the inference needs to be there).
     reset`. That needs v19 tctl and tbot.
   - **The daemon's identity output** (`tsh-identity/`) needs `allow_reissue:
     true`; the beam code then runs tsh with `TELEPORT_IDENTITY_FILE` set to
-    it, instead of requiring a login. The login link, `beam_auto_login`
+    it, instead of requiring a login. The login link, `auto_login`
     and the expiry warnings don't apply. Its 20-minute credential is fine
     for forwards, which outlive their certificate.
   - **Usage would be a separate choice**: it needs `create` on

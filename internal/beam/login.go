@@ -118,7 +118,7 @@ func (m *Manager) ensureLogin(ctx context.Context) error {
 		m.loginMu.Unlock()
 		close(running)
 	}()
-	m.cfg.Logger.Printf("beam: no Teleport login; logging in (beam_auto_login)")
+	m.cfg.Logger.Printf("beam: no Teleport login; logging in (auto_login)")
 	lctx, cancel := context.WithTimeout(ctx, autoLoginTimeout)
 	defer cancel()
 	err := m.cfg.Ops.LogIn(lctx, true, nil)
@@ -159,6 +159,18 @@ func (e *LoginNeeded) Unwrap() error { return tshwrap.ErrNoLogin }
 // one in time.
 func (m *Manager) loginLink(ctx context.Context) error {
 	return &LoginNeeded{Link: m.LoginLink(ctx)}
+}
+
+// LoginForRequest is the login a request starts when it needs one and
+// there is none: with auto_login, a browser login that the request waits
+// for (ensureLogin), nil once it's done; otherwise the shared link login,
+// as a *LoginNeeded carrying its link. tsh mode's stopped tunnels use it,
+// so they log in exactly as a beam does.
+func (m *Manager) LoginForRequest(ctx context.Context) error {
+	if m.cfg.AutoLogin() {
+		return m.ensureLogin(ctx)
+	}
+	return m.loginLink(ctx)
 }
 
 // LoginLink starts a link login if none is waiting, and returns its link,

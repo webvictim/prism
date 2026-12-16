@@ -139,7 +139,7 @@ func statusBeamLine(port int) (string, bool) {
 	case err != nil:
 		return fmt.Sprintf("mode %s; daemon status unavailable", mode), false
 	}
-	if _, loggedIn := loginUsable(); !loggedIn && !cfg.BeamAutoLogin {
+	if _, loggedIn := loginUsable(); !loggedIn && !cfg.AutoLogin {
 		if mode == config.BeamRequired {
 			return "no Teleport login, so no beam: inference is refused until `prism login`", false
 		}

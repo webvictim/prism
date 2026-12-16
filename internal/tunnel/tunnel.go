@@ -63,6 +63,60 @@ type Service struct {
 	loginNeeded atomic.Bool
 }
 
+// loginExpired is the identity watcher's expiry. The tunnel is stopped,
+// not left running: a `tsh proxy app` past its login starts an SSO login
+// in the browser at the next request. Prepare keeps it stopped until the
+// login is back.
+func (s *Service) loginExpired() {
+	s.cfg.Logger.Printf("tunnel(%s): tsh session expired — stopping the tunnel until `tsh login`", s.cfg.AppName)
+	s.killSubprocess("tsh session expired")
+}
+
+// loginRestored is the identity watcher's recovery: it wakes a supervisor
+// waiting for the login. It kills nothing. Nothing runs through an expiry
+// (loginExpired), so a tunnel already running was started after the login
+// came back, by the supervisor's own poll or a request's login, and may
+// be carrying a request; killing it is how a stream was cut off on apollo
+// (2026-12-16). The certificate is marked stale for a start still to come
+// (Prepare marks it too, whenever it waited for a login).
+func (s *Service) loginRestored() {
+	s.cfg.Logger.Printf("tunnel(%s): tsh session restored", s.cfg.AppName)
+	s.markStale()
+	s.wake()
+}
+
+func (s *Service) wake() {
+	select {
+	case s.loginBack <- struct{}{}:
+	default:
+	}
+}
+
+// AwaitStart is for a request that just finished a login itself (config
+// auto_login): it wakes the supervisor and waits, up to timeout, for the
+// tunnel to listen, so the request can go on. It reports whether it does.
+func (s *Service) AwaitStart(ctx context.Context, timeout time.Duration) bool {
+	s.wake()
+	addr := fmt.Sprintf("127.0.0.1:%d", s.cfg.LocalPort)
+	deadline := time.Now().Add(timeout)
+	for {
+		if !s.LoginNeeded() {
+			if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+				c.Close()
+				return true
+			}
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // LoginNeeded reports whether the tunnel is stopped until there is a live
 // tsh login: tsh mode, with the login expired or absent. The daemon fails
 // requests for it with ErrLoginNeeded (SessionWatch.OnStopped).
@@ -90,25 +144,9 @@ func New(cfg Config) (*Service, error) {
 	s := &Service{cfg: cfg, job: job, loginBack: make(chan struct{}, 1)}
 	if cfg.Runtime.WatchTshIdentity() {
 		s.identity = identity.New(identity.Config{
-			Logger: cfg.Logger,
-			OnExpired: func() {
-				// Stopped, not left running: a `tsh proxy app` past its
-				// login starts an SSO login in the browser at the next
-				// request. Prepare keeps it stopped until the login is back.
-				cfg.Logger.Printf("tunnel(%s): tsh session expired — stopping the tunnel until `tsh login`", cfg.AppName)
-				s.killSubprocess("tsh session expired")
-			},
-			OnRecovered: func() {
-				cfg.Logger.Printf("tunnel(%s): tsh session restored — starting the tunnel", cfg.AppName)
-				// A new login can leave the app session behind the
-				// certificate on disk ended (see tshRuntime).
-				s.markStale()
-				s.killSubprocess("identity restored")
-				select {
-				case s.loginBack <- struct{}{}:
-				default:
-				}
-			},
+			Logger:      cfg.Logger,
+			OnExpired:   s.loginExpired,
+			OnRecovered: s.loginRestored,
 		})
 	}
 	return s, nil

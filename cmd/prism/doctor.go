@@ -816,10 +816,10 @@ func checkBeam(r *report, cfg *config.Config) {
 			st.Beam.Alias, mode, st.Beam.Expires.Local().Format(time.Kitchen)))
 	case mode == config.BeamOff:
 		r.info("beam", "mode off: inference isn't recorded in Beams (`prism setup beams` records every session)")
-	case !loggedIn && !cfg.BeamAutoLogin && mode == config.BeamRequired:
+	case !loggedIn && !cfg.AutoLogin && mode == config.BeamRequired:
 		r.fail("beam", "mode required, and no Teleport login to start a beam with: inference is refused until there is one",
 			"`prism login`")
-	case !loggedIn && !cfg.BeamAutoLogin:
+	case !loggedIn && !cfg.AutoLogin:
 		r.warn("beam", "mode preferred, and no Teleport login to start a beam with: inference is sent unrecorded", "`prism login`")
 	case st.LastError != "":
 		r.warn("beam", fmt.Sprintf("mode %s, no beam in use: %s", mode, st.LastError),

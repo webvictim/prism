@@ -118,6 +118,16 @@ func TestTshRuntimeNeverLogsInWithoutALogin(t *testing.T) {
 	if len(logins) != 0 {
 		t.Fatalf("app logins %v with no live login", logins)
 	}
+
+	// A start that waited for a login logs in to the app first even
+	// without MarkStale: the new login may have ended the app session.
+	var fresh []string
+	f := newTestTshRuntime(false, nil, &fresh)
+	_ = f.Prepare(context.Background(), AppInfo{AppName: "anthropic"})
+	f.liveLogin = func() bool { return true }
+	if err := f.Prepare(context.Background(), AppInfo{AppName: "anthropic"}); err != nil || len(fresh) != 1 {
+		t.Fatalf("after waiting for a login: err %v, app logins %v; want one", err, fresh)
+	}
 	r.liveLogin = func() bool { return true }
 	_ = r.Prepare(context.Background(), AppInfo{AppName: "openai"})
 	if len(logins) != 1 {

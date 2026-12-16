@@ -71,7 +71,7 @@ const SSOLinkLife = "3 minutes"
 // which is handed to onLink as soon as it appears: prism puts it in the
 // message an agent shows, so the user can finish the login from wherever
 // they are — a VM's forwarded port included. With openBrowser true
-// (beam_auto_login) the browser opens, which completes the login without
+// (auto_login) the browser opens, which completes the login without
 // a prompt where the identity provider signs the user in by itself.
 func LoginUnattended(ctx context.Context, openBrowser bool, onLink func(string)) error {
 	bin, err := tshBin()

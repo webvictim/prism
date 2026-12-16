@@ -175,4 +175,45 @@ func TestCommands(t *testing.T) {
 			t.Errorf("after the login: status %d: %s", resp.StatusCode, body)
 		}
 	})
+	// With auto_login (set here by its old name, beam_auto_login), the
+	// request's login opens the browser instead, and the request waits for
+	// it and for the tunnel, then goes through.
+	t.Run("with auto_login a request logs in and goes through", func(t *testing.T) {
+		if _, errOut, err := e.prism("config", "set", "beam_auto_login", "true"); err != nil {
+			t.Fatalf("config set beam_auto_login: %v\n%s", err, errOut)
+		}
+		defer e.prism("config", "unset", "auto_login")
+		if out, _, _ := e.prism("config", "show"); !strings.Contains(out, `"auto_login": true`) || strings.Contains(out, "beam_auto_login") {
+			t.Fatalf("config show after setting beam_auto_login:\n%s", out)
+		}
+		time.Sleep(3500 * time.Millisecond) // the daemon re-reads its config every 3s
+
+		pidFile := filepath.Join(e.pids, "anthropic.pid")
+		b, _ := os.ReadFile(pidFile)
+		old, _ := strconv.Atoi(string(b))
+		waits := strings.Count(e.daemonLog(), "tunnel(anthropic): not starting")
+		e.gw.configure(func(c *gatewayConfig) { c.loginExpired = true })
+		defer e.gw.configure(func(c *gatewayConfig) { c.loginExpired = false })
+		if err := syscall.Kill(old, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(15 * time.Second); strings.Count(e.daemonLog(), "tunnel(anthropic): not starting") == waits; time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the supervisor never held the tunnel for a login\ndaemon log:\n%s", e.daemonLog())
+			}
+		}
+		before := len(e.gw.TshCalls())
+		if resp, body := e.post("/v1/messages", claudeCodeRequest()); resp.StatusCode != http.StatusOK {
+			t.Fatalf("with auto_login: status %d: %s; want the request held through the login\ndaemon log:\n%s", resp.StatusCode, body, e.daemonLog())
+		}
+		var logins [][]string
+		for _, call := range e.gw.TshCalls()[before:] {
+			if w := commandWords(call); len(w) > 0 && w[0] == "login" {
+				logins = append(logins, call)
+			}
+		}
+		if len(logins) != 1 || slices.Contains(logins[0], "--browser=none") {
+			t.Errorf("tsh logins for the request: %q; want one, opening the browser", logins)
+		}
+	})
 }

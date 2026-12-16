@@ -1873,3 +1873,27 @@ func TestLoginTimeoutsOutlastTsh(t *testing.T) {
 		t.Errorf("refusal doesn't say how long the link lasts: %q", msg)
 	}
 }
+
+// LoginForRequest logs in as a beam would: with auto_login the browser
+// login, waited for, and nil once done; otherwise the link login's link.
+func TestLoginForRequest(t *testing.T) {
+	r := newRig(t, config.BeamOff, nil)
+	r.cluster.setLogin(time.Time{})
+	var need *LoginNeeded
+	if err := r.m.LoginForRequest(context.Background()); !errors.As(err, &need) || need.Link != "http://127.0.0.1:5555/link" {
+		t.Fatalf("without auto_login: %v, want the link", err)
+	}
+	close(r.cluster.finishLink)
+
+	a := newRig(t, config.BeamOff, nil)
+	a.cluster.setLogin(time.Time{})
+	a.m.cfg.AutoLogin = func() bool { return true }
+	if err := a.m.LoginForRequest(context.Background()); err != nil {
+		t.Fatalf("with auto_login: %v, want nil once logged in", err)
+	}
+	a.cluster.mu.Lock()
+	defer a.cluster.mu.Unlock()
+	if a.cluster.autoLogins != 1 || a.cluster.linkLogins != 0 {
+		t.Fatalf("auto_login ran %d browser and %d link logins, want 1 and 0", a.cluster.autoLogins, a.cluster.linkLogins)
+	}
+}

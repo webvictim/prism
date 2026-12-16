@@ -174,9 +174,9 @@ func beamStatus(args []string) error {
 	case mode == config.BeamOff && len(st.Beams) == 0:
 		fmt.Println("beam:      none — inference goes through the tunnels and isn't recorded in Beams (`prism setup beams` records it)")
 	case mode == config.BeamOff:
-	case !loggedIn && !cfg.BeamAutoLogin && mode == config.BeamRequired:
+	case !loggedIn && !cfg.AutoLogin && mode == config.BeamRequired:
 		fmt.Println("new beams: can't start without your Teleport login: a new session's requests are refused until `prism login`")
-	case !loggedIn && !cfg.BeamAutoLogin:
+	case !loggedIn && !cfg.AutoLogin:
 		fmt.Println("new beams: can't start without your Teleport login: a new session's requests go UNRECORDED until `prism login`")
 	default:
 		fmt.Printf("new beams: each new agent session starts its own (scope %s)\n", cmp.Or(st.Scope, beam.ScopeSession))

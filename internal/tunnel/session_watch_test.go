@@ -172,7 +172,7 @@ func TestSessionWatchAnswersAStoppedTunnel(t *testing.T) {
 
 	w := &SessionWatch{Base: http.DefaultTransport}
 	stopped := true
-	w.OnStopped(func(p int) error {
+	w.OnStopped(func(_ context.Context, p int) error {
 		if p == port && stopped {
 			return ErrLoginNeeded
 		}
@@ -222,7 +222,7 @@ func TestBeamRefusalComesFirst(t *testing.T) {
 	}))
 	defer srv.Close()
 	w := &SessionWatch{Base: http.DefaultTransport}
-	w.OnStopped(func(int) error { return ErrLoginNeeded })
+	w.OnStopped(func(context.Context, int) error { return ErrLoginNeeded })
 	sw := egress.NewSwitch(w)
 	c := &http.Client{Transport: sw}
 
@@ -247,5 +247,38 @@ func TestBeamRefusalComesFirst(t *testing.T) {
 	sw.SetProvider(beamProvider(func() (*egress.Target, error) { return nil, nil }))
 	if status, body := post(); status != http.StatusForbidden || !strings.Contains(body, "run `prism login` in a terminal") {
 		t.Errorf("no beam: %d %s; want the stopped tunnel's 403", status, body)
+	}
+}
+
+// A login the daemon started for the request puts its link in the reply,
+// still ErrLoginNeeded underneath; with no link, the reply names `prism
+// login` alone.
+func TestLoginNeededWith(t *testing.T) {
+	const link = "http://127.0.0.1:5555/link"
+	err := LoginNeededWith(link)
+	if !errors.Is(err, ErrLoginNeeded) || !strings.Contains(err.Error(), "Log in by opening "+link) || !strings.Contains(err.Error(), "`prism login`") {
+		t.Errorf("with a link: %v", err)
+	}
+	if err := LoginNeededWith(""); err != ErrLoginNeeded {
+		t.Errorf("with no link: %v, want ErrLoginNeeded", err)
+	}
+
+	var got context.Context
+	w := &SessionWatch{Base: http.DefaultTransport}
+	w.OnStopped(func(ctx context.Context, _ int) error { got = ctx; return LoginNeededWith(link) })
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, 1)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:1/v1/messages", nil)
+	resp, rerr := w.RoundTrip(req)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(b), link) {
+		t.Errorf("reply %s doesn't carry the link", b)
+	}
+	if got == nil || got.Value(key{}) == nil {
+		t.Error("OnStopped wasn't given the request's context, so waiting for the link isn't bounded by it")
 	}
 }

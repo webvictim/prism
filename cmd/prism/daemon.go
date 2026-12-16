@@ -227,7 +227,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 		<-beamsDone
 	}()
 
-	d := daemonDeps{egress: egressSwitch, beams: beams.Handler(), sessions: sessions}
+	d := daemonDeps{egress: egressSwitch, beams: beams.Handler(), sessions: sessions, loginLink: beams.LoginLink}
 
 	// In tbot mode, a single tbot process manages both tunnels via
 	// multi-service yaml. In tsh mode, we run two tsh proxy app subprocesses.
@@ -248,6 +248,9 @@ type daemonDeps struct {
 	egress   http.RoundTripper
 	beams    http.Handler
 	sessions *tunnel.SessionWatch
+	// loginLink starts (or joins) the daemon's one link login and returns
+	// its link: beam.Manager.LoginLink.
+	loginLink func(context.Context) string
 }
 
 func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *usagepkg.Writer, proxy string, proxyHandler http.Handler, chatShim bool, d daemonDeps) error {
@@ -281,13 +284,19 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 		}
 	})
 	// A tunnel stopped for want of a tsh login gets a request a reply that
-	// says so and what to run, not "connection refused". tsh mode only:
+	// says so and how to log in, not "connection refused". tsh mode only:
 	// tbot has no login for the user to renew.
-	d.sessions.OnStopped(func(port int) error {
+	// The request starts a login, the one the beam manager runs for
+	// required mode, so every mode shares it and none starts two; its link
+	// goes in the reply. tsh opens no browser (--browser=none).
+	d.sessions.OnStopped(func(ctx context.Context, port int) error {
 		switch {
 		case port == s.AnthropicPort && anthropicSvc.LoginNeeded(),
 			port == s.OpenAIPort && openaiSvc.LoginNeeded():
-			return tunnel.ErrLoginNeeded
+			if d.loginLink == nil {
+				return tunnel.ErrLoginNeeded
+			}
+			return tunnel.LoginNeededWith(d.loginLink(ctx))
 		}
 		return nil
 	})

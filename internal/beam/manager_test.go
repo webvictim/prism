@@ -1834,3 +1834,26 @@ func TestRemovalsWaitForTheirCluster(t *testing.T) {
 			store.record("elsewhere").RemovePending, store.record("here").RemovePending)
 	}
 }
+
+// LoginLink is the login tsh mode's stopped tunnels start for a request.
+// It is the one required mode's refusals start, so whichever comes first,
+// requests from both share one login and carry its link.
+func TestLoginLinkIsSharedWithRefusals(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	r.cluster.setLogin(time.Time{})
+	if link := r.m.LoginLink(context.Background()); link != "http://127.0.0.1:5555/link" {
+		t.Fatalf("LoginLink = %q, want the login's link", link)
+	}
+	var refusal *egress.Refusal
+	if _, err := r.m.Acquire(claude(t, "s1", "/repo/a")); !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "http://127.0.0.1:5555/link") {
+		t.Fatalf("Acquire = %v, want a refusal carrying the same link", err)
+	}
+	_ = r.m.LoginLink(context.Background())
+	r.cluster.mu.Lock()
+	links := r.cluster.linkLogins
+	r.cluster.mu.Unlock()
+	if links != 1 {
+		t.Fatalf("started %d link logins, want 1", links)
+	}
+	close(r.cluster.finishLink)
+}

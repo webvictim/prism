@@ -62,15 +62,22 @@ once from a restart. So:
   leaving it to the next request, and it polls again just past the
   login's `valid_until` (`nextPoll`), not a whole 30s later.
 - While a tunnel waits, `SessionWatch.OnStopped` answers its requests
-  itself with a 403 whose JSON `error.message` says to run `prism
-  login` in a terminal (`ErrLoginNeeded`). Claude Code shows that
-  text; a 5xx it would retry four times and then call temporary. tbot
-  mode never waits: it has no login for the user to renew.
-- `beam_mode required` is unchanged and comes first: the Switch asks
-  the beam manager before any tunnel, so its own login and its 400
-  carrying the login link are what the agent shows
-  (`TestBeamRefusalComesFirst`). The 403 is for `off`, and for
-  `preferred` going without a beam.
+  itself with a 403 whose JSON `error.message` says how to log in
+  (`LoginNeededWith`). Claude Code shows that text; a 5xx it would
+  retry four times and then call temporary. tbot mode never waits: it
+  has no login for the user to renew.
+- **A request starts the login, once.** The 403 carries the link of a
+  login the request started: the beam manager's link login
+  (`Manager.LoginLink`, `tsh login --browser=none`; see
+  [the login link](beams.md#beam-egress-recording-sessions-in-beams)). It is shared, so every
+  request until it's used gets the same link, whichever mode or tunnel
+  asked, and no browser opens on its own. With no link in time, the
+  reply names `prism login` alone (`ErrLoginNeeded`). Finishing it
+  brings the tunnels back without a restart under a request.
+- `beam_mode required` comes first: the Switch asks the beam manager
+  before any tunnel, so its 400 carrying the same login link is what
+  the agent shows (`TestBeamRefusalComesFirst`). The 403 is for `off`,
+  and for `preferred` going without a beam.
 
 **The supervisor waits for the subprocess alongside its port**, so
 one killed before it listens restarts at once.

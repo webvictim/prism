@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -112,8 +113,10 @@ func TestCommands(t *testing.T) {
 
 	// A `tsh proxy app` with no live login opens an SSO login in the
 	// user's browser (apollo, 2026-12-16), so a tunnel that dies then
-	// stays down, and a request for it is told what to run instead.
-	t.Run("no tunnel starts without a login, and requests say to log in", func(t *testing.T) {
+	// stays down. A request for it starts one login of the daemon's own,
+	// with no browser, and its reply carries the link; finishing it
+	// brings the tunnel back.
+	t.Run("no tunnel starts without a login, and a request gets a login link", func(t *testing.T) {
 		pidFile := filepath.Join(e.pids, "anthropic.pid")
 		b, err := os.ReadFile(pidFile)
 		if err != nil {
@@ -132,16 +135,31 @@ func TestCommands(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		resp, body := e.post("/v1/messages", claudeCodeRequest())
-		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "run `prism login` in a terminal") {
-			t.Errorf("with no login: status %d: %s; want a 403 saying to run `prism login`", resp.StatusCode, body)
-		}
 		if b, _ := os.ReadFile(pidFile); string(b) != strconv.Itoa(old) {
 			t.Errorf("a tunnel was started with no login (pid %s, was %d)", b, old)
 		}
+		loginsBefore := 0
+		for _, call := range e.gw.TshCalls() {
+			if w := commandWords(call); len(w) > 0 && w[0] == "login" {
+				loginsBefore++
+			}
+		}
+		resp, body := e.post("/v1/messages", claudeCodeRequest())
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "Log in by opening "+fakeLoginLink) {
+			t.Errorf("with no login: status %d: %s; want a 403 carrying the login link", resp.StatusCode, body)
+		}
+		var logins [][]string
+		for _, call := range e.gw.TshCalls() {
+			if w := commandWords(call); len(w) > 0 && w[0] == "login" {
+				logins = append(logins, call)
+			}
+		}
+		if got := logins[loginsBefore:]; len(got) != 1 || !slices.Contains(got[0], "--browser=none") {
+			t.Errorf("tsh logins for the request: %q; want one, opening no browser", got)
+		}
 
-		// Logging in again brings it back by itself.
-		e.gw.configure(func(c *gatewayConfig) { c.loginExpired = false })
+		// Finishing that login (faketsh's returns at once) brings it back
+		// by itself.
 		deadline = time.Now().Add(20 * time.Second)
 		for {
 			b, _ := os.ReadFile(pidFile)

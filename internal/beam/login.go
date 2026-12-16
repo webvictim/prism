@@ -153,6 +153,14 @@ func (e *LoginNeeded) Unwrap() error { return tshwrap.ErrNoLogin }
 // LoginNeeded carrying its link — or without one if tsh couldn't produce
 // one in time.
 func (m *Manager) loginLink(ctx context.Context) error {
+	return &LoginNeeded{Link: m.LoginLink(ctx)}
+}
+
+// LoginLink starts a link login if none is waiting, and returns its link,
+// or "" if tsh couldn't produce one in time. Every caller shares the one
+// login: required mode's refusals here, and tsh mode's stopped tunnels
+// (tunnel.SessionWatch), so a request in any beam_mode starts at most one.
+func (m *Manager) LoginLink(ctx context.Context) string {
 	m.loginMu.Lock()
 	p := m.pending
 	if p == nil {
@@ -169,7 +177,7 @@ func (m *Manager) loginLink(ctx context.Context) error {
 	}
 	m.loginMu.Lock()
 	defer m.loginMu.Unlock()
-	return &LoginNeeded{Link: p.link}
+	return p.link
 }
 
 func (m *Manager) runLinkLogin(p *pendingLogin) {

@@ -189,7 +189,10 @@ running the agent in the beam (only the inference needs to be there).
 - **The login link.** With no login, the Manager starts one
   `tsh login --browser=none` (`tshwrap.LoginUnattended`), takes the
   `http://127.0.0.1:<port>/<id>` callback tsh prints, and puts it in every
-  refusal until it's used (10 min). tsh mode's stopped tunnels share the
+  refusal until it's used or tsh gives up: Teleport's
+  `SSOCallbackTimeout`, a fixed 180s after the link is printed
+  (`tshwrap.SSOCallbackTimeout`). The message says the link lasts 3
+  minutes; a request after that starts a new login with a new link. tsh mode's stopped tunnels share the
   same login for any `beam_mode` (`LoginLink`; see
   [daemon.md](daemon.md#tsh-mode-tunnels)). That is the whole flow in a VM: Lima
   forwards the guest's loopback port to the Mac, so opening the link there

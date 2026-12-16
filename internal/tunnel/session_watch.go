@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"github.com/webvictim/prism/internal/tshwrap"
 )
 
 // invalidSessionBody is Teleport's refusal of an app certificate whose
@@ -47,7 +49,7 @@ type loginNeeded struct{ link string }
 
 func (e *loginNeeded) Error() string {
 	return "prism: no live Teleport login, so prism's tunnels are stopped. Log in by opening " + e.link +
-		" (or run `prism login` in a terminal), then retry."
+		" within " + tshwrap.SSOLinkLife + " (or run `prism login` in a terminal), then retry; once it has expired, a retry brings a new one."
 }
 func (e *loginNeeded) Unwrap() error { return ErrLoginNeeded }
 

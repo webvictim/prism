@@ -1857,3 +1857,19 @@ func TestLoginLinkIsSharedWithRefusals(t *testing.T) {
 	}
 	close(r.cluster.finishLink)
 }
+
+// tsh gives up on an SSO login SSOCallbackTimeout after printing its link
+// (or opening the browser), and getting that far can take linkWait. prism
+// must not kill it first: that can land as the user finishes the login.
+// And a link's message says how long it lasts.
+func TestLoginTimeoutsOutlastTsh(t *testing.T) {
+	for name, d := range map[string]time.Duration{"autoLoginTimeout": autoLoginTimeout, "linkLoginTTL": linkLoginTTL} {
+		if d < tshwrap.SSOCallbackTimeout+linkWait {
+			t.Errorf("%s = %s, shorter than tsh's own %s plus %s to print the link", name, d, tshwrap.SSOCallbackTimeout, linkWait)
+		}
+	}
+	msg := RefusalMessage(&LoginNeeded{Link: "http://127.0.0.1:5555/link"})
+	if !strings.Contains(msg, "within "+tshwrap.SSOLinkLife) || !strings.Contains(msg, "a retry brings a new one") {
+		t.Errorf("refusal doesn't say how long the link lasts: %q", msg)
+	}
+}

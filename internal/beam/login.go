@@ -67,7 +67,7 @@ func RefusalMessage(cause error) string {
 		var need *LoginNeeded
 		if errors.As(cause, &need) && need.Link != "" {
 			return "prism: request not sent. " + why + ", and starting a beam needs your own Teleport login, which has expired. " +
-				"Log in by opening " + need.Link + " (or run `prism login` in a terminal), then retry."
+				"Log in by opening " + need.Link + " within " + tshwrap.SSOLinkLife + " (or run `prism login` in a terminal), then retry; once it has expired, a retry brings a new one."
 		}
 		return "prism: request not sent. " + why + ", and starting a beam needs your own Teleport login, which has expired. " +
 			"Run `prism login` in a terminal, then retry."
@@ -79,8 +79,10 @@ func RefusalMessage(cause error) string {
 // autoLoginEvery bounds how often the daemon runs a login on its own.
 const autoLoginEvery = 5 * time.Minute
 
-// autoLoginTimeout bounds one: long enough to finish an SSO flow by hand.
-const autoLoginTimeout = 3 * time.Minute
+// autoLoginTimeout bounds one: tsh's own SSO wait, which starts once it
+// has opened the browser, plus linkWait for getting that far. Never less
+// than tsh's: killing it early can land just as the user finishes.
+const autoLoginTimeout = tshwrap.SSOCallbackTimeout + linkWait
 
 // ensureLogin makes sure there's a login to start a beam with. With
 // AutoLogin it runs one — a request waiting meanwhile — at most every
@@ -139,8 +141,11 @@ func (m *Manager) ensureLogin(ctx context.Context) error {
 // client tools before it gets that far.
 const linkWait = 45 * time.Second
 
-// linkLoginTTL is how long a link login stays open for the user to finish.
-const linkLoginTTL = 10 * time.Minute
+// linkLoginTTL bounds a link login. tsh itself gives up
+// SSOCallbackTimeout after printing the link, which ends the login and
+// clears m.pending, so the next request starts a new one with a new link;
+// this only backstops a tsh that never prints one or never exits.
+const linkLoginTTL = tshwrap.SSOCallbackTimeout + linkWait
 
 // LoginNeeded is ErrNoLogin with the link that finishes a login the
 // daemon has already started, when there is one.

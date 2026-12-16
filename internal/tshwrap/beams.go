@@ -54,6 +54,15 @@ var requireLogin = func() error {
 // tsh's own default is 12 hours.
 const LoginTTLMinutes = 30 * 60
 
+// SSOCallbackTimeout is how long `tsh login` waits for its SSO callback
+// once it has printed the link (or opened the browser) before giving up:
+// Teleport's defaults.SSOCallbackTimeout, fixed, with no flag to change
+// it. A link prism shows is dead this long after tsh printed it.
+const SSOCallbackTimeout = 180 * time.Second
+
+// SSOLinkLife says it in a message: "Log in … within " + SSOLinkLife.
+const SSOLinkLife = "3 minutes"
+
 // LoginUnattended runs `tsh login` for the daemon, with no terminal. It
 // returns when the login completes or fails, or ctx ends.
 //

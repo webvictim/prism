@@ -2,14 +2,29 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os/exec"
+	"sync"
 	"sync/atomic"
 
 	"github.com/webvictim/prism/internal/tshwrap"
 )
+
+// errNoLiveLogin is Prepare's refusal to start `tsh proxy app` with no
+// live tsh login. It would start an SSO login of its own, in the user's
+// browser, with nobody having asked: seen on apollo (2026-12-16), once
+// from a tunnel left running past the login's expiry and once from a
+// restart. The supervisor waits for the login instead (Service.Serve).
+var errNoLiveLogin = errors.New("no live tsh login")
+
+// appLoginMu runs the tunnels' `tsh app login`s one at a time. A new
+// login marks both tunnels stale at once, and two tsh processes then
+// rewrite the same profile together; the second tunnel on apollo
+// (2026-12-16) asked for a browser login straight after its app login.
+var appLoginMu sync.Mutex
 
 // tshRuntime is the default Runtime: spawns `tsh proxy app <name> --port <localport>`.
 // Identity is the user's interactive tsh login, which the supervisor's
@@ -50,19 +65,21 @@ func newTshRuntime(logger *log.Logger) Runtime {
 // MarkStale has the next start log in to the app again first.
 func (r *tshRuntime) MarkStale() { r.stale.Store(true) }
 
-// Prepare runs `tsh app login` when the certificate is marked stale. It
-// never fails the start: with no live login it waits (an app login would
-// start an SSO login from the daemon), and a failed app login leaves the
-// certificate already there, which may still work, marked stale for the
-// next start to try again.
+// Prepare refuses the start with errNoLiveLogin when there is no live tsh
+// login, since `tsh proxy app` would then start an SSO login itself, and
+// so would `tsh app login`. With one, it runs `tsh app login` when the
+// certificate is marked stale. A failed app login doesn't fail the start:
+// the certificate already there may still work, and it stays marked stale
+// for the next start to try again.
 func (r *tshRuntime) Prepare(ctx context.Context, info AppInfo) error {
+	if !r.liveLogin() {
+		return errNoLiveLogin
+	}
 	if !r.stale.Load() {
 		return nil
 	}
-	if !r.liveLogin() {
-		r.logger.Printf("tunnel: not logging in to the %s app again: no live tsh login", info.AppName)
-		return nil
-	}
+	appLoginMu.Lock()
+	defer appLoginMu.Unlock()
 	r.logger.Printf("tunnel: logging in to the %s app again (tsh app login)", info.AppName)
 	if err := r.appLogin(ctx, info.AppName); err != nil {
 		r.logger.Printf("tunnel: tsh app login %s failed: %v; starting with the certificate already there", info.AppName, err)

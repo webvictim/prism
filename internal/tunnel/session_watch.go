@@ -2,6 +2,8 @@ package tunnel
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -22,13 +24,62 @@ const invalidSessionBody = "invalid session"
 type SessionWatch struct {
 	Base      http.RoundTripper
 	onInvalid atomic.Pointer[func(port int)]
+	stopped   atomic.Pointer[func(port int) error]
 }
+
+// ErrLoginNeeded is why a tunnel is stopped for want of a tsh login (tsh
+// mode only: Service.LoginNeeded). A request for it gets loginNeededReply,
+// not "connection refused", which says nothing about why or what to do.
+var ErrLoginNeeded = errors.New("prism: no live Teleport login, so prism's tunnels are stopped: run `prism login` in a terminal")
+
+// loginNeededReply answers a request for a stopped tunnel itself, as the
+// gateway answers a refusal: a 403 whose JSON error both the Anthropic and
+// the OpenAI SDKs read error.message from, so the client shows the fix.
+// Not a 5xx, which Claude Code retries and then calls "a server-side
+// issue, usually temporary".
+func loginNeededReply(req *http.Request, err error) *http.Response {
+	body, _ := json.Marshal(map[string]any{
+		"type": "error",
+		"error": map[string]string{
+			"type":    "permission_error",
+			"code":    "prism_login_needed",
+			"message": err.Error(),
+		},
+	})
+	return &http.Response{
+		Status:        "403 Forbidden",
+		StatusCode:    http.StatusForbidden,
+		Proto:         "HTTP/1.1",
+		ProtoMajor:    1,
+		ProtoMinor:    1,
+		Header:        http.Header{"Content-Type": {"application/json"}},
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
+		Request:       req,
+	}
+}
+
+// OnStopped sets what is asked before a request goes to a tunnel: an
+// error, such as ErrLoginNeeded, is answered with loginNeededReply rather
+// than dialing a port nothing listens on. Until it is set, every request is
+// sent.
+func (w *SessionWatch) OnStopped(f func(port int) error) { w.stopped.Store(&f) }
 
 // OnInvalid sets what an "invalid session" reply calls, with the port of
 // the tunnel that answered. Until it is set, replies only pass through.
 func (w *SessionWatch) OnInvalid(f func(port int)) { w.onInvalid.Store(&f) }
 
 func (w *SessionWatch) RoundTrip(req *http.Request) (*http.Response, error) {
+	if f := w.stopped.Load(); f != nil {
+		if port, err := strconv.Atoi(req.URL.Port()); err == nil {
+			if err := (*f)(port); err != nil {
+				if req.Body != nil {
+					_ = req.Body.Close() // a RoundTripper closes it, even unsent
+				}
+				return loginNeededReply(req, err), nil
+			}
+		}
+	}
 	resp, err := w.Base.RoundTrip(req)
 	if err != nil || resp.StatusCode != http.StatusForbidden {
 		return resp, err

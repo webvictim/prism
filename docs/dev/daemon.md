@@ -41,11 +41,36 @@ logout`, with doctor reporting the login ok. So the tsh runtime runs
 `tsh app login` again (`AppLoginQuiet`: no stdin, 30s) before a start
 marked stale: on the identity watcher's recovery, and when
 `tunnel.SessionWatch`, under the egress Switch, sees that 403 from a
-tunnel (`RefreshCredentials`, at most once a minute). Never without a
-live login, since an app login would then start an SSO login from the
-daemon, and a failed one starts the tunnel with the old certificate.
-`prism doctor` names the refusal and the fix. faketsh's gateway
-reproduces it (`endedAppSessions`, cleared by `app login`).
+tunnel (`RefreshCredentials`, at most once a minute). A failed app
+login starts the tunnel with the old certificate. The app logins run
+one at a time (`appLoginMu`): a new login marks both tunnels stale at
+once, and two tsh processes rewriting one profile together asked for
+a browser login on apollo. `prism doctor` names the refusal and the
+fix. faketsh's gateway reproduces it (`endedAppSessions`, cleared by
+`app login`).
+
+**No tsh runs without a live login.** `tsh proxy app` and `tsh app
+login` both start an SSO login in the user's browser when the login has
+lapsed, with nobody having asked. Seen on apollo (2026-12-16), twice in
+ten seconds: once from a tunnel still running past the login's expiry,
+once from a restart. So:
+
+- `tshRuntime.Prepare` refuses a start with `errNoLiveLogin`, stale or
+  not, and the supervisor waits for the login (`waitForLogin`: woken
+  by the identity watcher's recovery, or every 5s by itself).
+- The identity watcher's expiry kills the subprocess rather than
+  leaving it to the next request, and it polls again just past the
+  login's `valid_until` (`nextPoll`), not a whole 30s later.
+- While a tunnel waits, `SessionWatch.OnStopped` answers its requests
+  itself with a 403 whose JSON `error.message` says to run `prism
+  login` in a terminal (`ErrLoginNeeded`). Claude Code shows that
+  text; a 5xx it would retry four times and then call temporary. tbot
+  mode never waits: it has no login for the user to renew.
+- `beam_mode required` is unchanged and comes first: the Switch asks
+  the beam manager before any tunnel, so its own login and its 400
+  carrying the login link are what the agent shows
+  (`TestBeamRefusalComesFirst`). The 403 is for `off`, and for
+  `preferred` going without a beam.
 
 **The supervisor waits for the subprocess alongside its port**, so
 one killed before it listens restarts at once.

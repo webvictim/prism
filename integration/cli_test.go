@@ -109,4 +109,52 @@ func TestCommands(t *testing.T) {
 			t.Errorf("after the restart: status %d: %s", resp.StatusCode, body)
 		}
 	})
+
+	// A `tsh proxy app` with no live login opens an SSO login in the
+	// user's browser (apollo, 2026-12-16), so a tunnel that dies then
+	// stays down, and a request for it is told what to run instead.
+	t.Run("no tunnel starts without a login, and requests say to log in", func(t *testing.T) {
+		pidFile := filepath.Join(e.pids, "anthropic.pid")
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old, _ := strconv.Atoi(string(b))
+		e.gw.configure(func(c *gatewayConfig) { c.loginExpired = true })
+		if err := syscall.Kill(old, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for !strings.Contains(e.daemonLog(), "tunnel(anthropic): not starting") {
+			if time.Now().After(deadline) {
+				e.gw.configure(func(c *gatewayConfig) { c.loginExpired = false })
+				t.Fatalf("the supervisor never held the tunnel for a login\ndaemon log:\n%s", e.daemonLog())
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		resp, body := e.post("/v1/messages", claudeCodeRequest())
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "run `prism login` in a terminal") {
+			t.Errorf("with no login: status %d: %s; want a 403 saying to run `prism login`", resp.StatusCode, body)
+		}
+		if b, _ := os.ReadFile(pidFile); string(b) != strconv.Itoa(old) {
+			t.Errorf("a tunnel was started with no login (pid %s, was %d)", b, old)
+		}
+
+		// Logging in again brings it back by itself.
+		e.gw.configure(func(c *gatewayConfig) { c.loginExpired = false })
+		deadline = time.Now().Add(20 * time.Second)
+		for {
+			b, _ := os.ReadFile(pidFile)
+			if p, _ := strconv.Atoi(string(b)); p != old && p != 0 && waitDial(e.state().AnthropicPort, time.Second) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the anthropic tunnel didn't come back after the login\ndaemon log:\n%s", e.daemonLog())
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if resp, body := e.post("/v1/messages", claudeCodeRequest()); resp.StatusCode != http.StatusOK {
+			t.Errorf("after the login: status %d: %s", resp.StatusCode, body)
+		}
+	})
 }

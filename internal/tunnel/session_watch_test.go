@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/webvictim/prism/internal/egress"
 )
 
 // TestSessionWatchReportsInvalidSession: Teleport's refusal of an ended
@@ -99,14 +102,18 @@ func TestTshRuntimeLogsInToTheAppWhenStale(t *testing.T) {
 }
 
 // TestTshRuntimeNeverLogsInWithoutALogin: with no live login, `tsh app
-// login` would start an SSO login from the daemon, so it isn't run, and
+// login` and `tsh proxy app` would both start an SSO login from the
+// daemon, so neither runs: Prepare refuses the start, stale or not, and
 // the next start tries again.
 func TestTshRuntimeNeverLogsInWithoutALogin(t *testing.T) {
 	var logins []string
 	r := newTestTshRuntime(false, nil, &logins)
+	if err := r.Prepare(context.Background(), AppInfo{AppName: "openai"}); !errors.Is(err, errNoLiveLogin) {
+		t.Fatalf("fresh start with no login: err %v, want errNoLiveLogin", err)
+	}
 	r.MarkStale()
-	if err := r.Prepare(context.Background(), AppInfo{AppName: "openai"}); err != nil {
-		t.Fatal(err)
+	if err := r.Prepare(context.Background(), AppInfo{AppName: "openai"}); !errors.Is(err, errNoLiveLogin) {
+		t.Fatalf("stale start with no login: err %v, want errNoLiveLogin", err)
 	}
 	if len(logins) != 0 {
 		t.Fatalf("app logins %v with no live login", logins)
@@ -150,5 +157,95 @@ func TestRefreshCredentialsIsLimited(t *testing.T) {
 	s.RefreshCredentials("test")
 	if r.stale.Load() {
 		t.Fatal("second refusal within a minute marked it stale again")
+	}
+}
+
+// TestSessionWatchAnswersAStoppedTunnel: a request for a tunnel stopped
+// for want of a login is answered without dialing, with a 403 whose JSON
+// error.message names the fix; a request for one that runs is sent.
+func TestSessionWatchAnswersAStoppedTunnel(t *testing.T) {
+	var sent int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sent++ }))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	w := &SessionWatch{Base: http.DefaultTransport}
+	stopped := true
+	w.OnStopped(func(p int) error {
+		if p == port && stopped {
+			return ErrLoginNeeded
+		}
+		return nil
+	})
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/messages", strings.NewReader("{}"))
+	resp, err := w.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Error struct{ Type, Message string }
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body.Error.Message, "run `prism login` in a terminal") || sent != 0 {
+		t.Fatalf("stopped tunnel: %d %+v, %d sent; want a 403 naming `prism login` and nothing sent", resp.StatusCode, body, sent)
+	}
+
+	stopped = false
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/messages", strings.NewReader("{}"))
+	resp, err = w.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || sent != 1 {
+		t.Fatalf("running tunnel: %d, %d sent; want it sent", resp.StatusCode, sent)
+	}
+}
+
+type beamProvider func() (*egress.Target, error)
+
+func (f beamProvider) Acquire(*http.Request) (*egress.Target, error) { return f() }
+func (f beamProvider) Peek(*http.Request) *egress.Target             { return nil }
+
+// TestBeamRefusalComesFirst: under the egress Switch, beam_mode required
+// asks the beam manager before any tunnel, and with no login that
+// refusal (a 400 carrying the login link the daemon's own login printed)
+// is what the client sees, not a stopped tunnel's 403. With no beam to
+// ask for (off, or preferred going without), the tunnel's answer is.
+func TestBeamRefusalComesFirst(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a request reached the tunnel")
+	}))
+	defer srv.Close()
+	w := &SessionWatch{Base: http.DefaultTransport}
+	w.OnStopped(func(int) error { return ErrLoginNeeded })
+	sw := egress.NewSwitch(w)
+	c := &http.Client{Transport: sw}
+
+	post := func() (int, string) {
+		resp, err := c.Post(srv.URL+"/v1/messages", "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+
+	const link = "https://proxy.example/web/cli/sso?token=abc"
+	sw.SetProvider(beamProvider(func() (*egress.Target, error) {
+		return nil, &egress.Refusal{Status: http.StatusBadRequest, Message: "prism: request not sent. Log in by opening " + link + " (or run `prism login` in a terminal), then retry."}
+	}))
+	if status, body := post(); status != http.StatusBadRequest || !strings.Contains(body, link) {
+		t.Errorf("required mode, no login: %d %s; want the beam refusal with the link", status, body)
+	}
+
+	sw.SetProvider(beamProvider(func() (*egress.Target, error) { return nil, nil }))
+	if status, body := post(); status != http.StatusForbidden || !strings.Contains(body, "run `prism login` in a terminal") {
+		t.Errorf("no beam: %d %s; want the stopped tunnel's 403", status, body)
 	}
 }

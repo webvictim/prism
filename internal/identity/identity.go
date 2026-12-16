@@ -119,10 +119,7 @@ func (w *Watcher) Run(ctx context.Context) {
 	// healthy.
 	w.poll()
 	for {
-		interval := w.cfg.HealthyInterval
-		if w.Snapshot().State == StateExpired {
-			interval = w.cfg.ExpiredInterval
-		}
+		interval := nextPoll(w.Snapshot(), w.cfg, time.Now())
 		t := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
@@ -132,6 +129,25 @@ func (w *Watcher) Run(ctx context.Context) {
 		}
 		w.poll()
 	}
+}
+
+// nextPoll is how long to wait before the next poll: the expired interval
+// while expired, else the healthy one, cut short to just past the login's
+// own expiry when that comes first. A tunnel left running for up to a
+// healthy interval past it would start an SSO login at the next request
+// (tunnel.Service stops it on OnExpired).
+func nextPoll(snap Snapshot, cfg Config, now time.Time) time.Duration {
+	if snap.State == StateExpired {
+		return cfg.ExpiredInterval
+	}
+	interval := cfg.HealthyInterval
+	if snap.State == StateHealthy && !snap.ValidUntil.IsZero() {
+		untilExpiry := snap.ValidUntil.Sub(now) + time.Second
+		if untilExpiry < interval {
+			interval = max(untilExpiry, 0)
+		}
+	}
+	return interval
 }
 
 // Snapshot returns a copy of the current state.

@@ -4,6 +4,7 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/webvictim/prism/internal/identity"
@@ -53,7 +55,18 @@ type Service struct {
 	lastError   error
 	lastOK      time.Time
 	lastRefresh time.Time
+
+	// loginBack wakes a supervisor waiting for a tsh login (errNoLiveLogin)
+	// as soon as the identity watcher sees one, rather than at its next poll.
+	loginBack chan struct{}
+	// loginNeeded is set while the supervisor waits for one (LoginNeeded).
+	loginNeeded atomic.Bool
 }
+
+// LoginNeeded reports whether the tunnel is stopped until there is a live
+// tsh login: tsh mode, with the login expired or absent. The daemon fails
+// requests for it with ErrLoginNeeded (SessionWatch.OnStopped).
+func (s *Service) LoginNeeded() bool { return s.loginNeeded.Load() }
 
 // New constructs a Service.
 func New(cfg Config) (*Service, error) {
@@ -74,19 +87,27 @@ func New(cfg Config) (*Service, error) {
 		cfg.Logger.Printf("tunnel: warning: could not create subprocess job: %v", err)
 		job = nil
 	}
-	s := &Service{cfg: cfg, job: job}
+	s := &Service{cfg: cfg, job: job, loginBack: make(chan struct{}, 1)}
 	if cfg.Runtime.WatchTshIdentity() {
 		s.identity = identity.New(identity.Config{
 			Logger: cfg.Logger,
 			OnExpired: func() {
-				cfg.Logger.Printf("tunnel: tsh session expired — subprocess will restart on re-login")
+				// Stopped, not left running: a `tsh proxy app` past its
+				// login starts an SSO login in the browser at the next
+				// request. Prepare keeps it stopped until the login is back.
+				cfg.Logger.Printf("tunnel(%s): tsh session expired — stopping the tunnel until `tsh login`", cfg.AppName)
+				s.killSubprocess("tsh session expired")
 			},
 			OnRecovered: func() {
-				cfg.Logger.Printf("tunnel: restarting subprocess to pick up refreshed identity")
+				cfg.Logger.Printf("tunnel(%s): tsh session restored — starting the tunnel", cfg.AppName)
 				// A new login can leave the app session behind the
 				// certificate on disk ended (see tshRuntime).
 				s.markStale()
 				s.killSubprocess("identity restored")
+				select {
+				case s.loginBack <- struct{}{}:
+				default:
+				}
 			},
 		})
 	}
@@ -162,14 +183,31 @@ func (s *Service) superviseSubprocess(ctx context.Context) {
 	)
 	backoff := minBackoff
 	logPrefix := s.cfg.Runtime.Name() + ": "
+	waitingForLogin := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return
 		}
 		info := AppInfo{AppName: s.cfg.AppName, LocalPort: s.cfg.LocalPort}
 
-		if err := s.cfg.Runtime.Prepare(ctx, info); err != nil {
-			s.cfg.Logger.Printf("tunnel: %s prepare failed: %v (retry in %s)", s.cfg.Runtime.Name(), err, backoff)
+		prepErr := s.cfg.Runtime.Prepare(ctx, info)
+		if errors.Is(prepErr, errNoLiveLogin) {
+			if !waitingForLogin {
+				s.cfg.Logger.Printf("tunnel(%s): not starting %s: no live tsh login, and it would start an SSO login itself; waiting for `tsh login`",
+					s.cfg.AppName, s.cfg.Runtime.Name())
+				waitingForLogin = true
+				s.loginNeeded.Store(true)
+			}
+			s.waitForLogin(ctx)
+			continue
+		}
+		if waitingForLogin {
+			waitingForLogin = false
+			s.loginNeeded.Store(false)
+			backoff = minBackoff
+		}
+		if prepErr != nil {
+			s.cfg.Logger.Printf("tunnel: %s prepare failed: %v (retry in %s)", s.cfg.Runtime.Name(), prepErr, backoff)
 			s.sleepCtx(ctx, backoff)
 			backoff = nextBackoff(backoff, maxBackoff)
 			continue
@@ -373,6 +411,21 @@ func waitPortListening(ctx context.Context, port int, timeout time.Duration, exi
 		time.Sleep(150 * time.Millisecond)
 	}
 	return false
+}
+
+// loginPoll is how often a supervisor waiting for a tsh login checks
+// again by itself. The identity watcher's recovery wakes it sooner; this
+// covers a login the watcher can't see (it only reports transitions).
+var loginPoll = 5 * time.Second
+
+func (s *Service) waitForLogin(ctx context.Context) {
+	t := time.NewTimer(loginPoll)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-s.loginBack:
+	case <-t.C:
+	}
 }
 
 func (s *Service) sleepCtx(ctx context.Context, d time.Duration) {

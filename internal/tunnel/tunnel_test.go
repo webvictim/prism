@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -74,5 +75,60 @@ func TestServeReturnsWhenAWrapperChildHoldsThePipes(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Serve still waiting 10s after shutdown")
+	}
+}
+
+// loginRuntime is a Runtime with a switchable tsh login: Prepare refuses
+// like tshRuntime's with none, and Command counts the starts it is asked
+// for, running a subprocess that never listens.
+type loginRuntime struct {
+	live   atomic.Bool
+	starts atomic.Int32
+}
+
+func (r *loginRuntime) Prepare(context.Context, AppInfo) error {
+	if !r.live.Load() {
+		return errNoLiveLogin
+	}
+	return nil
+}
+func (r *loginRuntime) Command(ctx context.Context, _ AppInfo) *exec.Cmd {
+	r.starts.Add(1)
+	return exec.CommandContext(ctx, "sleep", "30")
+}
+func (*loginRuntime) Name() string           { return "tsh" }
+func (*loginRuntime) WatchTshIdentity() bool { return false }
+
+// With no live tsh login the supervisor never starts the subprocess,
+// since `tsh proxy app` would open an SSO login in the user's browser
+// (apollo, 2026-12-16). It starts once the login is back, woken by the
+// identity watcher's recovery rather than its own poll.
+func TestNoSubprocessWithoutALogin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleep")
+	}
+	defer func(d time.Duration) { loginPoll = d }(loginPoll)
+	loginPoll = time.Hour // only the wake-up may start it
+
+	r := &loginRuntime{}
+	s, err := New(Config{AppName: "anthropic", LocalPort: 1, Runtime: r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Serve(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	time.Sleep(200 * time.Millisecond)
+	if n := r.starts.Load(); n != 0 {
+		t.Fatalf("started %d subprocess(es) with no live login", n)
+	}
+	r.live.Store(true)
+	s.loginBack <- struct{}{}
+	for deadline := time.Now().Add(5 * time.Second); r.starts.Load() == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no start after the login came back")
+		}
 	}
 }

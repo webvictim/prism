@@ -422,6 +422,11 @@ func (g *fakeGateway) serveTsh(w http.ResponseWriter, r *http.Request) {
 	if cmd := commandWords(in.Args); has(cmd, "app", "login") {
 		app := cmd[len(cmd)-1]
 		g.cfg.endedAppSessions = slices.DeleteFunc(slices.Clone(g.cfg.endedAppSessions), func(a string) bool { return a == app })
+	} else if len(cmd) > 0 && cmd[0] == "login" {
+		// A login is live afterwards, as a real one is: the daemon starts
+		// no tunnel without one.
+		proxy := cmp.Or(proxyOf(in.Args), fakeProxy)
+		g.cfg.loggedOutOf = slices.DeleteFunc(slices.Clone(g.cfg.loggedOutOf), func(p string) bool { return p == proxy })
 	}
 	c := g.cfg
 	g.mu.Unlock()

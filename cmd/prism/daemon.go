@@ -280,6 +280,17 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 			openaiSvc.RefreshCredentials("the cluster answered \"invalid session\"")
 		}
 	})
+	// A tunnel stopped for want of a tsh login gets a request a reply that
+	// says so and what to run, not "connection refused". tsh mode only:
+	// tbot has no login for the user to renew.
+	d.sessions.OnStopped(func(port int) error {
+		switch {
+		case port == s.AnthropicPort && anthropicSvc.LoginNeeded(),
+			port == s.OpenAIPort && openaiSvc.LoginNeeded():
+			return tunnel.ErrLoginNeeded
+		}
+		return nil
+	})
 
 	// Local HTTP router with scrubbing — also serves /_prism/health.
 	rtr, err := router.New(router.Config{

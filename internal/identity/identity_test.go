@@ -198,3 +198,28 @@ func waitFor(cond func() bool, timeout time.Duration) error {
 	}
 	return fmt.Errorf("condition never became true within %s", timeout)
 }
+
+// A healthy login is checked again just after it expires, not up to a
+// whole healthy interval later: until then the tunnels keep running on it,
+// and `tsh proxy app` past its login opens an SSO login at the next request.
+func TestNextPollStopsAtTheLoginsExpiry(t *testing.T) {
+	cfg := Config{HealthyInterval: 30 * time.Second, ExpiredInterval: 5 * time.Second}
+	now := time.Now()
+	cases := []struct {
+		name string
+		snap Snapshot
+		want time.Duration
+	}{
+		{"expired", Snapshot{State: StateExpired, ValidUntil: now.Add(-time.Hour)}, 5 * time.Second},
+		{"healthy, far from expiry", Snapshot{State: StateHealthy, ValidUntil: now.Add(time.Hour)}, 30 * time.Second},
+		{"healthy, expiring in 10s", Snapshot{State: StateHealthy, ValidUntil: now.Add(10 * time.Second)}, 11 * time.Second},
+		{"healthy, already past", Snapshot{State: StateHealthy, ValidUntil: now.Add(-time.Minute)}, 0},
+		{"healthy, no expiry known", Snapshot{State: StateHealthy}, 30 * time.Second},
+		{"error", Snapshot{State: StateError, ValidUntil: now.Add(time.Second)}, 30 * time.Second},
+	}
+	for _, c := range cases {
+		if got := nextPoll(c.snap, cfg, now); got != c.want {
+			t.Errorf("%s: next poll in %s, want %s", c.name, got, c.want)
+		}
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/logfile"
 	"github.com/webvictim/prism/internal/machineid"
+	"github.com/webvictim/prism/internal/router"
 	"github.com/webvictim/prism/internal/state"
 	"github.com/webvictim/prism/internal/tbot"
 	"github.com/webvictim/prism/internal/tshwrap"
@@ -150,6 +151,7 @@ func cmdDoctor(args []string) error {
 			"check ~/.config/prism/config.json is valid JSON")
 	}
 
+	checkBrewFormulas(r, self)
 	checkService(r)
 	checkDaemon(r, s)
 	identity := cfg.Identity
@@ -241,11 +243,32 @@ func checkDaemon(r *report, s *state.State) {
 		r.fail("daemon", detail+" — nothing is listening", "run `prism up` (or `prism down && prism up`)")
 		return
 	}
-	if err := routerHealth(s.LocalPort); err != nil {
+	daemonVersion, err := routerHealth(s.LocalPort)
+	// Ahead of health: an old daemon is often why it's unhealthy.
+	checkDaemonVersion(r, daemonVersion, version, isServiceManaged())
+	if err != nil {
 		r.fail("daemon", detail+" — "+err.Error(), "check `prism logs`")
 		return
 	}
 	r.ok("daemon", detail+", health ok")
+}
+
+// checkDaemonVersion warns when the running daemon isn't the version of
+// this binary, typically after an upgrade the daemon hasn't restarted
+// into yet. A daemon reporting no version predates the header.
+func checkDaemonVersion(r *report, daemon, self string, serviceManaged bool) {
+	if daemon == self {
+		return
+	}
+	running := "an older prism that doesn't report its version"
+	if daemon != "" {
+		running = "prism " + daemon
+	}
+	detail := fmt.Sprintf("the daemon runs %s, but this binary is %s", running, self)
+	if serviceManaged {
+		detail += "; the service restarts into it once nothing is going through prism"
+	}
+	r.warn("daemon version", detail, "`prism down && prism up` restarts it now")
 }
 
 func checkTsh(r *report, proxy string) {
@@ -717,17 +740,20 @@ func waitForInference(port int, model string, budget time.Duration) (string, err
 	}
 }
 
-func routerHealth(port int) error {
+// routerHealth asks the router for its health. daemonVersion is what the
+// daemon reports, whatever its health, and empty when it reports none.
+func routerHealth(port int) (daemonVersion string, err error) {
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/_prism/health", port))
 	if err != nil {
-		return fmt.Errorf("health check failed: %w", err)
+		return "", fmt.Errorf("health check failed: %w", err)
 	}
 	defer resp.Body.Close()
+	daemonVersion = resp.Header.Get(router.VersionHeader)
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("health check answered %d", resp.StatusCode)
+		return daemonVersion, fmt.Errorf("health check answered %d", resp.StatusCode)
 	}
-	return nil
+	return daemonVersion, nil
 }
 
 func dialProxy(addr string) error {

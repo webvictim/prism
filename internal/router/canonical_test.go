@@ -266,3 +266,29 @@ func TestRequestsWithoutUsageLogNoFields(t *testing.T) {
 		t.Errorf("usage fields present on a request with no usage:\n%s", logged)
 	}
 }
+
+// Every health reply names the daemon's version, an unhealthy one too:
+// `prism doctor` reads it to spot a daemon an upgrade hasn't restarted.
+func TestHealthCarriesVersion(t *testing.T) {
+	svc, err := New(Config{
+		ListenPort:    9999,
+		AnthropicPort: 9998,
+		OpenAIPort:    9997,
+		Logger:        log.New(io.Discard, "", 0),
+		Version:       "1.2.3",
+		HealthHandler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	svc.server.Handler.ServeHTTP(rec, localRequest("GET", "/_prism/health", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want the handler's 503", rec.Code)
+	}
+	if got := rec.Header().Get(VersionHeader); got != "1.2.3" {
+		t.Errorf("%s = %q, want 1.2.3", VersionHeader, got)
+	}
+}

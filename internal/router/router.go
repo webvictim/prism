@@ -30,6 +30,11 @@ const OpenAIAppName = "openai"
 // AnthropicAppName is the Teleport app name for the cluster-wide Anthropic gateway.
 const AnthropicAppName = "anthropic"
 
+// VersionHeader carries the daemon's version on /_prism/health replies.
+// It is a reply to a local caller, never sent upstream. A daemon from
+// before 1.1.1 doesn't send it.
+const VersionHeader = "X-Prism-Version"
+
 // Config bundles the router's startup parameters.
 type Config struct {
 	ListenPort    int         // The externally-visible port (e.g. 7331).
@@ -38,6 +43,10 @@ type Config struct {
 	Logger        *log.Logger // Required.
 	Debug         bool
 	HealthHandler http.Handler // If set, mounted at /_prism/health.
+	// Version is the daemon's own version, sent as VersionHeader on every
+	// /_prism/health reply, healthy or not, so `prism doctor` can tell a
+	// daemon still running the binary an upgrade replaced.
+	Version string
 	// ProxyHandler, if set, handles forward-proxy requests: HTTP
 	// CONNECT and absolute-form plain-HTTP requests (clients that use
 	// HTTPS_PROXY without CONNECT, like the Remote Control bridge).
@@ -103,7 +112,13 @@ func New(cfg Config) (*Service, error) {
 
 	mux := http.NewServeMux()
 	if cfg.HealthHandler != nil {
-		mux.Handle("/_prism/health", cfg.HealthHandler)
+		health := cfg.HealthHandler
+		mux.Handle("/_prism/health", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if cfg.Version != "" {
+				w.Header().Set(VersionHeader, cfg.Version)
+			}
+			health.ServeHTTP(w, r)
+		}))
 	}
 	if cfg.BeamHandler != nil {
 		mux.Handle("/_prism/beam", cfg.BeamHandler)

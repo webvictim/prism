@@ -36,7 +36,21 @@ That is also why its machine-binding check only calls
 `tbot.CheckMachine` when an id is already recorded — that function
 *adopts* the current machine when the field is empty, which is a write.
 
-Three details worth knowing about:
+Five details worth knowing about:
+
+- **`daemon version`** compares the running daemon with the binary doctor
+  runs from. The daemon sends its version as `X-Prism-Version`
+  (`router.VersionHeader`) on every `/_prism/health` reply, unhealthy
+  ones included, since an expired login is when an old daemon matters.
+  `state.json` can't carry it: `prism up` writes that, and a service
+  restarting into an upgrade doesn't. A daemon sending no header predates
+  1.1.1. It's read from the health endpoint because an unknown `/_prism/`
+  path on an old daemon would be forwarded to the gateway.
+- **`homebrew`** warns when both `prism` and `prism-rc` are installed
+  (`doctor_brew.go`). They conflict, so one isn't linked, but `brew
+  upgrade` still builds it: an upgrade of the unlinked one looks applied
+  and changes nothing that runs. It reads the Cellar beside the binary's
+  resolved path rather than running `brew`, which is slow.
 
 - **`inference`** sends one real request through the router, naming the
   probe model (`--model`, else `anthropic_test_model`, else the built-in;

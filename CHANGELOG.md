@@ -6,6 +6,45 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.1.0] — 2026-12-17
+
+**A lapsed Teleport login no longer opens your browser by surprise.** In
+tsh mode, prism now stops its tunnels when your login expires, and your
+agent tells you how to log back in. tbot users are unaffected.
+
+Upgrade with `brew upgrade prism` (or `prism-rc`). A service installed
+with `prism install` restarts into it by itself once idle; otherwise run
+`prism down && prism up`.
+
+### Added
+
+- **`auto_login`**: with `prism config set auto_login true`, a request
+  that needs a login opens your browser, waits for you to finish, and then
+  goes through. It replaces `beam_auto_login`, which now covers the tsh
+  tunnels as well as beams. The old name still works. Off by default.
+
+### Changed
+
+- **When your login expires, the agent shows a login link.** A request
+  that arrives with no live login starts one login and gets back an error
+  your agent shows: a link to open within 3 minutes, or `prism login` in
+  a terminal. Every request gets the same link until the login is used.
+  Once you've logged in, the tunnels come back by themselves and a retry
+  goes through. Before, a request hit a tunnel left running on an expired
+  login, and tsh opened a browser login itself.
+- **The README is much shorter**, covering what a new user needs.
+
+### Fixed
+
+- **Two browser logins in a row, and a reply cut off mid-stream, when a
+  login lapsed in tsh mode.** prism no longer runs tsh without a live
+  login, runs one app login at a time, and doesn't restart a running
+  tunnel when the login comes back.
+- **A login link that had already expired.** The beam refusal's link was
+  presented as valid for 10 minutes, but tsh gives up after 3. A retry
+  after that now brings a new link, and `beam_auto_login` no longer
+  stops tsh just before its own deadline.
+
 ## [v1.0.0] — 2026-12-08
 
 **prism 1.0 can record your agent sessions in Teleport Beams, and it is
@@ -2030,6 +2069,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.1.0]: https://github.com/webvictim/prism/compare/v1.0.0...v1.1.0
 [v1.0.0]: https://github.com/webvictim/prism/compare/v0.6.3...v1.0.0
 [v1.0.0-rc.4]: https://github.com/webvictim/prism/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [v1.0.0-rc.3]: https://github.com/webvictim/prism/compare/v1.0.0-rc.2...v1.0.0-rc.3

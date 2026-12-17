@@ -151,9 +151,6 @@ func cmdDoctor(args []string) error {
 			"check ~/.config/prism/config.json is valid JSON")
 	}
 
-	checkBrewFormulas(r, self)
-	checkService(r)
-	checkDaemon(r, s)
 	identity := cfg.Identity
 	if s != nil && s.IdentitySource != "" {
 		identity = s.Identity()
@@ -161,6 +158,17 @@ func cmdDoctor(args []string) error {
 	if identity == "" {
 		identity = state.IdentitySourceTSH
 	}
+	// Without a live tsh login, tsh mode's tunnels are stopped, and a beam
+	// can't be started in any mode. The checks that need one are skipped
+	// rather than run to fail: they can't pass, and the inference probe
+	// would start a login in the daemon, which doctor mustn't do.
+	_, loggedIn := loginUsable()
+	tunnelsNeedLogin := identity == state.IdentitySourceTSH && !loggedIn
+	inferenceNeedsLogin := !loggedIn && (identity == state.IdentitySourceTSH || cfg.Beam() == config.BeamRequired)
+
+	checkBrewFormulas(r, self)
+	checkService(r)
+	checkDaemon(r, s, tunnelsNeedLogin)
 	r.info("identity mode", identity)
 
 	switch identity {
@@ -173,10 +181,14 @@ func cmdDoctor(args []string) error {
 	}
 	// Both modes list the cluster's models with tsh.
 	checkTshVersion(r, cfg.Proxy)
-	checkBeam(r, cfg)
+	checkBeam(r, cfg, tunnelsNeedLogin)
 	checkQuota(r, cfg, time.Now())
 
-	if !*noRequest {
+	switch {
+	case *noRequest:
+	case inferenceNeedsLogin:
+		r.info("inference", skippedNoLogin)
+	default:
 		checkGateway(r, s, cmp.Or(*model, anthropicProbeModel(cfg)))
 	}
 
@@ -227,7 +239,14 @@ func checkService(r *report) {
 	r.ok("service", detail)
 }
 
-func checkDaemon(r *report, s *state.State) {
+// skippedNoLogin is the line for a check that needs a live tsh login,
+// which the tsh login line above already reports missing.
+const skippedNoLogin = "not checked: needs a live Teleport login (see tsh login)"
+
+// checkDaemon checks the router answers. noLogin says tsh mode has no
+// login, so its tunnels are stopped on purpose and an unhealthy reply is
+// expected rather than a fault of its own.
+func checkDaemon(r *report, s *state.State, noLogin bool) {
 	if s == nil {
 		r.fail("daemon", "no session recorded", "run `prism up`")
 		return
@@ -246,11 +265,14 @@ func checkDaemon(r *report, s *state.State) {
 	daemonVersion, err := routerHealth(s.LocalPort)
 	// Ahead of health: an old daemon is often why it's unhealthy.
 	checkDaemonVersion(r, daemonVersion, version, isServiceManaged())
-	if err != nil {
+	switch {
+	case err != nil && noLogin:
+		r.info("daemon", detail+", running; its tunnels are stopped until you log in")
+	case err != nil:
 		r.fail("daemon", detail+" — "+err.Error(), "check `prism logs`")
-		return
+	default:
+		r.ok("daemon", detail+", health ok")
 	}
-	r.ok("daemon", detail+", health ok")
 }
 
 // checkDaemonVersion warns when the running daemon isn't the version of
@@ -827,9 +849,16 @@ func oneLine(s string) string {
 // checkBeam reports whether inference is being recorded in Beams, and
 // whether the agents know how to put that recording in a PR. Only
 // required mode can fail: there, no beam means no inference at all.
-func checkBeam(r *report, cfg *config.Config) {
+func checkBeam(r *report, cfg *config.Config, noLogin bool) {
 	mode := cfg.Beam()
 	_, loggedIn := loginUsable()
+	if noLogin && mode != config.BeamOff {
+		// tsh mode: nothing goes out at all without the login, recorded or
+		// not, so the mode's own consequence adds nothing.
+		r.info("beam", "mode "+mode+"; "+skippedNoLogin)
+		checkBeamSkill(r)
+		return
+	}
 	b, _, err := beamRequest(http.MethodGet, "", 3*time.Second)
 	var st beam.Status
 	switch {
@@ -853,6 +882,10 @@ func checkBeam(r *report, cfg *config.Config) {
 	default:
 		r.ok("beam", "mode "+mode+"; no beam in use yet — the next request starts one")
 	}
+	checkBeamSkill(r)
+}
+
+func checkBeamSkill(r *report) {
 	if missing := skillInstalled(); len(missing) > 0 {
 		r.info("beam skill", "not installed in "+strings.Join(missing, ", ")+
 			" — `prism setup skill` teaches agents to link Beams recordings in PRs")

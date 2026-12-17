@@ -248,7 +248,7 @@ func TestCheckBeamWithAutoLoginAndNoLogin(t *testing.T) {
 	beamDaemon(t, beam.Status{Mode: config.BeamRequired})
 	for _, mode := range []string{config.BeamRequired, config.BeamPreferred} {
 		r := &report{out: io.Discard}
-		checkBeam(r, &config.Config{BeamMode: mode, AutoLogin: true})
+		checkBeam(r, &config.Config{BeamMode: mode, AutoLogin: true}, false)
 		if r.count(statusFail)+r.count(statusWarn) > 0 {
 			t.Errorf("mode %s: %+v, want no complaint", mode, r.checks)
 		}

@@ -11,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/router"
+	"github.com/webvictim/prism/internal/state"
 )
 
 // The sandbox case: prism-rc linked and run, prism upgraded beside it,
@@ -113,5 +115,38 @@ func TestRouterHealthReportsVersion(t *testing.T) {
 		if (err != nil) != (code != http.StatusOK) {
 			t.Errorf("status %d: err %v", code, err)
 		}
+	}
+}
+
+// tsh mode with no login: the tunnels are stopped on purpose, so the
+// daemon's 503 is reported as that, not as a failure of its own, and the
+// beam line doesn't repeat the login's failure.
+func TestDoctorWithoutLoginSkipsWhatNeedsIt(t *testing.T) {
+	newStatusTestEnv(t) // no tsh, so no login
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(router.VersionHeader, version)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+	s := &state.State{LocalPort: port}
+
+	r := &report{out: io.Discard}
+	checkDaemon(r, s, true)
+	if len(r.checks) != 1 || r.checks[0].Status != statusInfo || !strings.Contains(r.checks[0].Detail, "stopped until you log in") {
+		t.Errorf("no login: got %+v, want one info line about the stopped tunnels", r.checks)
+	}
+
+	r = &report{out: io.Discard}
+	checkDaemon(r, s, false)
+	if r.count(statusFail) != 1 {
+		t.Errorf("logged in: got %+v, want the 503 to fail", r.checks)
+	}
+
+	r = &report{out: io.Discard}
+	checkBeam(r, &config.Config{BeamMode: config.BeamRequired}, true)
+	if r.count(statusFail)+r.count(statusWarn) != 0 || !strings.Contains(r.checks[0].Detail, skippedNoLogin) {
+		t.Errorf("beam with no login: got %+v, want it skipped", r.checks)
 	}
 }

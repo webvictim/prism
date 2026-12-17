@@ -36,7 +36,16 @@ That is also why its machine-binding check only calls
 `tbot.CheckMachine` when an id is already recorded — that function
 *adopts* the current machine when the field is empty, which is a write.
 
-Five details worth knowing about:
+Six details worth knowing about:
+
+- **No live tsh login skips what needs one.** In tsh mode the tunnels
+  are stopped without a login, and no mode can start a beam, so those
+  checks can't pass: the one `tsh login` FAIL is the report's answer.
+  The daemon's 503 becomes an info line (its tunnels are stopped on
+  purpose), the beam line says it wasn't checked, and `inference` is
+  skipped, in tsh mode or with `beam_mode required`. The probe isn't just
+  futile there: the daemon answers a request with no login by starting
+  one, and doctor must not start a login.
 
 - **`daemon version`** compares the running daemon with the binary doctor
   runs from. The daemon sends its version as `X-Prism-Version`

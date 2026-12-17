@@ -77,7 +77,7 @@ type Ops interface {
 	Login() (time.Time, error)
 	// LogIn runs an SSO login with nobody at a terminal, returning when it
 	// completes. With openBrowser it opens the user's browser
-	// (beam_auto_login); otherwise it hands onLink the link to finish it
+	// (auto_login); otherwise it hands onLink the link to finish it
 	// with, as soon as there is one.
 	LogIn(ctx context.Context, openBrowser bool, onLink func(string)) error
 }
@@ -112,7 +112,7 @@ type Config struct {
 	// terminal: a desktop notification. Nil drops it (the log has it).
 	Notify func(message string)
 	// AutoLogin reports whether the daemon may log the user in itself when
-	// a beam is needed (config beam_auto_login). Nil means no.
+	// a beam is needed (config auto_login). Nil means no.
 	AutoLogin func() bool
 	// Ops defaults to tsh.
 	Ops Ops

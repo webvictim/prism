@@ -241,14 +241,14 @@ func TestWaitForInferenceStopsOnRefusedModel(t *testing.T) {
 	}
 }
 
-// With beam_auto_login the daemon logs in by itself when a beam needs it,
+// With auto_login the daemon logs in by itself when a beam needs it,
 // so a lapsed login isn't a failure.
 func TestCheckBeamWithAutoLoginAndNoLogin(t *testing.T) {
 	newStatusTestEnv(t) // no tsh, so no login
 	beamDaemon(t, beam.Status{Mode: config.BeamRequired})
 	for _, mode := range []string{config.BeamRequired, config.BeamPreferred} {
 		r := &report{out: io.Discard}
-		checkBeam(r, &config.Config{BeamMode: mode, BeamAutoLogin: true})
+		checkBeam(r, &config.Config{BeamMode: mode, AutoLogin: true})
 		if r.count(statusFail)+r.count(statusWarn) > 0 {
 			t.Errorf("mode %s: %+v, want no complaint", mode, r.checks)
 		}

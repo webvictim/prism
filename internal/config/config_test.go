@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -132,5 +133,33 @@ func TestLegacyModelDiscoveryKey(t *testing.T) {
 	}
 	if !c.ModelDiscoveryEnabled() {
 		t.Error("the current key must win over the legacy one")
+	}
+}
+
+// auto_login was beam_auto_login; a file with the old name still turns it
+// on, and the next save writes only the new one.
+func TestAutoLoginWasBeamAutoLogin(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	path := filepath.Join(dir, "prism", "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"beam_auto_login":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.AutoLogin {
+		t.Fatal("beam_auto_login=true didn't turn auto_login on")
+	}
+	if err := Save(c); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "beam_auto_login") || !strings.Contains(string(b), `"auto_login": true`) {
+		t.Fatalf("saved %s, want auto_login only", b)
 	}
 }

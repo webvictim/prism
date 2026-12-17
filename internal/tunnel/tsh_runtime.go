@@ -73,6 +73,9 @@ func (r *tshRuntime) MarkStale() { r.stale.Store(true) }
 // for the next start to try again.
 func (r *tshRuntime) Prepare(ctx context.Context, info AppInfo) error {
 	if !r.liveLogin() {
+		// The login that ends this wait may leave the app session behind
+		// the certificate on disk ended, as any new login can.
+		r.stale.Store(true)
 		return errNoLiveLogin
 	}
 	if !r.stale.Load() {

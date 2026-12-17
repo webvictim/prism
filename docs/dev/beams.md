@@ -189,10 +189,15 @@ running the agent in the beam (only the inference needs to be there).
 - **The login link.** With no login, the Manager starts one
   `tsh login --browser=none` (`tshwrap.LoginUnattended`), takes the
   `http://127.0.0.1:<port>/<id>` callback tsh prints, and puts it in every
-  refusal until it's used (10 min). That is the whole flow in a VM: Lima
+  refusal until it's used or tsh gives up: Teleport's
+  `SSOCallbackTimeout`, a fixed 180s after the link is printed
+  (`tshwrap.SSOCallbackTimeout`). The message says the link lasts 3
+  minutes; a request after that starts a new login with a new link. tsh mode's stopped tunnels share the
+  same login for any `beam_mode` (`LoginLink`; see
+  [daemon.md](daemon.md#tsh-mode-tunnels)). That is the whole flow in a VM: Lima
   forwards the guest's loopback port to the Mac, so opening the link there
   completes the login inside the VM (verified on Lima 2.3, Ubuntu,
-  2026-11-22). `beam_auto_login` drops `--browser=none` instead and holds
+  2026-11-22). `auto_login` (once `beam_auto_login`, still read) drops `--browser=none` instead and holds
   the request — for an identity provider that signs in without a prompt;
   at most one attempt per 5 min, so an abandoned login can't open a tab
   per request. A session arriving during one waits for it.
@@ -249,7 +254,7 @@ running the agent in the beam (only the inference needs to be there).
     reset`. That needs v19 tctl and tbot.
   - **The daemon's identity output** (`tsh-identity/`) needs `allow_reissue:
     true`; the beam code then runs tsh with `TELEPORT_IDENTITY_FILE` set to
-    it, instead of requiring a login. The login link, `beam_auto_login`
+    it, instead of requiring a login. The login link, `auto_login`
     and the expiry warnings don't apply. Its 20-minute credential is fine
     for forwards, which outlive their certificate.
   - **Usage would be a separate choice**: it needs `create` on

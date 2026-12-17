@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"github.com/webvictim/prism/internal/tshwrap"
 )
 
 // invalidSessionBody is Teleport's refusal of an app certificate whose
@@ -24,13 +27,31 @@ const invalidSessionBody = "invalid session"
 type SessionWatch struct {
 	Base      http.RoundTripper
 	onInvalid atomic.Pointer[func(port int)]
-	stopped   atomic.Pointer[func(port int) error]
+	stopped   atomic.Pointer[func(ctx context.Context, port int) error]
 }
 
 // ErrLoginNeeded is why a tunnel is stopped for want of a tsh login (tsh
 // mode only: Service.LoginNeeded). A request for it gets loginNeededReply,
 // not "connection refused", which says nothing about why or what to do.
 var ErrLoginNeeded = errors.New("prism: no live Teleport login, so prism's tunnels are stopped: run `prism login` in a terminal")
+
+// LoginNeededWith is ErrLoginNeeded with the link that finishes a login
+// the daemon has started for this request, or ErrLoginNeeded itself when
+// there is no link.
+func LoginNeededWith(link string) error {
+	if link == "" {
+		return ErrLoginNeeded
+	}
+	return &loginNeeded{link: link}
+}
+
+type loginNeeded struct{ link string }
+
+func (e *loginNeeded) Error() string {
+	return "prism: no live Teleport login, so prism's tunnels are stopped. Log in by opening " + e.link +
+		" within " + tshwrap.SSOLinkLife + " (or run `prism login` in a terminal), then retry; once it has expired, a retry brings a new one."
+}
+func (e *loginNeeded) Unwrap() error { return ErrLoginNeeded }
 
 // loginNeededReply answers a request for a stopped tunnel itself, as the
 // gateway answers a refusal: a 403 whose JSON error both the Anthropic and
@@ -59,11 +80,11 @@ func loginNeededReply(req *http.Request, err error) *http.Response {
 	}
 }
 
-// OnStopped sets what is asked before a request goes to a tunnel: an
-// error, such as ErrLoginNeeded, is answered with loginNeededReply rather
-// than dialing a port nothing listens on. Until it is set, every request is
-// sent.
-func (w *SessionWatch) OnStopped(f func(port int) error) { w.stopped.Store(&f) }
+// OnStopped sets what is asked before a request goes to a tunnel, with
+// the request's context: an error, such as ErrLoginNeeded, is answered
+// with loginNeededReply rather than dialing a port nothing listens on.
+// Until it is set, every request is sent.
+func (w *SessionWatch) OnStopped(f func(ctx context.Context, port int) error) { w.stopped.Store(&f) }
 
 // OnInvalid sets what an "invalid session" reply calls, with the port of
 // the tunnel that answered. Until it is set, replies only pass through.
@@ -72,7 +93,7 @@ func (w *SessionWatch) OnInvalid(f func(port int)) { w.onInvalid.Store(&f) }
 func (w *SessionWatch) RoundTrip(req *http.Request) (*http.Response, error) {
 	if f := w.stopped.Load(); f != nil {
 		if port, err := strconv.Atoi(req.URL.Port()); err == nil {
-			if err := (*f)(port); err != nil {
+			if err := (*f)(req.Context(), port); err != nil {
 				if req.Body != nil {
 					_ = req.Body.Close() // a RoundTripper closes it, even unsent
 				}

@@ -61,15 +61,15 @@ func setupBeams(args []string) error {
 	cfg.BeamMode = config.BeamRequired
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "auto-login" {
-			cfg.BeamAutoLogin = *autoLogin
+			cfg.AutoLogin = *autoLogin
 		}
 	})
 	if err := config.Save(cfg); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "prism: [3/3] beam_mode=required — %s\n", beamModeMeaning(config.BeamRequired))
-	if cfg.BeamAutoLogin {
-		fmt.Fprintln(os.Stderr, "prism:       beam_auto_login=true — when a login is needed, prism runs it and holds the request")
+	if cfg.AutoLogin {
+		fmt.Fprintln(os.Stderr, "prism:       auto_login=true — when a login is needed, prism runs it and holds the request")
 	}
 	// Not after `prism setup skill --remove`.
 	if cfg.SkillAutoEnabled() {

@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -130,5 +131,54 @@ func TestNoSubprocessWithoutALogin(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("no start after the login came back")
 		}
+	}
+}
+
+// The identity watcher's recovery wakes a waiting supervisor and kills
+// nothing: a tunnel running then was started after the login came back,
+// and may be carrying a request (apollo, 2026-12-16, lost a stream to a
+// recovery restart).
+func TestLoginRestoredKillsNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleep")
+	}
+	r := &loginRuntime{}
+	r.live.Store(true)
+	s, err := New(Config{AppName: "anthropic", LocalPort: 1, Runtime: r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Serve(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	for deadline := time.Now().Add(5 * time.Second); r.starts.Load() == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("never started")
+		}
+	}
+	s.loginRestored()
+	time.Sleep(300 * time.Millisecond)
+	if n := r.starts.Load(); n != 1 {
+		t.Fatalf("%d starts after a recovery, want the running tunnel left alone", n)
+	}
+}
+
+// AwaitStart waits for a tunnel to listen once its login is back, and
+// gives up at its timeout while the tunnel still waits for one.
+func TestAwaitStart(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	s := &Service{cfg: Config{LocalPort: l.Addr().(*net.TCPAddr).Port}, loginBack: make(chan struct{}, 1)}
+	s.loginNeeded.Store(true)
+	if s.AwaitStart(context.Background(), 300*time.Millisecond) {
+		t.Fatal("AwaitStart = true while the tunnel waits for a login")
+	}
+	go func() { time.Sleep(200 * time.Millisecond); s.loginNeeded.Store(false) }()
+	if !s.AwaitStart(context.Background(), 5*time.Second) {
+		t.Fatal("AwaitStart = false once the tunnel listens")
 	}
 }

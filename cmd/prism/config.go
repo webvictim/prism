@@ -15,7 +15,7 @@ import (
 
 // configKeys is the set of keys `prism config set|unset` understands,
 // used to build the usage strings.
-var configKeys = []string{"proxy", "identity", "tbot.dir", "claude_forward_proxy_mode", "claude_auth", "model_discovery", "openai_chat_completions_shim", "anthropic_strip_fields", "anthropic_strip_tool_types", "openai_strip_fields", "openai_strip_tool_types", "router_allowed_hosts", "anthropic_max_effort", "anthropic_test_model", "openai_test_model", "beam_mode", "beam_auto_login", "beam_roles", "beam_scope", "beam_max", "skill_auto", "quota_limits", "statusline_auto", "statusline_beam", "auto_restart", "pi_route_own_models"}
+var configKeys = []string{"proxy", "identity", "tbot.dir", "claude_forward_proxy_mode", "claude_auth", "model_discovery", "openai_chat_completions_shim", "anthropic_strip_fields", "anthropic_strip_tool_types", "openai_strip_fields", "openai_strip_tool_types", "router_allowed_hosts", "anthropic_max_effort", "anthropic_test_model", "openai_test_model", "beam_mode", "auto_login", "beam_roles", "beam_scope", "beam_max", "skill_auto", "quota_limits", "statusline_auto", "statusline_beam", "auto_restart", "pi_route_own_models"}
 
 // stripListField returns the config field behind a comma-separated
 // comma-separated list key, or nil if key isn't one: the strip lists and
@@ -226,14 +226,14 @@ func configSet(key, value string) error {
 			return fmt.Errorf("invalid value %q for beam_max (a number of beams, at least 1)", value)
 		}
 		c.BeamMax = n
-	case "beam_auto_login":
+	case "auto_login", "beam_auto_login": // the old name, from when only beams logged in
 		switch value {
 		case "true", "1", "on":
-			c.BeamAutoLogin = true
+			c.AutoLogin = true
 		case "false", "0", "off":
-			c.BeamAutoLogin = false
+			c.AutoLogin = false
 		default:
-			return fmt.Errorf("invalid value %q for beam_auto_login (use true/false)", value)
+			return fmt.Errorf("invalid value %q for auto_login (use true/false)", value)
 		}
 	case "quota_limits":
 		if _, err := quota.ParseLimits(value); err != nil {
@@ -338,8 +338,8 @@ func configUnset(key string) error {
 		// Empty restores the default: required, or off on an unmigrated
 		// tbot machine.
 		c.BeamMode = ""
-	case "beam_auto_login":
-		c.BeamAutoLogin = false
+	case "auto_login", "beam_auto_login":
+		c.AutoLogin = false
 	case "beam_roles":
 		// nil restores tsh's default: all the user's standing roles.
 		c.BeamRoles = nil

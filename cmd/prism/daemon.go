@@ -200,7 +200,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 		OpenAITunnelPort:    s.OpenAIPort,
 		Proxy:               proxy,
 		Mode:                func() string { return liveCfg().Beam() },
-		AutoLogin:           func() bool { return liveCfg().BeamAutoLogin },
+		AutoLogin:           func() bool { return liveCfg().AutoLogin },
 		Ops:                 beam.NewTshOps(logger, func() []string { return liveCfg().BeamRoles }),
 		Scope:               func() string { return cmp.Or(liveCfg().BeamScope, beam.ScopeSession) },
 		Max:                 func() int { return liveCfg().BeamMax },
@@ -227,7 +227,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 		<-beamsDone
 	}()
 
-	d := daemonDeps{egress: egressSwitch, beams: beams.Handler(), sessions: sessions}
+	d := daemonDeps{egress: egressSwitch, beams: beams.Handler(), sessions: sessions, login: beams.LoginForRequest}
 
 	// In tbot mode, a single tbot process manages both tunnels via
 	// multi-service yaml. In tsh mode, we run two tsh proxy app subprocesses.
@@ -243,11 +243,18 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	return err
 }
 
+// tunnelStartWait bounds how long a request that finished a login itself
+// (auto_login) waits for its tunnel: `tsh app login` and `tsh proxy app`.
+const tunnelStartWait = 45 * time.Second
+
 // daemonDeps are what both identity modes hand the router unchanged.
 type daemonDeps struct {
 	egress   http.RoundTripper
 	beams    http.Handler
 	sessions *tunnel.SessionWatch
+	// login is the login a request for a tunnel stopped for want of one
+	// starts: beam.Manager.LoginForRequest.
+	login func(context.Context) error
 }
 
 func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *usagepkg.Writer, proxy string, proxyHandler http.Handler, chatShim bool, d daemonDeps) error {
@@ -281,15 +288,42 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 		}
 	})
 	// A tunnel stopped for want of a tsh login gets a request a reply that
-	// says so and what to run, not "connection refused". tsh mode only:
+	// says so and how to log in, not "connection refused". tsh mode only:
 	// tbot has no login for the user to renew.
-	d.sessions.OnStopped(func(port int) error {
-		switch {
-		case port == s.AnthropicPort && anthropicSvc.LoginNeeded(),
-			port == s.OpenAIPort && openaiSvc.LoginNeeded():
+	// The request starts a login, the one the beam manager runs for
+	// required mode, so every mode shares it and none starts two. Its link
+	// goes in the reply (tsh opens no browser), or with auto_login the
+	// browser opens and the request waits for the login and the tunnel.
+	d.sessions.OnStopped(func(ctx context.Context, port int) error {
+		var svc *tunnel.Service
+		switch port {
+		case s.AnthropicPort:
+			svc = anthropicSvc
+		case s.OpenAIPort:
+			svc = openaiSvc
+		default:
+			return nil
+		}
+		if !svc.LoginNeeded() {
+			return nil
+		}
+		if d.login == nil {
 			return tunnel.ErrLoginNeeded
 		}
-		return nil
+		err := d.login(ctx)
+		var need *beam.LoginNeeded
+		switch {
+		case err == nil:
+			if svc.AwaitStart(ctx, tunnelStartWait) {
+				return nil
+			}
+			return fmt.Errorf("prism: logged in, but the tunnel didn't start within %s; retry in a moment (`prism doctor` explains if it persists)", tunnelStartWait)
+		case errors.As(err, &need):
+			return tunnel.LoginNeededWith(need.Link)
+		default:
+			logger.Printf("tunnel: login for a request: %v", err)
+			return tunnel.ErrLoginNeeded
+		}
 	})
 
 	// Local HTTP router with scrubbing — also serves /_prism/health.
@@ -465,7 +499,7 @@ func daemonProxy() string {
 // shorter than a beam's 11 hours. Unset (the normal case) means the default.
 // liveBeamConfig returns the config as it is now, re-reading the file at
 // most every few seconds, so the beam settings (beam_mode,
-// beam_auto_login, beam_roles) apply to a running daemon. A config that
+// auto_login, beam_roles) apply to a running daemon. A config that
 // can't be read keeps the last one.
 func liveBeamConfig(initial *config.Config, logger *log.Logger) func() *config.Config {
 	var (
@@ -487,8 +521,8 @@ func liveBeamConfig(initial *config.Config, logger *log.Logger) func() *config.C
 		if next.Beam() != cur.Beam() {
 			logger.Printf("daemon: beam_mode is now %s — %s", next.Beam(), beamModeMeaning(next.Beam()))
 		}
-		if next.BeamAutoLogin != cur.BeamAutoLogin {
-			logger.Printf("daemon: beam_auto_login is now %v", next.BeamAutoLogin)
+		if next.AutoLogin != cur.AutoLogin {
+			logger.Printf("daemon: auto_login is now %v", next.AutoLogin)
 		}
 		if !slices.Equal(next.BeamRoles, cur.BeamRoles) {
 			logger.Printf("daemon: beam_roles is now %v (for beams started from now on)", next.BeamRoles)

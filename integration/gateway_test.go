@@ -423,10 +423,11 @@ func (g *fakeGateway) serveTsh(w http.ResponseWriter, r *http.Request) {
 		app := cmd[len(cmd)-1]
 		g.cfg.endedAppSessions = slices.DeleteFunc(slices.Clone(g.cfg.endedAppSessions), func(a string) bool { return a == app })
 	} else if len(cmd) > 0 && cmd[0] == "login" {
-		// A login is live afterwards, as a real one is: the daemon starts
-		// no tunnel without one.
+		// A login is live afterwards, as a real one is once the user
+		// finishes it: the daemon starts no tunnel without one.
 		proxy := cmp.Or(proxyOf(in.Args), fakeProxy)
 		g.cfg.loggedOutOf = slices.DeleteFunc(slices.Clone(g.cfg.loggedOutOf), func(p string) bool { return p == proxy })
+		g.cfg.loginExpired = false
 	}
 	c := g.cfg
 	g.mu.Unlock()
@@ -450,6 +451,9 @@ func (g gatewayConfig) tsh(args []string) tshReply {
 			"valid_until": time.Now().Add(12 * time.Hour).UTC().Format(time.RFC3339),
 		}})
 		return tshReply{Stdout: string(b)}
+	case has(cmd, "login") && slices.Contains(args, "--browser=none"):
+		// What the daemon's own login reads its link from.
+		return tshReply{Stdout: "If browser window does not open automatically, open it by clicking on the link:\n " + fakeLoginLink + "\n> Profile URL: https://" + cmp.Or(proxyOf(args), fakeProxy) + "\n"}
 	case has(cmd, "login"):
 		return tshReply{Stdout: "> Profile URL: https://" + cmp.Or(proxyOf(args), fakeProxy) + "\n"}
 	case has(cmd, "app", "login"):
@@ -467,6 +471,10 @@ func (g gatewayConfig) tsh(args []string) tshReply {
 	}
 	return tshReply{Stderr: fmt.Sprintf("faketsh: no fake answer for %q\n", args), Exit: 1}
 }
+
+// fakeLoginLink is the callback link faketsh's `tsh login --browser=none`
+// prints, as a real one's local callback.
+const fakeLoginLink = "http://127.0.0.1:54321/fake-sso-callback"
 
 // proxyOf is the cluster a tsh command was aimed at with --proxy, or "".
 func proxyOf(args []string) string {

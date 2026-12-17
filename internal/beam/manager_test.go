@@ -1834,3 +1834,66 @@ func TestRemovalsWaitForTheirCluster(t *testing.T) {
 			store.record("elsewhere").RemovePending, store.record("here").RemovePending)
 	}
 }
+
+// LoginLink is the login tsh mode's stopped tunnels start for a request.
+// It is the one required mode's refusals start, so whichever comes first,
+// requests from both share one login and carry its link.
+func TestLoginLinkIsSharedWithRefusals(t *testing.T) {
+	r := newRig(t, config.BeamRequired, nil)
+	r.cluster.setLogin(time.Time{})
+	if link := r.m.LoginLink(context.Background()); link != "http://127.0.0.1:5555/link" {
+		t.Fatalf("LoginLink = %q, want the login's link", link)
+	}
+	var refusal *egress.Refusal
+	if _, err := r.m.Acquire(claude(t, "s1", "/repo/a")); !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "http://127.0.0.1:5555/link") {
+		t.Fatalf("Acquire = %v, want a refusal carrying the same link", err)
+	}
+	_ = r.m.LoginLink(context.Background())
+	r.cluster.mu.Lock()
+	links := r.cluster.linkLogins
+	r.cluster.mu.Unlock()
+	if links != 1 {
+		t.Fatalf("started %d link logins, want 1", links)
+	}
+	close(r.cluster.finishLink)
+}
+
+// tsh gives up on an SSO login SSOCallbackTimeout after printing its link
+// (or opening the browser), and getting that far can take linkWait. prism
+// must not kill it first: that can land as the user finishes the login.
+// And a link's message says how long it lasts.
+func TestLoginTimeoutsOutlastTsh(t *testing.T) {
+	for name, d := range map[string]time.Duration{"autoLoginTimeout": autoLoginTimeout, "linkLoginTTL": linkLoginTTL} {
+		if d < tshwrap.SSOCallbackTimeout+linkWait {
+			t.Errorf("%s = %s, shorter than tsh's own %s plus %s to print the link", name, d, tshwrap.SSOCallbackTimeout, linkWait)
+		}
+	}
+	msg := RefusalMessage(&LoginNeeded{Link: "http://127.0.0.1:5555/link"})
+	if !strings.Contains(msg, "within "+tshwrap.SSOLinkLife) || !strings.Contains(msg, "a retry brings a new one") {
+		t.Errorf("refusal doesn't say how long the link lasts: %q", msg)
+	}
+}
+
+// LoginForRequest logs in as a beam would: with auto_login the browser
+// login, waited for, and nil once done; otherwise the link login's link.
+func TestLoginForRequest(t *testing.T) {
+	r := newRig(t, config.BeamOff, nil)
+	r.cluster.setLogin(time.Time{})
+	var need *LoginNeeded
+	if err := r.m.LoginForRequest(context.Background()); !errors.As(err, &need) || need.Link != "http://127.0.0.1:5555/link" {
+		t.Fatalf("without auto_login: %v, want the link", err)
+	}
+	close(r.cluster.finishLink)
+
+	a := newRig(t, config.BeamOff, nil)
+	a.cluster.setLogin(time.Time{})
+	a.m.cfg.AutoLogin = func() bool { return true }
+	if err := a.m.LoginForRequest(context.Background()); err != nil {
+		t.Fatalf("with auto_login: %v, want nil once logged in", err)
+	}
+	a.cluster.mu.Lock()
+	defer a.cluster.mu.Unlock()
+	if a.cluster.autoLogins != 1 || a.cluster.linkLogins != 0 {
+		t.Fatalf("auto_login ran %d browser and %d link logins, want 1 and 0", a.cluster.autoLogins, a.cluster.linkLogins)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -112,8 +113,10 @@ func TestCommands(t *testing.T) {
 
 	// A `tsh proxy app` with no live login opens an SSO login in the
 	// user's browser (apollo, 2026-12-16), so a tunnel that dies then
-	// stays down, and a request for it is told what to run instead.
-	t.Run("no tunnel starts without a login, and requests say to log in", func(t *testing.T) {
+	// stays down. A request for it starts one login of the daemon's own,
+	// with no browser, and its reply carries the link; finishing it
+	// brings the tunnel back.
+	t.Run("no tunnel starts without a login, and a request gets a login link", func(t *testing.T) {
 		pidFile := filepath.Join(e.pids, "anthropic.pid")
 		b, err := os.ReadFile(pidFile)
 		if err != nil {
@@ -132,16 +135,31 @@ func TestCommands(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		resp, body := e.post("/v1/messages", claudeCodeRequest())
-		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "run `prism login` in a terminal") {
-			t.Errorf("with no login: status %d: %s; want a 403 saying to run `prism login`", resp.StatusCode, body)
-		}
 		if b, _ := os.ReadFile(pidFile); string(b) != strconv.Itoa(old) {
 			t.Errorf("a tunnel was started with no login (pid %s, was %d)", b, old)
 		}
+		loginsBefore := 0
+		for _, call := range e.gw.TshCalls() {
+			if w := commandWords(call); len(w) > 0 && w[0] == "login" {
+				loginsBefore++
+			}
+		}
+		resp, body := e.post("/v1/messages", claudeCodeRequest())
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "Log in by opening "+fakeLoginLink) {
+			t.Errorf("with no login: status %d: %s; want a 403 carrying the login link", resp.StatusCode, body)
+		}
+		var logins [][]string
+		for _, call := range e.gw.TshCalls() {
+			if w := commandWords(call); len(w) > 0 && w[0] == "login" {
+				logins = append(logins, call)
+			}
+		}
+		if got := logins[loginsBefore:]; len(got) != 1 || !slices.Contains(got[0], "--browser=none") {
+			t.Errorf("tsh logins for the request: %q; want one, opening no browser", got)
+		}
 
-		// Logging in again brings it back by itself.
-		e.gw.configure(func(c *gatewayConfig) { c.loginExpired = false })
+		// Finishing that login (faketsh's returns at once) brings it back
+		// by itself.
 		deadline = time.Now().Add(20 * time.Second)
 		for {
 			b, _ := os.ReadFile(pidFile)
@@ -155,6 +173,47 @@ func TestCommands(t *testing.T) {
 		}
 		if resp, body := e.post("/v1/messages", claudeCodeRequest()); resp.StatusCode != http.StatusOK {
 			t.Errorf("after the login: status %d: %s", resp.StatusCode, body)
+		}
+	})
+	// With auto_login (set here by its old name, beam_auto_login), the
+	// request's login opens the browser instead, and the request waits for
+	// it and for the tunnel, then goes through.
+	t.Run("with auto_login a request logs in and goes through", func(t *testing.T) {
+		if _, errOut, err := e.prism("config", "set", "beam_auto_login", "true"); err != nil {
+			t.Fatalf("config set beam_auto_login: %v\n%s", err, errOut)
+		}
+		defer e.prism("config", "unset", "auto_login")
+		if out, _, _ := e.prism("config", "show"); !strings.Contains(out, `"auto_login": true`) || strings.Contains(out, "beam_auto_login") {
+			t.Fatalf("config show after setting beam_auto_login:\n%s", out)
+		}
+		time.Sleep(3500 * time.Millisecond) // the daemon re-reads its config every 3s
+
+		pidFile := filepath.Join(e.pids, "anthropic.pid")
+		b, _ := os.ReadFile(pidFile)
+		old, _ := strconv.Atoi(string(b))
+		waits := strings.Count(e.daemonLog(), "tunnel(anthropic): not starting")
+		e.gw.configure(func(c *gatewayConfig) { c.loginExpired = true })
+		defer e.gw.configure(func(c *gatewayConfig) { c.loginExpired = false })
+		if err := syscall.Kill(old, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(15 * time.Second); strings.Count(e.daemonLog(), "tunnel(anthropic): not starting") == waits; time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the supervisor never held the tunnel for a login\ndaemon log:\n%s", e.daemonLog())
+			}
+		}
+		before := len(e.gw.TshCalls())
+		if resp, body := e.post("/v1/messages", claudeCodeRequest()); resp.StatusCode != http.StatusOK {
+			t.Fatalf("with auto_login: status %d: %s; want the request held through the login\ndaemon log:\n%s", resp.StatusCode, body, e.daemonLog())
+		}
+		var logins [][]string
+		for _, call := range e.gw.TshCalls()[before:] {
+			if w := commandWords(call); len(w) > 0 && w[0] == "login" {
+				logins = append(logins, call)
+			}
+		}
+		if len(logins) != 1 || slices.Contains(logins[0], "--browser=none") {
+			t.Errorf("tsh logins for the request: %q; want one, opening the browser", logins)
 		}
 	})
 }

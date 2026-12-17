@@ -67,7 +67,7 @@ func RefusalMessage(cause error) string {
 		var need *LoginNeeded
 		if errors.As(cause, &need) && need.Link != "" {
 			return "prism: request not sent. " + why + ", and starting a beam needs your own Teleport login, which has expired. " +
-				"Log in by opening " + need.Link + " (or run `prism login` in a terminal), then retry."
+				"Log in by opening " + need.Link + " within " + tshwrap.SSOLinkLife + " (or run `prism login` in a terminal), then retry; once it has expired, a retry brings a new one."
 		}
 		return "prism: request not sent. " + why + ", and starting a beam needs your own Teleport login, which has expired. " +
 			"Run `prism login` in a terminal, then retry."
@@ -79,8 +79,10 @@ func RefusalMessage(cause error) string {
 // autoLoginEvery bounds how often the daemon runs a login on its own.
 const autoLoginEvery = 5 * time.Minute
 
-// autoLoginTimeout bounds one: long enough to finish an SSO flow by hand.
-const autoLoginTimeout = 3 * time.Minute
+// autoLoginTimeout bounds one: tsh's own SSO wait, which starts once it
+// has opened the browser, plus linkWait for getting that far. Never less
+// than tsh's: killing it early can land just as the user finishes.
+const autoLoginTimeout = tshwrap.SSOCallbackTimeout + linkWait
 
 // ensureLogin makes sure there's a login to start a beam with. With
 // AutoLogin it runs one — a request waiting meanwhile — at most every
@@ -116,7 +118,7 @@ func (m *Manager) ensureLogin(ctx context.Context) error {
 		m.loginMu.Unlock()
 		close(running)
 	}()
-	m.cfg.Logger.Printf("beam: no Teleport login; logging in (beam_auto_login)")
+	m.cfg.Logger.Printf("beam: no Teleport login; logging in (auto_login)")
 	lctx, cancel := context.WithTimeout(ctx, autoLoginTimeout)
 	defer cancel()
 	err := m.cfg.Ops.LogIn(lctx, true, nil)
@@ -139,8 +141,11 @@ func (m *Manager) ensureLogin(ctx context.Context) error {
 // client tools before it gets that far.
 const linkWait = 45 * time.Second
 
-// linkLoginTTL is how long a link login stays open for the user to finish.
-const linkLoginTTL = 10 * time.Minute
+// linkLoginTTL bounds a link login. tsh itself gives up
+// SSOCallbackTimeout after printing the link, which ends the login and
+// clears m.pending, so the next request starts a new one with a new link;
+// this only backstops a tsh that never prints one or never exits.
+const linkLoginTTL = tshwrap.SSOCallbackTimeout + linkWait
 
 // LoginNeeded is ErrNoLogin with the link that finishes a login the
 // daemon has already started, when there is one.
@@ -153,6 +158,26 @@ func (e *LoginNeeded) Unwrap() error { return tshwrap.ErrNoLogin }
 // LoginNeeded carrying its link — or without one if tsh couldn't produce
 // one in time.
 func (m *Manager) loginLink(ctx context.Context) error {
+	return &LoginNeeded{Link: m.LoginLink(ctx)}
+}
+
+// LoginForRequest is the login a request starts when it needs one and
+// there is none: with auto_login, a browser login that the request waits
+// for (ensureLogin), nil once it's done; otherwise the shared link login,
+// as a *LoginNeeded carrying its link. tsh mode's stopped tunnels use it,
+// so they log in exactly as a beam does.
+func (m *Manager) LoginForRequest(ctx context.Context) error {
+	if m.cfg.AutoLogin() {
+		return m.ensureLogin(ctx)
+	}
+	return m.loginLink(ctx)
+}
+
+// LoginLink starts a link login if none is waiting, and returns its link,
+// or "" if tsh couldn't produce one in time. Every caller shares the one
+// login: required mode's refusals here, and tsh mode's stopped tunnels
+// (tunnel.SessionWatch), so a request in any beam_mode starts at most one.
+func (m *Manager) LoginLink(ctx context.Context) string {
 	m.loginMu.Lock()
 	p := m.pending
 	if p == nil {
@@ -169,7 +194,7 @@ func (m *Manager) loginLink(ctx context.Context) error {
 	}
 	m.loginMu.Lock()
 	defer m.loginMu.Unlock()
-	return &LoginNeeded{Link: p.link}
+	return p.link
 }
 
 func (m *Manager) runLinkLogin(p *pendingLogin) {

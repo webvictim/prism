@@ -13,6 +13,11 @@ the repository's owner or a bot, naming the release and how to get it.
   from the previous tag of any kind; a stable release counts from the
   previous stable one, so a pull request that first shipped in a release
   candidate is told again when it reaches a stable release.
+- **Only changes users get**: a pull request that touched nothing but
+  developer documentation (CLAUDE.md, docs/dev/) is skipped. Those files
+  don't reach anyone who upgrades, so "released in" would promise nothing.
+  Every other file counts, Markdown included: the README and docs/*.md
+  are for users, and the prism-beams SKILL.md is built into the binary.
 - **Once per release**: a pull request that already has a comment linking
   this release's page (posted by an earlier run, or by hand) is skipped,
   so a re-run never comments twice.
@@ -76,6 +81,24 @@ def wants_comment(pr, owner):
     )
 
 
+# Files a release doesn't deliver to anyone: developer documentation.
+DEV_DOCS_FILES = ('CLAUDE.md',)
+DEV_DOCS_DIRS = ('docs/dev/',)
+
+
+def reaches_users(files):
+    """Whether a pull request changed anything beyond developer docs. No
+    files listed (an empty pull request) counts as reaching nobody."""
+    return any(f not in DEV_DOCS_FILES and not f.startswith(DEV_DOCS_DIRS) for f in files)
+
+
+def pr_files(repo, n):
+    """The paths a pull request changed, renames under both names."""
+    out = run('gh', 'api', '--paginate', f'repos/{repo}/pulls/{n}/files?per_page=100',
+              '--jq', '.[] | .filename, (.previous_filename // empty)')
+    return out.split()
+
+
 def comment_body(repo, tag):
     if is_prerelease(tag):
         how = 'on Homebrew as `prism-rc` (`brew upgrade prism-rc`)'
@@ -116,6 +139,9 @@ def main():
     for pr in merged_prs(repo, commits):
         n, login = pr['number'], pr['user']['login']
         if not wants_comment(pr, owner):
+            continue
+        if not reaches_users(pr_files(repo, n)):
+            print(f'#{n} ({login}): developer docs only, skipped')
             continue
         existing = gh_api(f'repos/{repo}/issues/{n}/comments?per_page=100') or []
         if any(mentions_release(c.get('body'), repo, args.tag) for c in existing):

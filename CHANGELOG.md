@@ -6,6 +6,45 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.2.0] — 2026-12-18
+
+**A failing client can no longer spend the tenant's whole day.** The
+gateway charges a request it refuses its full `max_tokens` against the
+tenant's output quota, so requests that fail over and over can empty a
+daily quota in minutes. prism now stops sending inference when that
+happens, and fixes the refusal that set it off for Claude Code 2.1.352
+and later.
+
+Upgrade with `brew upgrade prism` (or `prism-rc`). A service installed
+with `prism install` restarts into it by itself once idle; otherwise run
+`prism down && prism up`.
+
+### Added
+
+- **A circuit breaker for the token quota.** When the requests the
+  gateway refused within 10 minutes asked for 500k output tokens between
+  them, prism stops sending inference and answers every request itself
+  with the reason, quoting the gateway's last refusal. It stays that way
+  until you fix the cause and run `prism breaker reset`, or the daemon
+  restarts (an upgrade restarts it). While it's open, `prism status`
+  shows a `Breaker:` line, `prism status --json` reports `breaker.open`
+  and `ready: false` with the reason, `prism doctor` fails the check, and
+  you get a desktop notification. A quota that's simply used up (`tokens
+  quota exceeded`) and login problems don't count towards it. `prism
+  config set circuit_breaker_tokens 1M` moves the limit; `off` turns it
+  off. `prism breaker` shows where it stands.
+
+### Fixed
+
+- **Claude Code 2.1.352 and later no longer burn 16–64k output tokens of
+  quota on every request.** They send the effort setting a second time,
+  inside a system message, and the gateway refuses it
+  ("messages.1.output_config: Extra inputs are not permitted"). Claude Code retried
+  without it, so requests still worked, but each refusal was charged its
+  whole `max_tokens`: one unattended job spent 4.3M of a 5M daily quota
+  in ten minutes. prism now drops the field before it's sent, which is
+  exactly what Claude Code's retry sends.
+
 ## [v1.1.1] — 2026-12-17
 
 **`prism doctor` now says when an upgrade hasn't taken effect, and gives
@@ -2100,6 +2139,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.2.0]: https://github.com/webvictim/prism/compare/v1.1.1...v1.2.0
 [v1.1.1]: https://github.com/webvictim/prism/compare/v1.1.0...v1.1.1
 [v1.1.0]: https://github.com/webvictim/prism/compare/v1.0.0...v1.1.0
 [v1.0.0]: https://github.com/webvictim/prism/compare/v0.6.3...v1.0.0

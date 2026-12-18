@@ -183,11 +183,14 @@ func cmdDoctor(args []string) error {
 	checkTshVersion(r, cfg.Proxy)
 	checkBeam(r, cfg, tunnelsNeedLogin)
 	checkQuota(r, cfg, time.Now())
+	breakerOpen := checkBreaker(r)
 
 	switch {
 	case *noRequest:
 	case inferenceNeedsLogin:
 		r.info("inference", skippedNoLogin)
+	case breakerOpen:
+		r.info("inference", "skipped: the circuit breaker is open, so prism would answer the probe itself")
 	default:
 		checkGateway(r, s, cmp.Or(*model, anthropicProbeModel(cfg)))
 	}
@@ -208,6 +211,26 @@ func cmdDoctor(args []string) error {
 		fmt.Fprintln(out, "this machine's identity from scratch and checks it works.")
 	}
 	return fmt.Errorf("%d check(s) failed — see the report above", failed)
+}
+
+// checkBreaker reports the circuit breaker (internal/breaker), and
+// whether it is open. A daemon that isn't running, or predates the
+// breaker, has nothing to report: checkDaemon covers the first.
+func checkBreaker(r *report) (open bool) {
+	st, err := breakerRequest(http.MethodGet, "")
+	switch {
+	case err != nil:
+		return false
+	case st.Open:
+		r.fail("circuit breaker", breakerLine(st),
+			"fix what the gateway refuses (the last refusal names it; a prism upgrade or a client setting may be the cure), then `prism breaker reset`")
+		return true
+	case st.Limit < 0:
+		r.info("circuit breaker", breakerLine(st))
+	default:
+		r.ok("circuit breaker", breakerLine(st))
+	}
+	return false
 }
 
 // checkService covers the service definition, including the staleness

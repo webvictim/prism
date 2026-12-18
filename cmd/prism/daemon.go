@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/webvictim/prism/internal/beam"
+	"github.com/webvictim/prism/internal/breaker"
 	"github.com/webvictim/prism/internal/capture"
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/egress"
@@ -104,6 +105,20 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	if err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
+	liveCfg := liveBeamConfig(cfg, logger)
+
+	// Over the switch, so it sees every upstream request by any route: it
+	// stops inference once the gateway has refused enough of it to cost
+	// real quota (internal/breaker).
+	guard := &breaker.Breaker{
+		Base:  egressSwitch,
+		Limit: func() int64 { return liveCfg().CircuitBreakerTokens },
+		OnOpen: func(st breaker.State) {
+			logger.Printf("breaker: open: %s", st.Reason())
+			desktopNotify(logger, fmt.Sprintf("prism stopped sending inference: the gateway refused %d requests in %s (last: %s). Run `prism breaker reset` once fixed.",
+				st.Refused, breaker.Window, st.LastError))
+		},
+	}
 	if cfg != nil && cfg.ClaudeForwardProxyMode {
 		configDir, err := config.Dir()
 		if err != nil {
@@ -120,7 +135,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 			CA:            ca,
 			CAKey:         caKey,
 			AnthropicPort: s.AnthropicPort,
-			Transport:     egressSwitch,
+			Transport:     guard,
 			Logger:        logger,
 			Debug:         s.Debug,
 			UsageWriter:   uw,
@@ -192,7 +207,6 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 	// And the tenant's token quota, for prism usage / status / statusline.
 	go runQuotaRefresher(ctx, logger)
 
-	liveCfg := liveBeamConfig(cfg, logger)
 	beams, err := beam.New(beam.Config{
 		Switch:              egressSwitch,
 		Logger:              logger,
@@ -227,7 +241,7 @@ func runDaemon(s *state.State, logger *log.Logger) error {
 		<-beamsDone
 	}()
 
-	d := daemonDeps{egress: egressSwitch, beams: beams.Handler(), sessions: sessions, login: beams.LoginForRequest}
+	d := daemonDeps{egress: guard, breaker: guard, beams: beams.Handler(), sessions: sessions, login: beams.LoginForRequest}
 
 	// In tbot mode, a single tbot process manages both tunnels via
 	// multi-service yaml. In tsh mode, we run two tsh proxy app subprocesses.
@@ -250,6 +264,7 @@ const tunnelStartWait = 45 * time.Second
 // daemonDeps are what both identity modes hand the router unchanged.
 type daemonDeps struct {
 	egress   http.RoundTripper
+	breaker  *breaker.Breaker
 	beams    http.Handler
 	sessions *tunnel.SessionWatch
 	// login is the login a request for a tunnel stopped for want of one
@@ -342,6 +357,7 @@ func runTshDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *u
 		ChatCompletionsShim: chatShim,
 		Egress:              d.egress,
 		BeamHandler:         d.beams,
+		Breaker:             d.breaker,
 	})
 	if err != nil {
 		return fmt.Errorf("router: %w", err)
@@ -436,6 +452,7 @@ func runTbotDaemon(ctx context.Context, s *state.State, logger *log.Logger, uw *
 		ChatCompletionsShim: chatShim,
 		Egress:              d.egress,
 		BeamHandler:         d.beams,
+		Breaker:             d.breaker,
 	})
 	if err != nil {
 		return fmt.Errorf("router: %w", err)

@@ -185,6 +185,13 @@ every request with `tokens quota exceeded`. Reading the tenant's usage needs a
 live `tsh` login. To spend less output, `prism config set anthropic_max_effort
 medium` caps the effort clients ask for.
 
+The gateway charges a request it refuses (a 400, a 529) its whole `max_tokens`,
+so a client whose requests keep failing can spend the day producing nothing.
+prism's circuit breaker stops that: once the requests refused within 10 minutes
+asked for 500k output tokens between them, prism refuses inference itself and
+says why, until `prism breaker reset` (or a daemon restart). `prism config set
+circuit_breaker_tokens 1M` moves the limit; `off` turns it off.
+
 If Claude Code's status line is
 [statusline](https://github.com/ryanclark/statusline), `prism claude` shows
 the quota and the session's beam there automatically.
@@ -207,6 +214,7 @@ those requests with `[!]` in `prism logs` and lists them in `prism usage`.
 | `prism doctor` | Check everything and print the fix for each problem |
 | `prism models` | Models the cluster serves |
 | `prism usage` | Token usage and quota |
+| `prism breaker [reset]` | The circuit breaker that guards the quota |
 | `prism login` | `tsh login` to prism's cluster |
 | `prism setup beams\|opencode\|pi\|skill\|statusline` | Configure prism or a tool |
 | `prism beam status\|link\|end\|test\|start` | Beam recording |

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/webvictim/prism/internal/beam"
+	"github.com/webvictim/prism/internal/breaker"
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/logfile"
 	"github.com/webvictim/prism/internal/state"
@@ -49,6 +50,7 @@ func TestStatusJSON(t *testing.T) {
 					r.Router = statusRouter{Port: new(port), Health: healthOK}
 					r.Identity = tshIdentity(new(validUntil.Format(time.RFC3339)))
 					r.Apps["anthropic"] = statusApp{Healthy: new(true)}
+					r.Breaker.Open = new(false)
 				})
 			},
 		},
@@ -164,6 +166,7 @@ func TestStatusJSON(t *testing.T) {
 					r.Router = statusRouter{Port: new(port), Health: healthOK}
 					r.Identity = tshIdentity(new(expiredAt.Format(time.RFC3339)))
 					r.Apps["anthropic"] = statusApp{Healthy: new(true)}
+					r.Breaker.Open = new(false)
 				})
 			},
 			reasonHas: "Teleport login expired at " + expiredAt.Format(time.RFC3339) +
@@ -182,6 +185,7 @@ func TestStatusJSON(t *testing.T) {
 					r.Router = statusRouter{Port: new(port), Health: healthOK}
 					r.Identity = tshIdentity(nil)
 					r.Apps["anthropic"] = statusApp{Healthy: new(true)}
+					r.Breaker.Open = new(false)
 				})
 			},
 			reasonHas: "no usable Teleport login",
@@ -200,9 +204,30 @@ func TestStatusJSON(t *testing.T) {
 					r.Router = statusRouter{Port: new(port), Health: healthFail}
 					r.Identity.Backend = new(state.IdentitySourceTbot)
 					r.Apps["anthropic"] = statusApp{Healthy: new(false)}
+					r.Breaker.Open = new(false)
 				})
 			},
 			reasonHas: "failed its health check: 503 unhealthy: tbot diag unreachable",
+		},
+		{
+			// An open circuit breaker refuses inference, so a script checking
+			// before a batch should wait.
+			name: "breaker open",
+			arrange: func(t *testing.T, e statusTestEnv) statusReport {
+				e.tshLoggedIn(t, validUntil)
+				const why = "prism stopped sending inference at 11:39: the gateway refused 31 requests"
+				port := healthServerWith(t, http.StatusOK, "ok (app=anthropic)\n", http.Header{breaker.HealthHeader: {why}})
+				pid := runningPID(t, "prism "+daemonArg)
+				saveState(t, state.State{LocalPort: port, DaemonPID: pid, IdentitySource: state.IdentitySourceTSH})
+				return notReadyReport(func(r *statusReport) {
+					r.Daemon = statusDaemon{Running: true, PID: new(pid)}
+					r.Router = statusRouter{Port: new(port), Health: healthOK}
+					r.Identity = tshIdentity(new(validUntil.Format(time.RFC3339)))
+					r.Apps["anthropic"] = statusApp{Healthy: new(true)}
+					r.Breaker = statusBreaker{Open: new(true), Reason: new(why)}
+				})
+			},
+			reasonHas: "prism stopped sending inference at 11:39",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -295,6 +320,8 @@ func BenchmarkStatusJSON(b *testing.B) {
 // statusJSONKeys is schema 1. Removing or renaming a key bumps the schema.
 var statusJSONKeys = []string{
 	"apps", "apps.anthropic", "apps.anthropic.healthy", "apps.openai", "apps.openai.healthy",
+	// Added in schema 1: the circuit breaker; open is null with no router.
+	"breaker", "breaker.open", "breaker.reason",
 	"daemon", "daemon.managed_by", "daemon.pid", "daemon.running",
 	"identity", "identity.backend", "identity.expires_at", "identity.proxy",
 	// Added in schema 1 (adding is allowed); null with nothing cached.
@@ -383,10 +410,19 @@ func saveState(tb testing.TB, s state.State) {
 
 func healthServer(tb testing.TB, code int, body string) int {
 	tb.Helper()
+	return healthServerWith(tb, code, body, nil)
+}
+
+// healthServerWith is healthServer, its replies carrying header.
+func healthServerWith(tb testing.TB, code int, body string, header http.Header) int {
+	tb.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/_prism/health" {
 			http.NotFound(w, r)
 			return
+		}
+		for k, v := range header {
+			w.Header()[k] = v
 		}
 		w.WriteHeader(code)
 		fmt.Fprint(w, body)

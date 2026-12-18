@@ -98,6 +98,13 @@ func cmdStatus(args []string) error {
 			fmt.Fprintf(os.Stdout, "Quota:       %s\n", line)
 		}
 	}
+	// Only from a daemon that answers: one from before the breaker has none.
+	if st, err := breakerRequest(http.MethodGet, ""); err == nil {
+		fmt.Fprintf(os.Stdout, "Breaker:     %s\n", breakerLine(st))
+		if st.Open {
+			unhealthy = true
+		}
+	}
 	fmt.Fprintf(os.Stdout, "Created:     %s (%s ago)\n", s.CreatedAt.Local().Format(time.RFC3339), time.Since(s.CreatedAt).Round(time.Second))
 	fmt.Fprintf(os.Stdout, "State file:  %s\n", statePath)
 	if isServiceManaged() && serviceManagedLabel() == "systemd-managed" {

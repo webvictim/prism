@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/webvictim/prism/internal/breaker"
 	"github.com/webvictim/prism/internal/chatcompat"
 	"github.com/webvictim/prism/internal/proxyerr"
 	"github.com/webvictim/prism/internal/scrub"
@@ -64,6 +65,10 @@ type Config struct {
 	// BeamHandler, if set, serves the daemon's beam controls under
 	// /_prism/beam (see internal/beam).
 	BeamHandler http.Handler
+	// Breaker, if set, is the circuit breaker in Egress (internal/breaker):
+	// its controls are served under /_prism/breaker, and an open one's
+	// reason rides on every /_prism/health reply as breaker.HealthHeader.
+	Breaker *breaker.Breaker
 }
 
 // Service is the running local HTTP router.
@@ -117,12 +122,21 @@ func New(cfg Config) (*Service, error) {
 			if cfg.Version != "" {
 				w.Header().Set(VersionHeader, cfg.Version)
 			}
+			if cfg.Breaker != nil {
+				if st := cfg.Breaker.State(); st.Open {
+					w.Header().Set(breaker.HealthHeader, st.Reason())
+				}
+			}
 			health.ServeHTTP(w, r)
 		}))
 	}
 	if cfg.BeamHandler != nil {
 		mux.Handle("/_prism/beam", cfg.BeamHandler)
 		mux.Handle("/_prism/beam/", cfg.BeamHandler)
+	}
+	if cfg.Breaker != nil {
+		mux.Handle(breaker.ControlPath, cfg.Breaker.Handler())
+		mux.Handle(breaker.ControlPath+"/", cfg.Breaker.Handler())
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == helloPath {

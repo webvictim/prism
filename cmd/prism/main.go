@@ -75,6 +75,8 @@ Usage:
   prism config [show|set <k> <v>|unset <k>|clear]
   prism beam [start|status|end|link [--pr]|test]
                                   # record agent sessions in Teleport Beams
+  prism breaker [status|reset]
+                                  # stop inference when refused requests spend the quota
   prism login [--ttl <minutes>]   # the Teleport login beams need (tsh login)
   prism setup beams               # record every session in Beams on this cluster
   prism move <cluster> [--dry-run]
@@ -150,6 +152,8 @@ func main() {
 		err = cmdSetup(args)
 	case "beam":
 		err = cmdBeam(args)
+	case "breaker":
+		err = cmdBreaker(args)
 	case "login":
 		err = cmdLogin(args)
 	case "move":

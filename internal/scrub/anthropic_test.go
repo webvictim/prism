@@ -104,6 +104,33 @@ func TestAnthropicStripsUnsupportedFields(t *testing.T) {
 	}
 }
 
+// Claude Code 2.1.352's request shape, captured 2026-12-18: the gateway
+// refuses the system message's output_config, and Claude Code's retry
+// sends the same body without it. The top-level effort and the message
+// stay.
+func TestAnthropicStripsMessageOutputConfig(t *testing.T) {
+	body := `{"model":"claude-opus-5-5","max_tokens":16000,"stream":true,` +
+		`"output_config":{"effort":"medium"},` +
+		`"messages":[{"role":"user","content":"hi"},` +
+		`{"role":"system","content":"effort","output_config":{"effort":"medium"}}]}`
+	gotBody, _ := anthropicPOST(t, body)
+
+	msgs, _ := gotBody["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %v, want both kept", gotBody["messages"])
+	}
+	sys, _ := msgs[1].(map[string]any)
+	if _, ok := sys["output_config"]; ok {
+		t.Errorf("messages.1.output_config = %v, want stripped", sys["output_config"])
+	}
+	if sys["role"] != "system" || sys["content"] != "effort" {
+		t.Errorf("messages.1 = %v, want the message kept", sys)
+	}
+	if oc, _ := gotBody["output_config"].(map[string]any); oc["effort"] != "medium" {
+		t.Errorf("output_config = %v, want the top-level effort kept", gotBody["output_config"])
+	}
+}
+
 // The thinking level reaches the gateway; the parts of thinking and
 // output_config it rejects don't.
 func TestAnthropicPassesThinkingLevel(t *testing.T) {

@@ -28,7 +28,11 @@ func claudeCodeRequest() map[string]any {
 			map[string]any{"name": "read", "description": "read a file", "defer_loading": true,
 				"input_schema": map[string]any{"type": "object"}},
 		},
-		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+		"messages": []any{
+			map[string]any{"role": "user", "content": "hi"},
+			// The effort again, as Claude Code 2.1.352 sends it.
+			map[string]any{"role": "system", "content": "effort", "output_config": map[string]any{"effort": "high"}},
+		},
 	}
 }
 
@@ -53,6 +57,12 @@ func TestAnthropic(t *testing.T) {
 		// Thinking shares the cap with the answer, so the effort goes too.
 		if oc, _ := got["output_config"].(map[string]any); oc["effort"] != nil {
 			t.Errorf("output_config = %v, want effort dropped under the cap", oc)
+		}
+		msgs, _ := got["messages"].([]any)
+		if len(msgs) != 2 {
+			t.Errorf("messages = %v, want both kept", got["messages"])
+		} else if _, ok := msgs[1].(map[string]any)["output_config"]; ok {
+			t.Error("a message's output_config reached the gateway")
 		}
 		if th, _ := got["thinking"].(map[string]any); th["display"] != "summarized" {
 			t.Errorf("thinking = %v, want the client's adaptive thinking kept", th)

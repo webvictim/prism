@@ -239,6 +239,14 @@ func (g gatewayConfig) messages(w http.ResponseWriter, req gatewayRequest) {
 			return
 		}
 	}
+	// Claude Code's mid-conversation effort, in a system message.
+	msgs, _ := b["messages"].([]any)
+	for i, m := range msgs {
+		if _, ok := m.(map[string]any)["output_config"]; ok {
+			apiError(w, http.StatusBadRequest, fmt.Sprintf("messages.%d.output_config: Extra inputs are not permitted", i))
+			return
+		}
+	}
 	if th, ok := b["thinking"].(map[string]any); ok {
 		if th["type"] != "adaptive" {
 			apiError(w, http.StatusBadRequest, fmt.Sprintf("thinking type %v is not supported for this model", th["type"]))

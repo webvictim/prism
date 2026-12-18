@@ -11,8 +11,18 @@ with active windows: `interval_name` (`daily`, `lifetime`, …),
 `output_tokens` (protojson strings). An exhausted window makes the LLM
 proxy answer **429** `tokens quota exceeded. Contact your Teleport
 administrator` (core `lib/srv/app/llm/errors`). The proxy sets no quota
-headers, so polling is the only option. Everything prism does with this is
-display only:
+headers, so polling is the only option.
+
+**A failed request costs its whole `max_tokens`.** The gateway reserves a
+request's `max_tokens` from the output quota up front and keeps it when
+the provider fails the request (core 72cd7bfdf03): a 400 for a field
+Bedrock rejects, or a 529, charges as much as a full-length answer. So
+any request prism lets through knowing the gateway will refuse it, on
+the grounds that the client's retry fixes it, spends quota; see
+[the gateway's message `output_config`](gateway.md#bedrock-scrubbing).
+A client can bound the cost by sending a smaller `max_tokens`.
+
+Everything prism does with the quota itself is display only:
 
 - **Two reads, two permissions, each degrading on its own**
   (`readQuota`, cmd/prism/quota.go):

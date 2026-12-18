@@ -25,9 +25,19 @@ requests, identically for the router and the MITM forward proxy:
   thinking shares the 8192-token cap with the answer. Both fields used to be stripped
   outright, so neither Pi's thinking level nor Claude Code's effort
   reached the model. Claude Code also puts an `output_config` inside a
-  message (a mid-conversation effort change), which the gateway rejects;
-  prism leaves messages alone, and in the requests captured on 2026-11-29
-  Claude Code's retry dropped it. For the same reason `piForGateway` turns
+  message, a `role: "system"` one carrying the effort (a
+  mid-conversation effort change), which the gateway rejects with
+  "messages.1.output_config: Extra inputs are not permitted". **prism
+  drops it from every message** (`stripMessageOutputConfig`) and keeps
+  the message. It used to leave messages alone, since Claude Code's
+  retry drops the field, but Claude Code 2.1.352 sends it on every
+  request, beside the same top-level effort, and the gateway charges each
+  failed request its whole `max_tokens` against the tenant's output quota
+  ([quota.md](quota.md#tenant-token-quotas)). On 2026-12-18 that was one
+  16k charge per summary call on apollo, 4.3M of a 5M daily quota in ten
+  minutes; in the Beams recordings 259 of the 271 rejected requests,
+  without the field, were byte for byte the retry that then succeeded.
+  For the same reason `piForGateway` turns
   off `supportsMidConvoEffort` on every entry prism writes, Claude ones
   included: with it, Pi sends the level inside `role: "system"` messages.
 - **Caps the effort at `anthropic_max_effort`** when it's set (empty by

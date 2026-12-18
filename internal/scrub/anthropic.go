@@ -170,6 +170,9 @@ func anthropicBody(body []byte, logger *log.Logger, debug bool) (out []byte, for
 	if scrubOutputConfig(obj) {
 		changed = true
 	}
+	if stripMessageOutputConfig(obj, logger, debug) {
+		changed = true
+	}
 	if capEffort(obj, logger, debug) {
 		changed = true
 	}
@@ -284,6 +287,33 @@ func scrubOutputConfig(obj map[string]any) bool {
 	if len(oc) == 0 {
 		delete(obj, "output_config")
 		changed = true
+	}
+	return changed
+}
+
+// stripMessageOutputConfig drops output_config from inside messages,
+// reporting whether it removed any. Claude Code puts the effort in a
+// role "system" message's output_config (a mid-conversation effort
+// change; from 2.1.352 on every request, beside the top-level one), and
+// the gateway rejects it: "messages.1.output_config: Extra inputs are
+// not permitted". Claude Code's retry sends the same request without it,
+// so the 400 changed nothing but cost the tenant: the gateway charges a
+// failed request its whole max_tokens. The message itself stays.
+func stripMessageOutputConfig(obj map[string]any, logger *log.Logger, debug bool) bool {
+	msgs, _ := obj["messages"].([]any)
+	changed := false
+	for i, m := range msgs {
+		msg, ok := m.(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, present := msg["output_config"]; present {
+			if debug {
+				logger.Printf("scrub: dropping messages.%d.output_config", i)
+			}
+			delete(msg, "output_config")
+			changed = true
+		}
 	}
 	return changed
 }

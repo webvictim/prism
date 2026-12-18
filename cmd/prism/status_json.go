@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/webvictim/prism/internal/breaker"
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/router"
 	"github.com/webvictim/prism/internal/state"
@@ -49,6 +50,16 @@ type statusReport struct {
 	// Quota is the tenant's token quota from the daemon's cache, null
 	// when it can't be read (no login, no permission, nothing cached).
 	Quota *quotaJSON `json:"quota"`
+	// Breaker is the circuit breaker (internal/breaker), read from the
+	// health reply. Open, it makes the report not ready, with its reason.
+	Breaker statusBreaker `json:"breaker"`
+}
+
+// statusBreaker's open is null when the router didn't answer, and false
+// from a daemon that predates the breaker.
+type statusBreaker struct {
+	Open   *bool   `json:"open"`
+	Reason *string `json:"reason"`
 }
 
 type statusDaemon struct {
@@ -136,7 +147,14 @@ func buildStatusReport() statusReport {
 	if s.LocalPort != 0 {
 		r.Router.Port = new(s.LocalPort)
 		var healthy bool
-		answered, healthy, healthDetail = probeRouterHealth(s.LocalPort)
+		var breakerReason string
+		answered, healthy, healthDetail, breakerReason = probeRouterHealth(s.LocalPort)
+		if answered {
+			r.Breaker.Open = new(breakerReason != "")
+			if breakerReason != "" {
+				r.Breaker.Reason = new(breakerReason)
+			}
+		}
 		r.Router.Health = healthFail
 		if healthy {
 			r.Router.Health = healthOK
@@ -167,6 +185,8 @@ func buildStatusReport() statusReport {
 		return r.notReady(fmt.Sprintf("router on 127.0.0.1:%d failed its health check: %s", s.LocalPort, healthDetail))
 	case identityProblem != "":
 		return r.notReady(identityProblem)
+	case r.Breaker.Reason != nil:
+		return r.notReady(*r.Breaker.Reason)
 	}
 	r.Ready = true
 	return r
@@ -178,7 +198,8 @@ func (r statusReport) notReady(reason string) statusReport {
 }
 
 // answered tells a router that is unhealthy from one that isn't there.
-func probeRouterHealth(port int) (answered, healthy bool, detail string) {
+// breakerReason is the open circuit breaker's reason, or empty.
+func probeRouterHealth(port int) (answered, healthy bool, detail, breakerReason string) {
 	client := &http.Client{Timeout: statusHealthTimeout}
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/_prism/health", port))
 	if err != nil {
@@ -187,15 +208,16 @@ func probeRouterHealth(port int) (answered, healthy bool, detail string) {
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return false, false, oneLine(err.Error())
+		return false, false, oneLine(err.Error()), ""
 	}
 	defer resp.Body.Close()
+	breakerReason = resp.Header.Get(breaker.HealthHeader)
 	if resp.StatusCode/100 == 2 {
-		return true, true, ""
+		return true, true, "", breakerReason
 	}
 	// The body says what is wrong, such as an expired tsh login.
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	return true, false, strings.TrimSpace(fmt.Sprintf("%d %s", resp.StatusCode, oneLine(string(body))))
+	return true, false, strings.TrimSpace(fmt.Sprintf("%d %s", resp.StatusCode, oneLine(string(body)))), breakerReason
 }
 
 func tshLoginExpiry(proxy string) (expiresAt *string, problem string) {

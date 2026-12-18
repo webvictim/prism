@@ -46,6 +46,24 @@ minutes after it ends.
 Beams belong to a person, so this needs your own Teleport login, even
 when prism runs on tbot: ` + "`prism login`" + `.`,
 
+	"breaker": `prism breaker — the circuit breaker that guards the token quota
+
+  prism breaker [status] [--json]   whether prism is refusing inference
+  prism breaker reset               send inference again
+
+The gateway charges a request it refuses (a 400 for a field the model's
+provider rejects, a 529) its whole max_tokens against the tenant's output
+quota, so a client whose requests keep failing, or that retries them,
+can spend the day producing nothing. When the requests the gateway
+refused within 10 minutes asked for circuit_breaker_tokens between them
+(500k unless set; ` + "`prism config set circuit_breaker_tokens off`" + ` turns
+it off), the breaker opens: prism answers every inference request itself
+with the reason, until it is reset or the daemon restarts. A quota
+exhausted (429) or a login problem doesn't count.
+
+Fix the cause first (a prism upgrade, a client setting), or the next
+refusals open it again.`,
+
 	"down": `prism down — stop the daemon and clear the session
 
 Stops the service if prism is service-managed, otherwise signals the

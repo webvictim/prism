@@ -89,6 +89,12 @@ type Config struct {
 	// of its output-token quota when users choose a high effort (xhigh,
 	// max). Read at daemon startup.
 	AnthropicMaxEffort string `json:"anthropic_max_effort,omitempty"`
+	// CircuitBreakerTokens is how many output tokens requests the gateway
+	// refused may ask for within ten minutes before prism stops sending
+	// inference (internal/breaker): the gateway charges a refused request
+	// its max_tokens. Zero is the default (breaker.DefaultLimit), negative
+	// is off. Read by the running daemon.
+	CircuitBreakerTokens int64 `json:"circuit_breaker_tokens,omitempty"`
 	// OpenAIStripFields / OpenAIStripToolTypes are the OpenAI
 	// equivalents, applied to /v1/responses and /v1/chat/completions
 	// (tool types only matter on /v1/responses; the chat/completions

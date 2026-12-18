@@ -181,3 +181,52 @@ display only:
   30M / 90M, which match the defaults. Outside a beam, a v19 tctl built
   from core reads the same limits from `app_servers`
   (`spec.app.spec.inference.quota`); only the pinned 18.x drops them.
+
+## The circuit breaker
+
+The gateway reserves a request's `max_tokens` from the output quota before
+it calls the provider and keeps the reservation when the provider fails the
+request (core 72cd7bfdf03): a 400 for a field Bedrock rejects, or a 529,
+costs as much as a full-length answer. A client whose requests keep
+failing, or that retries them, spends the tenant's day producing nothing.
+On 2026-12-18 an unattended summary job spent 4.3M of a 5M daily quota in
+ten minutes on one refused field (`messages.N.output_config`), at 16k a
+request, and the user was locked out of inference until the reset.
+
+`internal/breaker` is an `http.RoundTripper` over `egress.Switch`, so it
+sees every upstream request by any route: the router, chatcompat and the
+forward proxy, tunnel or beam. For each inference request (a POST under
+`/v1/`) it keeps the body, and when the reply is a refusal it counts the
+request at its `max_tokens` (`max_output_tokens`, `max_completion_tokens`;
+4096 without one). When the refusals within 10 minutes (`breaker.Window`)
+add up to `circuit_breaker_tokens` (500k by default, a tenth of a 5M day;
+read live, `off` turns it off) it opens:
+
+- every inference request is answered by prism with a 403 in the API's
+  error shape, code `prism_breaker_open`, saying what happened, quoting
+  the last refusal and naming `prism breaker reset`. A 403 rather than a
+  5xx for the same reason as the login reply: Claude Code shows it at once
+  instead of retrying it as "a server-side issue". GETs (`/v1/models`)
+  still go through;
+- the daemon logs `breaker: open: …` and sends a desktop notification;
+- `/_prism/health` carries the reason in `X-Prism-Breaker`, which `prism
+  status --json` reads from the request it already makes (it stays at
+  one): `breaker.open` is true and the report is not ready, with the
+  reason, so a script that checks before a batch stops there. `prism
+  status` prints a `Breaker:` line and the doctor pointer; `prism doctor`
+  fails the check with the fix and skips its live probe.
+
+It stays open until `prism breaker reset` (`POST /_prism/breaker/reset`,
+which needs `X-Prism-Control`, as the beam controls do, so a web page
+can't send it) or a daemon restart. An upgrade restarts the daemon, and is
+often the fix.
+
+What counts is a reply of 400 or above except 401, 403, 404 (never reach
+a model), 429 (the quota's own refusal, made before anything is reserved)
+and 499 (the client went away), and except prism's own answers, whose
+message starts `prism:` (a beam refusal). It is deliberately broader than
+what is known to be charged: an unattended client repeating any failure is
+worth stopping. Claude Code's first request in a forward-proxy session is
+refused once on purpose (`thread`, [gateway.md](gateway.md)), at 32–64k,
+which is why the default leaves room for several sessions starting
+together.

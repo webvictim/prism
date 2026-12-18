@@ -15,7 +15,7 @@ import (
 
 // configKeys is the set of keys `prism config set|unset` understands,
 // used to build the usage strings.
-var configKeys = []string{"proxy", "identity", "tbot.dir", "claude_forward_proxy_mode", "claude_auth", "model_discovery", "openai_chat_completions_shim", "anthropic_strip_fields", "anthropic_strip_tool_types", "openai_strip_fields", "openai_strip_tool_types", "router_allowed_hosts", "anthropic_max_effort", "anthropic_test_model", "openai_test_model", "beam_mode", "auto_login", "beam_roles", "beam_scope", "beam_max", "skill_auto", "quota_limits", "statusline_auto", "statusline_beam", "auto_restart", "pi_route_own_models"}
+var configKeys = []string{"proxy", "identity", "tbot.dir", "claude_forward_proxy_mode", "claude_auth", "model_discovery", "openai_chat_completions_shim", "anthropic_strip_fields", "anthropic_strip_tool_types", "openai_strip_fields", "openai_strip_tool_types", "router_allowed_hosts", "anthropic_max_effort", "circuit_breaker_tokens", "anthropic_test_model", "openai_test_model", "beam_mode", "auto_login", "beam_roles", "beam_scope", "beam_max", "skill_auto", "quota_limits", "statusline_auto", "statusline_beam", "auto_restart", "pi_route_own_models"}
 
 // stripListField returns the config field behind a comma-separated
 // comma-separated list key, or nil if key isn't one: the strip lists and
@@ -273,6 +273,16 @@ func configSet(key, value string) error {
 		default:
 			return fmt.Errorf("invalid value %q for auto_restart (use true/false)", value)
 		}
+	case "circuit_breaker_tokens":
+		if value == "off" {
+			c.CircuitBreakerTokens = -1
+			break
+		}
+		n, err := quota.ParseTokens(value)
+		if err != nil {
+			return fmt.Errorf("invalid value %q for circuit_breaker_tokens (a token count such as 500k, or off; unset for the default)", value)
+		}
+		c.CircuitBreakerTokens = int64(n)
 	case "anthropic_max_effort":
 		if !slices.Contains(scrub.EffortLevels, value) {
 			return fmt.Errorf("invalid value %q for anthropic_max_effort (use one of %s; unset for no cap)", value, strings.Join(scrub.EffortLevels, ", "))
@@ -360,6 +370,9 @@ func configUnset(key string) error {
 	case "auto_restart":
 		// nil restores the default (on).
 		c.AutoRestart = nil
+	case "circuit_breaker_tokens":
+		// Zero is the default.
+		c.CircuitBreakerTokens = 0
 	case "anthropic_max_effort":
 		// Empty is no cap.
 		c.AnthropicMaxEffort = ""

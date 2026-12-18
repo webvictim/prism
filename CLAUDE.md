@@ -44,7 +44,7 @@ code.
 | `internal/beam`, `internal/egress`, `prism beam`, `prism move`, `beam_mode` | [docs/dev/beams.md](docs/dev/beams.md) |
 | `claude_auth.go`, `claude_policy.go`, `toolEnv` for claude, `internal/mitm` | [docs/dev/claude-code.md](docs/dev/claude-code.md) |
 | `prism codex`, `prism opencode`, `prism pi`, `prism setup <tool>`, `via_prism.go` | [docs/dev/clients.md](docs/dev/clients.md) |
-| `quota.go`, `internal/quota`, `prism usage`, statusline | [docs/dev/quota.md](docs/dev/quota.md) |
+| `quota.go`, `internal/quota`, `prism usage`, statusline, `internal/breaker` | [docs/dev/quota.md](docs/dev/quota.md) |
 | daemon start/stop, systemd/launchd, `service_path.go`, `binary_watch.go`, logs | [docs/dev/daemon.md](docs/dev/daemon.md) |
 | tbot, `prism doctor`, `prism tbot reset/label`, locks, machine binding, tctl | [docs/dev/tbot.md](docs/dev/tbot.md) |
 | cutting a release, CHANGELOG, the Homebrew tap | [docs/dev/releasing.md](docs/dev/releasing.md) |
@@ -93,6 +93,7 @@ cmd/prism/             local CLI (up, down, claude, codex, exec, daemon, etc.)
                        a tool's config, so `prism <tool> …` stays the tool's
   setup_skill.go       `prism setup skill`: the embedded prism-beams skill
   beam.go              `prism beam start|status|end|link` (talks to the daemon)
+  breaker_cmd.go       `prism breaker [status|reset]` (talks to the daemon)
   beam_check.go        `prism beam test`: a beam of its own, end to end
   login.go             `prism login`, and the launchers' login + standby warm-up
   setup_beams.go       `prism setup beams`: switch recording on, this cluster
@@ -129,6 +130,9 @@ cmd/prism/             local CLI (up, down, claude, codex, exec, daemon, etc.)
   service_stub.go      no-op stubs for non-linux/non-darwin platforms
 internal/egress/       the RoundTripper every upstream request goes through:
                        the tunnels, or a beam's forwards (docs/dev/beams.md)
+internal/breaker/      the circuit breaker over the egress switch: stops
+                       inference once refused requests have cost enough
+                       quota, until `prism breaker reset` (docs/dev/quota.md)
 internal/beam/         beam lifecycle, one beam per agent session (keys.go):
                        start, rotate, idle out, end, reattach; logins and
                        refusals (login.go); the tsh ssh -L forwards

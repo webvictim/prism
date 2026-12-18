@@ -56,7 +56,11 @@ rather than paraphrased from commit subjects:
    once the release is published: every merged pull request in the
    release whose author isn't the owner or a bot gets a comment from
    `github-actions[bot]` naming the version and the `brew upgrade` that
-   brings it. A pre-release counts from the previous tag, a stable release
+   brings it. A pull request that changed only developer docs
+   (`CLAUDE.md`, `docs/dev/`) is skipped, since nothing it changed
+   reaches anyone who upgrades; every other file counts, Markdown
+   included (the README, `docs/*.md`, and the prism-beams `SKILL.md`,
+   which is built into the binary). A pre-release counts from the previous tag, a stable release
    from the previous stable one, so a change that shipped in an rc is
    announced again when it reaches stable. A pull request with a comment
    already linking that release's page is skipped, so a re-run, or a

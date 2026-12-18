@@ -35,6 +35,30 @@ class WantsCommentTest(unittest.TestCase):
         self.assertFalse(rpc.wants_comment(pr('ibeckermayer', merged=False), 'webvictim'))
 
 
+class ReachesUsersTest(unittest.TestCase):
+    def test_developer_docs_only_reach_nobody(self):
+        # #42: CLAUDE.md alone, commented on as "released in v1.1.0".
+        self.assertFalse(rpc.reaches_users(['CLAUDE.md']))
+        self.assertFalse(rpc.reaches_users(['CLAUDE.md', 'docs/dev/gateway.md']))
+
+    def test_code_reaches_users(self):
+        self.assertTrue(rpc.reaches_users(['CLAUDE.md', 'cmd/prism/doctor.go']))
+
+    def test_user_docs_reach_users(self):
+        self.assertTrue(rpc.reaches_users(['README.md']))
+        self.assertTrue(rpc.reaches_users(['docs/moving-to-central.md']))
+
+    def test_the_embedded_skill_reaches_users(self):
+        self.assertTrue(rpc.reaches_users(['cmd/prism/skill/prism-beams/SKILL.md']))
+
+    def test_a_lookalike_path_is_not_developer_docs(self):
+        self.assertTrue(rpc.reaches_users(['docs/developer.md']))
+        self.assertTrue(rpc.reaches_users(['cmd/CLAUDE.md']))
+
+    def test_no_files_reach_nobody(self):
+        self.assertFalse(rpc.reaches_users([]))
+
+
 class MentionsReleaseTest(unittest.TestCase):
     def test_link_to_this_release(self):
         body = 'Released in [v1.0.0-rc.4](https://github.com/webvictim/prism/releases/tag/v1.0.0-rc.4), on Homebrew'

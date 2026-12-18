@@ -24,6 +24,7 @@ import (
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/logfile"
 	"github.com/webvictim/prism/internal/machineid"
+	"github.com/webvictim/prism/internal/router"
 	"github.com/webvictim/prism/internal/state"
 	"github.com/webvictim/prism/internal/tbot"
 	"github.com/webvictim/prism/internal/tshwrap"
@@ -150,8 +151,6 @@ func cmdDoctor(args []string) error {
 			"check ~/.config/prism/config.json is valid JSON")
 	}
 
-	checkService(r)
-	checkDaemon(r, s)
 	identity := cfg.Identity
 	if s != nil && s.IdentitySource != "" {
 		identity = s.Identity()
@@ -159,6 +158,17 @@ func cmdDoctor(args []string) error {
 	if identity == "" {
 		identity = state.IdentitySourceTSH
 	}
+	// Without a live tsh login, tsh mode's tunnels are stopped, and a beam
+	// can't be started in any mode. The checks that need one are skipped
+	// rather than run to fail: they can't pass, and the inference probe
+	// would start a login in the daemon, which doctor mustn't do.
+	_, loggedIn := loginUsable()
+	tunnelsNeedLogin := identity == state.IdentitySourceTSH && !loggedIn
+	inferenceNeedsLogin := !loggedIn && (identity == state.IdentitySourceTSH || cfg.Beam() == config.BeamRequired)
+
+	checkBrewFormulas(r, self)
+	checkService(r)
+	checkDaemon(r, s, tunnelsNeedLogin)
 	r.info("identity mode", identity)
 
 	switch identity {
@@ -171,10 +181,14 @@ func cmdDoctor(args []string) error {
 	}
 	// Both modes list the cluster's models with tsh.
 	checkTshVersion(r, cfg.Proxy)
-	checkBeam(r, cfg)
+	checkBeam(r, cfg, tunnelsNeedLogin)
 	checkQuota(r, cfg, time.Now())
 
-	if !*noRequest {
+	switch {
+	case *noRequest:
+	case inferenceNeedsLogin:
+		r.info("inference", skippedNoLogin)
+	default:
 		checkGateway(r, s, cmp.Or(*model, anthropicProbeModel(cfg)))
 	}
 
@@ -225,7 +239,14 @@ func checkService(r *report) {
 	r.ok("service", detail)
 }
 
-func checkDaemon(r *report, s *state.State) {
+// skippedNoLogin is the line for a check that needs a live tsh login,
+// which the tsh login line above already reports missing.
+const skippedNoLogin = "not checked: needs a live Teleport login (see tsh login)"
+
+// checkDaemon checks the router answers. noLogin says tsh mode has no
+// login, so its tunnels are stopped on purpose and an unhealthy reply is
+// expected rather than a fault of its own.
+func checkDaemon(r *report, s *state.State, noLogin bool) {
 	if s == nil {
 		r.fail("daemon", "no session recorded", "run `prism up`")
 		return
@@ -241,11 +262,35 @@ func checkDaemon(r *report, s *state.State) {
 		r.fail("daemon", detail+" — nothing is listening", "run `prism up` (or `prism down && prism up`)")
 		return
 	}
-	if err := routerHealth(s.LocalPort); err != nil {
+	daemonVersion, err := routerHealth(s.LocalPort)
+	// Ahead of health: an old daemon is often why it's unhealthy.
+	checkDaemonVersion(r, daemonVersion, version, isServiceManaged())
+	switch {
+	case err != nil && noLogin:
+		r.info("daemon", detail+", running; its tunnels are stopped until you log in")
+	case err != nil:
 		r.fail("daemon", detail+" — "+err.Error(), "check `prism logs`")
+	default:
+		r.ok("daemon", detail+", health ok")
+	}
+}
+
+// checkDaemonVersion warns when the running daemon isn't the version of
+// this binary, typically after an upgrade the daemon hasn't restarted
+// into yet. A daemon reporting no version predates the header.
+func checkDaemonVersion(r *report, daemon, self string, serviceManaged bool) {
+	if daemon == self {
 		return
 	}
-	r.ok("daemon", detail+", health ok")
+	running := "an older prism that doesn't report its version"
+	if daemon != "" {
+		running = "prism " + daemon
+	}
+	detail := fmt.Sprintf("the daemon runs %s, but this binary is %s", running, self)
+	if serviceManaged {
+		detail += "; the service restarts into it once nothing is going through prism"
+	}
+	r.warn("daemon version", detail, "`prism down && prism up` restarts it now")
 }
 
 func checkTsh(r *report, proxy string) {
@@ -717,17 +762,20 @@ func waitForInference(port int, model string, budget time.Duration) (string, err
 	}
 }
 
-func routerHealth(port int) error {
+// routerHealth asks the router for its health. daemonVersion is what the
+// daemon reports, whatever its health, and empty when it reports none.
+func routerHealth(port int) (daemonVersion string, err error) {
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/_prism/health", port))
 	if err != nil {
-		return fmt.Errorf("health check failed: %w", err)
+		return "", fmt.Errorf("health check failed: %w", err)
 	}
 	defer resp.Body.Close()
+	daemonVersion = resp.Header.Get(router.VersionHeader)
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("health check answered %d", resp.StatusCode)
+		return daemonVersion, fmt.Errorf("health check answered %d", resp.StatusCode)
 	}
-	return nil
+	return daemonVersion, nil
 }
 
 func dialProxy(addr string) error {
@@ -801,9 +849,16 @@ func oneLine(s string) string {
 // checkBeam reports whether inference is being recorded in Beams, and
 // whether the agents know how to put that recording in a PR. Only
 // required mode can fail: there, no beam means no inference at all.
-func checkBeam(r *report, cfg *config.Config) {
+func checkBeam(r *report, cfg *config.Config, noLogin bool) {
 	mode := cfg.Beam()
 	_, loggedIn := loginUsable()
+	if noLogin && mode != config.BeamOff {
+		// tsh mode: nothing goes out at all without the login, recorded or
+		// not, so the mode's own consequence adds nothing.
+		r.info("beam", "mode "+mode+"; "+skippedNoLogin)
+		checkBeamSkill(r)
+		return
+	}
 	b, _, err := beamRequest(http.MethodGet, "", 3*time.Second)
 	var st beam.Status
 	switch {
@@ -827,6 +882,10 @@ func checkBeam(r *report, cfg *config.Config) {
 	default:
 		r.ok("beam", "mode "+mode+"; no beam in use yet — the next request starts one")
 	}
+	checkBeamSkill(r)
+}
+
+func checkBeamSkill(r *report) {
 	if missing := skillInstalled(); len(missing) > 0 {
 		r.info("beam skill", "not installed in "+strings.Join(missing, ", ")+
 			" — `prism setup skill` teaches agents to link Beams recordings in PRs")

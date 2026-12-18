@@ -36,7 +36,30 @@ That is also why its machine-binding check only calls
 `tbot.CheckMachine` when an id is already recorded — that function
 *adopts* the current machine when the field is empty, which is a write.
 
-Three details worth knowing about:
+Six details worth knowing about:
+
+- **No live tsh login skips what needs one.** In tsh mode the tunnels
+  are stopped without a login, and no mode can start a beam, so those
+  checks can't pass: the one `tsh login` FAIL is the report's answer.
+  The daemon's 503 becomes an info line (its tunnels are stopped on
+  purpose), the beam line says it wasn't checked, and `inference` is
+  skipped, in tsh mode or with `beam_mode required`. The probe isn't just
+  futile there: the daemon answers a request with no login by starting
+  one, and doctor must not start a login.
+
+- **`daemon version`** compares the running daemon with the binary doctor
+  runs from. The daemon sends its version as `X-Prism-Version`
+  (`router.VersionHeader`) on every `/_prism/health` reply, unhealthy
+  ones included, since an expired login is when an old daemon matters.
+  `state.json` can't carry it: `prism up` writes that, and a service
+  restarting into an upgrade doesn't. A daemon sending no header predates
+  1.1.1. It's read from the health endpoint because an unknown `/_prism/`
+  path on an old daemon would be forwarded to the gateway.
+- **`homebrew`** warns when both `prism` and `prism-rc` are installed
+  (`doctor_brew.go`). They conflict, so one isn't linked, but `brew
+  upgrade` still builds it: an upgrade of the unlinked one looks applied
+  and changes nothing that runs. It reads the Cellar beside the binary's
+  resolved path rather than running `brew`, which is slow.
 
 - **`inference`** sends one real request through the router, naming the
   probe model (`--model`, else `anthropic_test_model`, else the built-in;

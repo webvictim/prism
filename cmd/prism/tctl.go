@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"github.com/webvictim/prism/internal/tshwrap"
 )
@@ -83,7 +84,7 @@ func runTctl(proxy string, args ...string) (string, error) {
 	}
 	cmd := exec.Command(bin, targs...)
 	cmd.Env = tctlEnv()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = &buf
 	// Tee'd rather than captured: an MFA prompt is written here, and a
@@ -93,6 +94,25 @@ func runTctl(proxy string, args ...string) (string, error) {
 		return strings.TrimSpace(buf.String()), err
 	}
 	return strings.TrimSpace(buf.String()), nil
+}
+
+// lockedBuffer collects a command's stdout and stderr together: exec
+// copies each from a goroutine of its own when they are different writers.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // captureTctl runs tctl against proxy and returns stdout alone, for the

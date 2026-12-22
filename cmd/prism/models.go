@@ -26,10 +26,12 @@ import (
 // endpoint, and a model it doesn't serve is a hard 400 on a tenant with no
 // fallback — which is exactly when someone needs to know what it does.
 func cmdModels(args []string) error {
-	fs := flag.NewFlagSet("models", flag.ExitOnError)
+	fs := flag.NewFlagSet("models", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the lists and probe models as JSON")
 	cached := fs.Bool("cached", false, "show the daemon's cached list instead of asking the cluster")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	cfg, err := config.Load()
 	if err != nil {

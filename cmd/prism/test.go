@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -29,23 +30,32 @@ const (
 var allFormats = []string{formatAnthropic, formatOpenAICompletions, formatOpenAIResponses}
 
 func cmdTest(args []string) error {
-	// First arg (if it doesn't start with -) selects which backend.
-	target := "all"
-	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
+	// An argument that isn't a flag, before or after them, selects which
+	// backend.
+	target := ""
+	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' && args[0] != "help" {
 		target = args[0]
 		args = args[1:]
 	}
 
-	fs := flag.NewFlagSet("test", flag.ExitOnError)
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	prompt := fs.String("prompt", defaultTestPrompt, "prompt to send")
 	model := fs.String("model", "", "model name for every probe run")
 	anthropicModel := fs.String("anthropic-model", "", "model name for the Anthropic probe (default: anthropic_test_model, else the cluster's list, else "+defaultAnthropicTestModel+")")
 	openaiModel := fs.String("openai-model", "", "model name for the OpenAI probes (default: openai_test_model, else the cluster's list, else "+defaultOpenAITestModel+")")
 	format := fs.String("format", "", "wire format: "+strings.Join(allFormats, "|"))
 	stream := fs.Bool("stream", false, "request a streaming response")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsBefore(fs, args); err != nil {
 		return err
 	}
+	rest := fs.Args()
+	if target == "" && len(rest) > 0 && rest[0] != "help" {
+		target, rest = rest[0], rest[1:]
+	}
+	if err := noArgsLeft("test", rest, fs.Usage); err != nil {
+		return err
+	}
+	target = cmp.Or(target, "all")
 
 	formats, err := resolveFormats(target, *format)
 	if err != nil {

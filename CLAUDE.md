@@ -370,11 +370,20 @@ nullable, for limits read without usage, and kept schema 1 by decision
 
 ## `--help` must never act
 
-`cmdDown`, `cmdInstall` and `cmdUninstall` take no flag set, so they
-used to ignore their arguments entirely: `prism down --help` stopped
-the daemon and `prism uninstall --help` removed the service. They now
-guard on `wantsHelp` (cmd/prism/help.go) first. Commands that own a
-`flag.FlagSet` get this from the flag package already.
+Nor must an argument prism doesn't understand: `prism down --help`
+stopped the daemon, `prism config clear --help` deleted the config, and
+`prism setup statusline remove` installed the segments. So
+(cmd/prism/help.go):
+
+- A command with flags parses them with `parseFlags`, never `fs.Parse`,
+  which stops at the first argument that isn't a flag and leaves the rest
+  unread. `parseFlagsBefore` is for one that takes arguments too.
+- A command without flags guards on `wantsHelp`, then `noArgs`.
+- `prism status` alone ignores what it doesn't know, on purpose.
+
+`TestNoCommandActsOnHelpOrAStrayArgument` reads the commands from the
+dispatch switches and runs each one, so a new command is covered as soon
+as it's dispatched.
 
 ## Cross-platform notes
 

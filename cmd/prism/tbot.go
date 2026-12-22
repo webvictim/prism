@@ -91,13 +91,15 @@ After bootstrap + configure:
 func cmdTbotBootstrap(args []string) error {
 	names := tbot.LocalNames()
 
-	fs := flag.NewFlagSet("tbot bootstrap", flag.ExitOnError)
+	fs := flag.NewFlagSet("tbot bootstrap", flag.ContinueOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot)")
 	proxy := fs.String("proxy", "", "Teleport proxy host:port (default: prism's config, then the tbot directory's saved config, then `tsh status`)")
 	tokenName := fs.String("token-name", names.Token, "name for the join token resource")
 	roleName := fs.String("role-name", names.Role, "name for the bot's role resource")
 	botName := fs.String("bot-name", names.Bot, "name for the bot resource")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	// Which names the user actually chose. A flag's value can't tell
 	// you — a default and an explicit flag carrying the same string are
@@ -320,10 +322,12 @@ from the cluster via tctl. If you'd rather pass it explicitly, append
 // --- configure ---
 
 func cmdTbotConfigure(args []string) error {
-	fs := flag.NewFlagSet("tbot configure", flag.ExitOnError)
+	fs := flag.NewFlagSet("tbot configure", flag.ContinueOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot, or the value used at bootstrap)")
 	secret := fs.String("registration-secret", "", "the bound-keypair registration secret; if omitted, prism shells out to tctl to fetch it")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	resolvedDir, err := resolveTbotDir(*dir)
 	if err != nil {
@@ -434,9 +438,11 @@ func printConfigureNextSteps(resolvedDir string) {
 // --- status ---
 
 func cmdTbotStatus(args []string) error {
-	fs := flag.NewFlagSet("tbot status", flag.ExitOnError)
+	fs := flag.NewFlagSet("tbot status", flag.ContinueOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot, or the configured tbot.dir)")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 	resolvedDir, err := resolveTbotDir(*dir)
 	if err != nil {
 		return err

@@ -98,6 +98,9 @@ func cmdInstall(args []string) error {
 	if wantsHelp(args) {
 		return printCommandHelp("install")
 	}
+	if err := noArgs("install", args); err != nil {
+		return err
+	}
 	if err := checkUserBus(); err != nil {
 		return err
 	}
@@ -150,6 +153,9 @@ func cmdInstall(args []string) error {
 func cmdUninstall(args []string) error {
 	if wantsHelp(args) {
 		return printCommandHelp("uninstall")
+	}
+	if err := noArgs("uninstall", args); err != nil {
+		return err
 	}
 	if !isServiceManaged() {
 		return fmt.Errorf("no systemd unit installed — nothing to uninstall")

@@ -31,7 +31,7 @@ func beamTest(args []string) error {
 	keep := fs.Bool("keep", false, "leave the test beam running (it expires on its own)")
 	model := fs.String("anthropic-model", "", "Anthropic model to ask (default: the probe model)")
 	oaiModel := fs.String("openai-model", "", "OpenAI model to ask (default: the probe model)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg, err := config.Load()

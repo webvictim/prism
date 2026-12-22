@@ -74,7 +74,7 @@ func breakerRequest(method, action string) (breaker.State, error) {
 func breakerStatus(args []string) error {
 	fs := flag.NewFlagSet("breaker status", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the breaker's state as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	st, err := breakerRequest(http.MethodGet, "")

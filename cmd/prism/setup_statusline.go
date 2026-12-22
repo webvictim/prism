@@ -51,7 +51,7 @@ func setupStatusline(args []string) error {
 	remove := fs.Bool("remove", false, "take prism's usage source and segments back out")
 	allSessions := fs.Bool("all-sessions", false, "show the tenant's quota in every Claude Code session, not only those through prism (statusline then shows no claude.ai limits)")
 	dryRun := fs.Bool("dry-run", false, "print the settings that would be written, and change nothing")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if *remove && *allSessions {

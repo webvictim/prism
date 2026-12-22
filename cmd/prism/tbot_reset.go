@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ const resetStepCount = 8
 func cmdTbotReset(args []string) error {
 	names := tbot.LocalNames()
 
-	fs := flag.NewFlagSet("tbot reset", flag.ExitOnError)
+	fs := flag.NewFlagSet("tbot reset", flag.ContinueOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot, or the configured tbot.dir)")
 	proxy := fs.String("proxy", "", "Teleport proxy host:port (default: prism's config, then the tbot directory's saved config, then `tsh status`)")
 	tokenName := fs.String("token-name", names.Token, "name for the join token resource")
@@ -51,7 +52,9 @@ func cmdTbotReset(args []string) error {
 	botName := fs.String("bot-name", names.Bot, "name for the bot resource")
 	yes := fs.Bool("yes", false, "skip the confirmation prompt")
 	dryRun := fs.Bool("dry-run", false, "print what would happen and change nothing")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	want := tbot.Names{Token: *tokenName, Role: *roleName, Bot: *botName}
 
@@ -147,10 +150,11 @@ func cmdTbotReset(args []string) error {
 		step.done("")
 	}
 
-	// 2. Remove this machine's cluster resources. Best effort: a
-	// resource that is already gone, or that was never created, is the
-	// state we are trying to reach anyway. A permissions problem shows
-	// up as a hard failure at step 4 instead, where it is unambiguous.
+	// 2. Remove this machine's cluster resources. One that is already
+	// gone, or was never created, is the state we are trying to reach
+	// anyway. One the cluster refused to delete ends the reset here:
+	// step 4 couldn't recreate it, and step 3 would have wiped a local
+	// identity that may still work.
 	// Labelled with the names being acted on, not the local hostname:
 	// they differ whenever --bot-name and friends are passed.
 	step.begin("removing cluster resources for " + want.Host())
@@ -167,18 +171,31 @@ func cmdTbotReset(args []string) error {
 	// which on a first run is all three of them. Say so before it
 	// happens rather than leaving someone to read red text as a
 	// failure.
-	fmt.Fprintln(os.Stderr, "      (an ERROR from tctl here means the resource wasn't there, which is fine)")
+	fmt.Fprintln(os.Stderr, "      (an ERROR from tctl saying a resource isn't found is fine: there was nothing to remove)")
+	again := resetCommand(want)
+	if *proxy != "" {
+		again += " --proxy " + *proxy
+	}
+	if *dir != "" {
+		again += " --dir " + shellQuote(*dir)
+	}
+	removedAny := false
 	for _, rm := range [][]string{
 		{"bots", "rm", want.Bot},
 		{"rm", "token/" + want.Token},
 		{"rm", "role/" + want.Role},
 	} {
 		label := rm[len(rm)-1]
-		if _, err := runTctl(resolvedProxy, rm...); err != nil {
-			fmt.Fprintf(os.Stderr, "      %s: not removed (%v) — carrying on\n", label, err)
+		out, err := runTctl(resolvedProxy, rm...)
+		if err == nil {
+			fmt.Fprintf(os.Stderr, "      %s: removed\n", label)
+			removedAny = true
 			continue
 		}
-		fmt.Fprintf(os.Stderr, "      %s: removed\n", label)
+		if !resourceGone(resolvedProxy, label, out) {
+			return step.fail(deleteRefused(label, out, err, removedAny, again))
+		}
+		fmt.Fprintf(os.Stderr, "      %s: wasn't there\n", label)
 	}
 	step.done("")
 
@@ -306,6 +323,71 @@ Nothing else needs doing — prism is running. `+"`prism doctor`"+` re-checks it
 at any time.
 `, want.Bot, want.Role, want.Token, resolvedProxy, resolvedDir)
 	return nil
+}
+
+// resourceGone reports whether a resource tctl failed to delete isn't
+// there, given what tctl printed. label is what was deleted: a bot's name,
+// or kind/name. When tctl doesn't say so in words prism knows, the
+// cluster's list decides, so that a tctl that words it differently can't
+// block every first reset. A list that can't be read counts as still
+// there.
+func resourceGone(proxy, label, tctlSaid string) bool {
+	said := strings.ToLower(tctlSaid)
+	for _, s := range []string{"not found", "doesn't exist", "does not exist"} {
+		if strings.Contains(said, s) {
+			return true
+		}
+	}
+	kind, name, ok := strings.Cut(label, "/")
+	if !ok {
+		kind, name = "bot", label
+	}
+	out, err := captureTctl(proxy, "get", kind+"s", "--format=json")
+	if err != nil {
+		return false
+	}
+	if strings.TrimSpace(string(out)) == "" {
+		return true
+	}
+	type resource struct {
+		Metadata struct {
+			Name string `json:"name"`
+		} `json:"metadata"`
+	}
+	var list []resource
+	if json.Unmarshal(out, &list) != nil {
+		return false
+	}
+	return !slices.ContainsFunc(list, func(r resource) bool { return r.Metadata.Name == name })
+}
+
+// deleteRefused is what a reset stops with when the cluster keeps one of
+// the resources: what state that leaves the machine in, and the command
+// that carries on. removedAny says an earlier one was deleted.
+func deleteRefused(label, tctlSaid string, err error, removedAny bool, again string) error {
+	left := "Nothing in the cluster or in the tbot directory was changed: `prism up` starts prism on the identity it had."
+	if removedAny {
+		left = "The tbot directory wasn't touched, but the resources listed as removed above are gone, so prism needs the reset finished to work again."
+	}
+	return fmt.Errorf("the cluster didn't delete %s: %w\n%s\n\n%s\n"+
+		"Once that is sorted out (your login may lack rights to delete it, or a user may still have the role), run:\n\n  %s",
+		label, err, tctlSaid, left, again)
+}
+
+// resetCommand is the reset that acts on names: `prism tbot reset`, with
+// the names spelled out where they aren't the ones this hostname gets.
+func resetCommand(names tbot.Names) string {
+	cmd, local := "prism tbot reset", tbot.LocalNames()
+	for _, n := range []struct{ flag, name, local string }{
+		{"--bot-name", names.Bot, local.Bot},
+		{"--role-name", names.Role, local.Role},
+		{"--token-name", names.Token, local.Token},
+	} {
+		if n.name != "" && n.name != n.local {
+			cmd += " " + n.flag + " " + n.name
+		}
+	}
+	return cmd
 }
 
 // resetPreflight collects everything that would stop a reset from

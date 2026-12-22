@@ -20,12 +20,18 @@ func cmdInstall(args []string) error {
 	if wantsHelp(args) {
 		return printCommandHelp("install")
 	}
+	if err := noArgs("install", args); err != nil {
+		return err
+	}
 	return fmt.Errorf("service installation is only supported on Linux (systemd) and macOS (LaunchAgent)")
 }
 
 func cmdUninstall(args []string) error {
 	if wantsHelp(args) {
 		return printCommandHelp("uninstall")
+	}
+	if err := noArgs("uninstall", args); err != nil {
+		return err
 	}
 	return fmt.Errorf("service installation is only supported on Linux (systemd) and macOS (LaunchAgent)")
 }

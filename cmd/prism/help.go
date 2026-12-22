@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 )
@@ -64,6 +66,26 @@ exhausted (429) or a login problem doesn't count.
 Fix the cause first (a prism upgrade, a client setting), or the next
 refusals open it again.`,
 
+	"config": `prism config — prism's own settings
+
+  prism config [show]              print them, and the file they are in
+  prism config set <key> <value>   save one
+  prism config unset <key>         back to its default
+  prism config clear               delete the file: every setting, including
+                                   the cluster, the identity and beam_mode
+
+The keys are in the README, and ` + "`prism config set`" + ` lists them.`,
+
+	"env": `prism env — print shell exports that point AI tools at prism
+
+  eval "$(prism env)"
+
+Takes no flags. It needs a running prism (` + "`prism up`" + `).`,
+
+	"logs": `prism logs — follow the daemon's log
+
+Takes no flags. Ctrl-C stops following.`,
+
 	"down": `prism down — stop the daemon and clear the session
 
 Stops the service if prism is service-managed, otherwise signals the
@@ -91,6 +113,53 @@ Stops the service and deletes its definition. prism keeps working;
 ` + "`prism up`" + ` just starts the daemon directly from then on.
 Takes no flags.`,
 }
+
+// usageError is a command line prism won't act on. main exits 2 for one,
+// as it does for an unknown command. An empty message means the flag
+// package has printed the problem already.
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
+// parseFlags parses the arguments of a command that takes only flags.
+// Every such command uses it rather than fs.Parse (TestFlagsAreParsedStrictly),
+// because fs.Parse stops at the first argument that isn't a flag and
+// leaves the rest unread: `prism setup statusline remove` installed the
+// segments, and `prism up help` started prism.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := parseFlagsBefore(fs, args); err != nil {
+		return err
+	}
+	return noArgsLeft(fs.Name(), fs.Args(), fs.Usage)
+}
+
+// parseFlagsBefore is parseFlags for a command that takes arguments after
+// its flags, left in fs.Args().
+func parseFlagsBefore(fs *flag.FlagSet, args []string) error {
+	err := fs.Parse(args)
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
+		return usageError("")
+	}
+	return err
+}
+
+// noArgsLeft refuses arguments a command would otherwise ignore: they are
+// most likely a mistyped flag, and acting without it can be the opposite
+// of what was asked. A bare `help` is a request for help.
+func noArgsLeft(name string, args []string, help func()) error {
+	switch {
+	case len(args) == 0:
+		return nil
+	case args[0] == "help":
+		help()
+		return flag.ErrHelp
+	}
+	return usageError(fmt.Sprintf("%s: unexpected argument %q, so nothing was done (`prism %s --help` lists what it takes)", name, args[0], name))
+}
+
+// noArgs is for the commands that take neither flags nor arguments, after
+// their wantsHelp guard.
+func noArgs(name string, args []string) error { return noArgsLeft(name, args, func() {}) }
 
 // wantsHelp reports whether args ask for help rather than action.
 func wantsHelp(args []string) bool {

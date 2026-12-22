@@ -157,6 +157,26 @@ func cmdTbotBootstrap(args []string) error {
 			existingSidecar.TokenName, *tokenName, existingSidecar.TokenName)
 	}
 
+	// A bot, its token and tbot's stored identity all belong to one
+	// cluster, so another cluster means a new one of each.
+	moved := isUpdate && !cloned && existingSidecar.ProxyServer != "" &&
+		withDefaultPort(existingSidecar.ProxyServer) != withDefaultPort(resolvedProxy)
+	if moved {
+		// The names can stay: they were chosen for this machine.
+		for name, keep := range map[string]struct {
+			value *string
+			had   string
+		}{
+			"token-name": {tokenName, existingSidecar.TokenName},
+			"role-name":  {roleName, existingSidecar.RoleName},
+			"bot-name":   {botName, existingSidecar.BotName},
+		} {
+			if !chosen[name] && keep.had != "" {
+				*keep.value = keep.had
+			}
+		}
+	}
+
 	if cloned {
 		if existingSidecar.TokenName == *tokenName {
 			return fmt.Errorf(`this tbot identity came from a different machine, and this machine answers to the same hostname (%s), so prism cannot tell the two apart in the cluster.
@@ -179,6 +199,12 @@ using them, and removing them would break prism there.
 `, existingSidecar.TokenName, *tokenName,
 			existingSidecar.RoleName, *roleName,
 			existingSidecar.BotName, *botName)
+	} else if moved {
+		fmt.Fprintf(os.Stderr, `prism tbot bootstrap: this directory was set up for %s, so it needs a new bot on %s.
+
+The old identity here is removed. To go back: prism tbot reset --proxy %s
+
+`, existingSidecar.ProxyServer, resolvedProxy, existingSidecar.ProxyServer)
 	} else if renamed {
 		fmt.Fprintf(os.Stderr, `prism tbot bootstrap: new names for this machine, so it needs new cluster resources:
   token: %s → %s
@@ -199,8 +225,8 @@ name:
 			existingSidecar.BotName, existingSidecar.TokenName, existingSidecar.RoleName)
 	}
 
-	if cloned || renamed {
-		// New names mean a new token, and tbot's stored keypair is tied
+	if cloned || moved || renamed {
+		// It is a new token, and tbot's stored keypair is tied
 		// to the old one. Wipe storage so it joins afresh.
 		storagePath := tbot.StorageDirPath(resolvedDir)
 		_ = os.RemoveAll(storagePath)
@@ -532,7 +558,7 @@ func writePlaceholderTbotYAML(dir string, sidecar *tbot.SidecarConfig) error {
 // explicit flag, persistent config (`tbot.dir`), `~/.config/prism/tbot`.
 func resolveTbotDir(flagVal string) (string, error) {
 	if flagVal != "" {
-		return expandHome(flagVal)
+		return absDir(flagVal)
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -546,6 +572,16 @@ func resolveTbotDir(flagVal string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".config", "prism", "tbot"), nil
+}
+
+// absDir is a directory a user typed, as an absolute path: it is saved and
+// read again by commands run elsewhere, and by a daemon.
+func absDir(path string) (string, error) {
+	path, err := expandHome(path)
+	if err != nil || path == "" {
+		return path, err
+	}
+	return filepath.Abs(path)
 }
 
 // expandHome replaces a leading ~/ with the user's home directory.

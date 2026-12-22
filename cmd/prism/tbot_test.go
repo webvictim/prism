@@ -199,3 +199,87 @@ func TestBootstrapRecordsTheBotLabel(t *testing.T) {
 		}
 	}
 }
+
+// Bootstrapping an existing directory for another cluster starts a new
+// identity there: the old cluster's join secret and stored keypair mean
+// nothing to it, and "nothing to re-apply" left tbot unable to join.
+func TestBootstrapOnAnotherClusterStartsAfresh(t *testing.T) {
+	id, err := machineid.Current()
+	if err != nil {
+		t.Skipf("no machine id on this platform: %v", err)
+	}
+	for _, tt := range []struct {
+		name, proxy string
+		fresh       bool
+	}{
+		{"another cluster", "b.example.com:443", true},
+		{"the same one, spelled without a port", "a.example.com", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root, _ := fakeTeleport(t, "")
+			dir := filepath.Join(root, "tbot")
+			bkpState := filepath.Join(tbot.StorageDirPath(dir), "bkp_state")
+			if err := os.MkdirAll(tbot.StorageDirPath(dir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(bkpState, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := tbot.SaveSidecar(dir, &tbot.SidecarConfig{ProxyServer: "a.example.com:443", TokenName: "prism-bot-token-custom",
+				RoleName: "prism-bot-role-custom", BotName: "prism-bot-custom", RegistrationSecret: "secret-of-a", MachineID: id}); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmdTbotBootstrap([]string{"--dir", dir, "--proxy", tt.proxy}); err != nil {
+				t.Fatal(err)
+			}
+			sc, err := tbot.LoadSidecar(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, statErr := os.Stat(bkpState)
+			if fresh := sc.RegistrationSecret == "" && statErr != nil; fresh != tt.fresh {
+				t.Errorf("started afresh = %v, want %v: %+v, storage %v", fresh, tt.fresh, sc, statErr)
+			}
+			if sc.ProxyServer != tt.proxy || sc.BotName != "prism-bot-custom" || sc.TokenName != "prism-bot-token-custom" || sc.RoleName != "prism-bot-role-custom" {
+				t.Errorf("sidecar: %+v", sc)
+			}
+		})
+	}
+}
+
+// A tbot directory is saved as an absolute path, since commands run elsewhere
+// and a daemon read it back.
+func TestTbotDirIsSavedAbsolute(t *testing.T) {
+	root, _ := fakeTeleport(t, "")
+	t.Chdir(root)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(cwd, "tbot")
+	if err := cmdTbotBootstrap([]string{"--dir", "tbot", "--proxy", "a.example.com:443"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := config.Load(); cfg == nil || cfg.TbotDir != want {
+		t.Errorf("bootstrap saved %+v, want %s", cfg, want)
+	}
+	if err := cmdConfig([]string{"set", "tbot.dir", "./tbot"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := config.Load(); cfg == nil || cfg.TbotDir != want {
+		t.Errorf("config set saved %+v, want %s", cfg, want)
+	}
+}
+
+// The daemon a reset starts inherits its environment. On a machine set for
+// one cluster and reset onto another, that has to name the new one.
+func TestResetHandsTheDaemonTheNewCluster(t *testing.T) {
+	want := tbot.NamesForHost("laptop")
+	root, _ := fakeTeleport(t, tctlAnswersReset(want))
+	t.Setenv("TELEPORT_PROXY", "old.example.com:443") // applyConfigEnv's
+	runResetToStep7(t, "--dir", filepath.Join(root, "tbot"), "--proxy", "new.example.com:443",
+		"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token)
+	if got := os.Getenv("TELEPORT_PROXY"); got != "new.example.com:443" {
+		t.Errorf("TELEPORT_PROXY = %q for the daemon", got)
+	}
+}

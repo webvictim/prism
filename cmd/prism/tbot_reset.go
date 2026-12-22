@@ -69,6 +69,9 @@ func cmdTbotReset(args []string) error {
 	// so nothing here depends on which profile the user's shell last
 	// logged into. See cmd/prism/tctl.go.
 	tshwrap.SetProxy(resolvedProxy)
+	// And the daemon step 7 starts, which inherits this process's
+	// environment, as `prism up --proxy` does.
+	_ = os.Setenv("TELEPORT_PROXY", resolvedProxy)
 
 	// Preflight. Everything that can be checked without changing
 	// anything is checked first and reported together: a reset that

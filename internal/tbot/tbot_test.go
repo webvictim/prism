@@ -118,3 +118,35 @@ func TestSidecar_MissingReturnsHelpfulError(t *testing.T) {
 		t.Errorf("error should point users at bootstrap; got: %v", err)
 	}
 }
+
+// tbot puts these variables ahead of its config file, so an inherited one
+// had it join another cluster, or with another token.
+func TestCommandIgnoresTheShellsCluster(t *testing.T) {
+	for _, name := range []string{"TELEPORT_PROXY", "TELEPORT_AUTH_SERVER", "TELEPORT_BOT_TOKEN", "TBOT_CONFIG", "TBOT_CONFIG_PATH"} {
+		t.Setenv(name, "other")
+	}
+	t.Setenv("TBOT_DEBUG", "1")
+	cmd := (&Runtime{Dir: t.TempDir()}).Command(context.Background(), tunnel.AppInfo{})
+	debug := false
+	for _, kv := range cmd.Env {
+		if strings.HasSuffix(kv, "=other") {
+			t.Errorf("tbot would get %s", kv)
+		}
+		debug = debug || kv == "TBOT_DEBUG=1"
+	}
+	if !debug {
+		t.Error("the rest of the environment should reach tbot")
+	}
+}
+
+// tbot now has only the file to go by, and needs a port there.
+func TestPrepareWritesAPort(t *testing.T) {
+	dir := t.TempDir()
+	r := &Runtime{Dir: dir, Sidecar: &SidecarConfig{ProxyServer: "a.example.com", TokenName: "t", RegistrationSecret: "s"}}
+	if err := r.Prepare(context.Background(), tunnel.AppInfo{AppName: "anthropic", LocalPort: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(TbotYAMLPath(dir)); !strings.Contains(string(b), "a.example.com:443") {
+		t.Errorf("tbot.yaml:\n%s", b)
+	}
+}

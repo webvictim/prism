@@ -23,6 +23,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/webvictim/prism/internal/tshwrap"
@@ -183,7 +185,7 @@ func (r *Runtime) Prepare(_ context.Context, info tunnel.AppInfo) error {
 		StoragePath:        StorageDirPath(r.Dir),
 		Services:           services,
 		IdentityOutput:     IdentityDirPath(r.Dir),
-		ProxyServer:        r.Sidecar.ProxyServer,
+		ProxyServer:        withPort(r.Sidecar.ProxyServer),
 	})
 	if err := os.WriteFile(TbotYAMLPath(r.Dir), body, 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", TbotYAMLPath(r.Dir), err)
@@ -208,7 +210,33 @@ func (r *Runtime) Command(ctx context.Context, _ tunnel.AppInfo) *exec.Cmd {
 	if err != nil {
 		bin = "tbot"
 	}
-	return exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = commandEnv(os.Environ())
+	return cmd
+}
+
+// commandEnv is environ without the variables tbot puts ahead of its
+// config file: the cluster to join, the token to join with, or a whole
+// config. A shell's TELEPORT_PROXY for another cluster, which a daemon
+// inherits, had tbot take this cluster's token there.
+func commandEnv(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		switch name {
+		case "TELEPORT_PROXY", "TELEPORT_AUTH_SERVER", "TELEPORT_BOT_TOKEN", "TBOT_CONFIG", "TBOT_CONFIG_PATH":
+			return true
+		}
+		return false
+	})
+}
+
+// withPort is addr with the default port when it names none, as tbot
+// needs it. A sidecar keeps the address as it was typed.
+func withPort(addr string) string {
+	if addr == "" || strings.Contains(addr, ":") {
+		return addr
+	}
+	return addr + ":443"
 }
 
 // DiagHealth is the result of probing tbot's --diag-addr endpoints.

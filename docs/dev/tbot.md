@@ -87,7 +87,10 @@ Six details worth knowing about:
   as a complaint and must not count towards the verdict. Two tbots on
   prism's own config *is* a hard failure: same duplicate-renewal hazard
   as a cloned machine. The fix for both that and a leftover is `prism
-  up`, since the daemon stops leftovers itself (`stopOrphanedTbots`).
+  up`, since the daemon stops leftovers itself (`stopOrphanedTbots`). The
+  path has to be a whole argument, since a match gets stopped, so a
+  directory is saved as an absolute path. With no `pgrep` (a small Linux
+  image) both checks say they couldn't look, rather than finding none.
 - **`tbot version`** names the tbot the daemon will run (found the way
   the daemon finds it) and the cluster's version from the proxy's public
   `/webapi/find`. Below the cluster's `min_client_version` is a FAIL; a
@@ -285,10 +288,20 @@ soak run, 2026-11-22 — labelled every usage record (and every beam
 and recording link) with a cluster none of the traffic went
 to.
 
+**tbot's own environment is cleared of such overrides** (`commandEnv`,
+internal/tbot/tbot.go). tbot puts `TELEPORT_PROXY`,
+`TELEPORT_AUTH_SERVER`, `TELEPORT_BOT_TOKEN` and `TBOT_CONFIG` ahead of
+the file it is given, so a daemon started from a shell set for another
+cluster had tbot take this cluster's token there, while doctor, which
+reads the sidecar, saw nothing wrong. The file decides, so the address in
+it always has a port.
+
 So **moving clusters means `prism config set proxy <addr>` first**, then
 bootstrap or reset, or passing either of them `--proxy`. Both save the
 cluster they used, so the config always names the cluster the identity
-lives on. A machine configured for one cluster never follows
+lives on. Bootstrap on a directory set up for another cluster starts a
+new identity, keeping the names: the old join secret and `storage/` mean
+nothing there. A machine configured for one cluster never follows
 a stray `tsh login` elsewhere, and `prism tbot reset`'s plan prints a
 "this moves it from A to B" note when the target differs from the
 sidecar's, because that is a migration rather than a repair.
@@ -300,6 +313,13 @@ wrapped stderr and ANSI codes). A zero `Status` is `IsExpired() == true`
 but `LoggedIn() == false`, and callers need both: without `LoggedIn` a
 machine that never logged in gets told its login "expired at
 0001-01-01".
+
+**It doesn't wait for the cluster, though `tsh status` does**: with a live
+login tsh prints the profile, then connects for the cluster's alerts,
+which on a dead network lasts as long as the dial. So `StatusJSON` stops
+tsh once a live login has been printed, and gives up after 10s.
+(`--client`, which skips the connection, only came in tsh 18.7.) Without a
+live login tsh exits before connecting, and its exit is waited for.
 
 ### Machine binding (internal/machineid, internal/tbot/machine.go)
 

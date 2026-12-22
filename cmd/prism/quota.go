@@ -151,7 +151,7 @@ func readQuota(ctx context.Context, cfg *config.Config, d quotaDeps) (r quotaRea
 			r.Limits = appLimits(apps)
 		}
 	}
-	// `tsh status` only reads the local profile; it never logs in.
+	// StatusJSON only waits for the local profile, and never logs in.
 	st, err := d.status()
 	if err != nil {
 		return r, fmt.Errorf("tsh status: %w", err)

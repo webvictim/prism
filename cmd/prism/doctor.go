@@ -583,6 +583,7 @@ func checkTbotProcesses(r *report, dir string, s *state.State) {
 	}
 	procs, err := tbotProcesses()
 	if err != nil {
+		r.info("tbot process", "not checked: couldn't list processes ("+err.Error()+")")
 		return
 	}
 	wanted := tbot.TbotYAMLPath(dir)
@@ -816,8 +817,13 @@ func dialProxy(addr string) error {
 func tbotProcesses() (map[int]string, error) {
 	out, err := exec.Command("pgrep", "-x", "tbot").Output()
 	if err != nil {
-		// Exit 1 means nothing matched, which is not an error.
-		return nil, nil
+		// Exit 1 means nothing matched. Anything else, such as a Linux
+		// image with no pgrep, isn't "no tbots running".
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("pgrep: %w", err)
 	}
 	var pids []string
 	for field := range strings.FieldsSeq(string(out)) {

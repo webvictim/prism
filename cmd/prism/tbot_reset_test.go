@@ -219,6 +219,7 @@ func fakeTeleport(t *testing.T, tctlCases string) (root, log string) {
 	t.Setenv("PATH", bin)
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "cfg"))
+	t.Setenv("TELEPORT_PROXY", "") // a reset sets it for the daemon it starts
 	t.Cleanup(func() { tshwrap.SetProxy("") })
 	return root, log
 }

@@ -65,7 +65,8 @@ func (*tshOps) LogIn(ctx context.Context, openBrowser bool, onLink func(string))
 	return tshwrap.LoginUnattended(ctx, openBrowser, onLink)
 }
 
-// Login reads `tsh status`, which is local: it never asks the cluster.
+// Login reads `tsh status`, without waiting for the cluster; see
+// tshwrap.StatusJSON.
 func (*tshOps) Login() (time.Time, error) {
 	st, err := tshwrap.StatusJSON()
 	if err != nil {

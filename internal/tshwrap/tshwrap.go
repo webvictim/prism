@@ -190,10 +190,6 @@ var (
 // tsh the null device.
 func SetStdio(in io.Reader, out io.Writer) { streamIn, streamOut = in, out }
 
-func run(args ...string) ([]byte, error) {
-	return runCtx(context.Background(), args...)
-}
-
 func runCtx(ctx context.Context, args ...string) ([]byte, error) {
 	return runEnvCtx(ctx, nil, args...)
 }
@@ -326,9 +322,15 @@ func AppLoginQuiet(ctx context.Context, name string) error {
 	return err
 }
 
+// appLogoutTimeout bounds `tsh app logout`, which asks the cluster to end
+// the session: `prism down` runs two, and has to work offline.
+const appLogoutTimeout = 10 * time.Second
+
 // AppLogout drops cached app credentials. Best-effort.
 func AppLogout(name string) {
-	_, _ = run("app", "logout", name)
+	ctx, cancel := context.WithTimeout(context.Background(), appLogoutTimeout)
+	defer cancel()
+	_, _ = runCtx(ctx, "app", "logout", name)
 }
 
 // Status describes the current tsh session.
@@ -356,22 +358,66 @@ func (s *Status) IsExpired() bool {
 	return time.Now().After(s.ValidUntil)
 }
 
-// StatusJSON returns the active tsh profile.
+// statusTimeout bounds `tsh status`, which answers from local files.
+const statusTimeout = 10 * time.Second
+
+// StatusJSON returns the active tsh profile. It never logs in, and it
+// doesn't wait for the cluster: with a live login, `tsh status` prints the
+// profile and then connects to the cluster for its alerts, which on a dead
+// network takes as long as the dial does. Launches, the identity watcher
+// and `prism status --json` all wait on this, so it stops tsh once a live
+// login has been printed. Without one tsh exits by itself, before it
+// connects, and how it exits says which kind of "no login" it is.
 func StatusJSON() (*Status, error) {
-	out, err := run("status", "--format=json")
+	bin, err := tshBin()
 	if err != nil {
+		return nil, fmt.Errorf("tsh not found: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
+	cmd := exec.CommandContext(ctx, bin, proxyArgs([]string{"status", "--format=json"})...)
+	// On Windows a managed-updates tsh is a child of the one started here,
+	// and outlives it with its output still open.
+	cmd.WaitDelay = time.Second
+	HideWindow(cmd)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("tsh status: %w", err)
+	}
+	defer context.AfterFunc(ctx, func() { _ = stdout.Close() })()
+
+	var raw struct {
+		Active *Status `json:"active"`
+	}
+	parseErr := json.NewDecoder(stdout).Decode(&raw)
+	if parseErr == nil && raw.Active.LoggedIn() && !raw.Active.IsExpired() {
+		_ = cmd.Process.Kill()
+		go func() {
+			_ = cmd.Wait()
+			cancel()
+		}()
+		return raw.Active, nil
+	}
+	defer cancel()
+	_, _ = io.Copy(io.Discard, stdout)
+	err = cmd.Wait()
+	switch {
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("tsh status: no answer in %s", statusTimeout)
+	case err != nil:
+		err = fmt.Errorf("tsh status: %w (stderr: %s)", err, bytes.TrimSpace(stderr.Bytes()))
 		if noUsableLogin(err) {
 			return &Status{}, nil
 		}
 		return nil, err
-	}
-	var raw struct {
-		Active *Status `json:"active"`
-	}
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("parse tsh status: %w", err)
-	}
-	if raw.Active == nil {
+	case parseErr != nil:
+		return nil, fmt.Errorf("parse tsh status: %w", parseErr)
+	case raw.Active == nil:
 		return &Status{}, nil
 	}
 	return raw.Active, nil

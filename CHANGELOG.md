@@ -6,6 +6,35 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.2.2] — 2026-12-22
+
+**Sessions recorded in a beam no longer break when your Teleport login
+expires.** Since v1.1.0, every open session would start getting 502
+errors at that moment, with no mention of the login, until you logged in
+again or its beam ended.
+
+Upgrade with `brew upgrade prism` (or `prism-rc`). A service installed
+with `prism install` restarts into it by itself once idle; otherwise run
+`prism down && prism up`.
+
+### Changed
+
+- **You're warned up to an hour before your login expires** whenever a
+  beam is in use, with a desktop notification. Before, the warning came
+  only if a beam was also about to be replaced.
+
+### Fixed
+
+- **Open sessions carry on after your login expires.** prism itself
+  was closing their connections to the beam, which it didn't need to do.
+- **A session that loses its beam connection while you're logged out**,
+  after sleep or a change of network, now shows the login link instead
+  of a 502. Once you log in, it goes back to the same beam within
+  seconds. With `beam_mode preferred`, it carries on without the beam and
+  warns you, as it does whenever a beam isn't available.
+- **A beam connection that drops while you're logged in** no longer fails
+  requests straight away. They wait up to 20 seconds for it to reconnect.
+
 ## [v1.2.1] — 2026-12-22
 
 ### Changed
@@ -2164,6 +2193,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.2.2]: https://github.com/webvictim/prism/compare/v1.2.1...v1.2.2
 [v1.2.1]: https://github.com/webvictim/prism/compare/v1.2.0...v1.2.1
 [v1.2.0]: https://github.com/webvictim/prism/compare/v1.1.1...v1.2.0
 [v1.1.1]: https://github.com/webvictim/prism/compare/v1.1.0...v1.1.1

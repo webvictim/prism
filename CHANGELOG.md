@@ -6,7 +6,7 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
-## Unreleased
+## [v1.2.1] — 2026-12-22
 
 ### Changed
 
@@ -2164,6 +2164,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.2.1]: https://github.com/webvictim/prism/compare/v1.2.0...v1.2.1
 [v1.2.0]: https://github.com/webvictim/prism/compare/v1.1.1...v1.2.0
 [v1.1.1]: https://github.com/webvictim/prism/compare/v1.1.0...v1.1.1
 [v1.1.0]: https://github.com/webvictim/prism/compare/v1.0.0...v1.1.0

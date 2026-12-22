@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,14 @@ import (
 func TestClaudeUsesStatusline(t *testing.T) {
 	found := func(string) (string, error) { return "/opt/homebrew/bin/statusline", nil }
 	missing := func(string) (string, error) { return "", errors.New("not found") }
+	onlyAt := func(want string) func(string) (string, error) {
+		return func(p string) (string, error) {
+			if p != want {
+				return "", errors.New("not found")
+			}
+			return p, nil
+		}
+	}
 	for _, tc := range []struct {
 		settings string
 		look     func(string) (string, error)
@@ -26,7 +35,12 @@ func TestClaudeUsesStatusline(t *testing.T) {
 		{`{"statusLine":{"command":"/opt/homebrew/bin/statusline --flag"}}`, found, true},
 		{`{"statusLine":{"command":"statusline"}}`, missing, false},
 		{`{"statusLine":{"command":"~/bin/my-status.sh"}}`, found, false},
-		{`{"enabledPlugins":{"statusline@ryanclark":true}}`, missing, true},
+		{`{"enabledPlugins":{"statusline@ryanclark":true}}`, found, true},
+		// Enabled, by settings copied from another machine, say, but
+		// with nothing to draw it.
+		{`{"enabledPlugins":{"statusline@ryanclark":true}}`, missing, false},
+		{`{"enabledPlugins":{"statusline@ryanclark":true},"pluginConfigs":{"statusline@ryanclark":{"options":{"binary":"/opt/homebrew/bin/statusline"}}}}`, onlyAt("/opt/homebrew/bin/statusline"), true},
+		{`{"enabledPlugins":{"statusline@ryanclark":true},"pluginConfigs":{"statusline@ryanclark":{"options":{"binary":"/gone/statusline"}}}}`, onlyAt("statusline"), false},
 		{`{"enabledPlugins":{"statusline@ryanclark":false}}`, found, false},
 		{`{}`, found, false},
 		{`not json`, found, false},
@@ -70,7 +84,7 @@ func readSettings(t *testing.T, path string) map[string]any {
 
 func TestStatuslineAutoAddsSegmentsButNoSource(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
+	value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", false)
 	if err != nil || added != statuslineAdded {
 		t.Fatalf("first launch: %v %v", added, err)
 	}
@@ -92,7 +106,7 @@ func TestStatuslineAutoAddsSegmentsButNoSource(t *testing.T) {
 	}
 
 	before, _ := os.ReadFile(path)
-	if _, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism"); err != nil || added != statuslineUnchanged {
+	if _, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", false); err != nil || added != statuslineUnchanged {
 		t.Fatalf("second launch rewrote it: %v %v", added, err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -109,7 +123,7 @@ func TestStatuslineAutoConcurrentLaunches(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if _, _, err := applyStatuslineAuto(path, "/usr/bin/prism"); err != nil {
+				if _, _, err := applyStatuslineAuto(path, "/usr/bin/prism", false); err != nil {
 					t.Errorf("round %d: %v", round, err)
 				}
 			}()
@@ -134,7 +148,7 @@ func TestStatuslineAutoLeavesSourcesAndBadFilesAlone(t *testing.T) {
 	} {
 		path := filepath.Join(t.TempDir(), "settings.json")
 		os.WriteFile(path, []byte(body), 0o644)
-		value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
+		value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true)
 		if value != "" || added != statuslineUnchanged || err != nil {
 			t.Errorf("%s: %q %v %v", name, value, added, err)
 		}
@@ -144,17 +158,77 @@ func TestStatuslineAutoLeavesSourcesAndBadFilesAlone(t *testing.T) {
 	}
 }
 
-func TestWithStatuslineSource(t *testing.T) {
+// A global source from an earlier `prism setup statusline` is moved out of
+// the file, so other sessions get their claude.ai limits back.
+func TestStatuslineAutoMovesPrismsGlobalSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	body := `{"usage_source":{"command":["/x/prism","usage","--statusline"]},"five_hour_reset_threshold":50,"segments":["model"]}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	value, change, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", false)
+	if err != nil || change != statuslineMoved || !isPrismSourceValue(value) {
+		t.Fatalf("got %q %v %v", value, change, err)
+	}
+	s := readSettings(t, path)
+	if _, ok := s["usage_source"]; ok {
+		t.Error("the global usage_source is still there")
+	}
+	if s["five_hour_reset_threshold"] != 50.0 {
+		t.Errorf("another setting changed: %v", s)
+	}
+	if b, _ := os.ReadFile(path + ".bak"); string(b) != body {
+		t.Errorf("backup: %s", b)
+	}
+	if v, change, _ := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", false); change != statuslineUnchanged || v != value {
+		t.Errorf("second launch: %v %q", change, v)
+	}
+}
+
+// statuslineHome is a scratch home whose Claude Code runs statusline as
+// its plugin, with the binary on PATH. It returns Claude Code's settings
+// file and statusline's.
+func statuslineHome(t *testing.T) (claude, statusline string) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	claudeDir := filepath.Join(home, ".claude")
-	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
-	os.MkdirAll(claudeDir, 0o755)
-	os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"enabledPlugins":{"statusline@ryanclark":true}}`), 0o644)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	bin := filepath.Join(home, "bin")
+	claude = filepath.Join(home, ".claude", "settings.json")
+	statusline = filepath.Join(home, ".statusline", "settings.json")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Dir(claude))
+	t.Setenv("PATH", bin)
+	for _, d := range []string{bin, filepath.Dir(claude), filepath.Dir(statusline)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := "statusline"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claude, []byte(`{"enabledPlugins":{"statusline@ryanclark":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return claude, statusline
+}
+
+const prismSourceFromBefore = `{"command":["/old/prism","usage","--statusline"]}`
+
+func TestWithStatuslineSource(t *testing.T) {
+	claude, _ := statuslineHome(t)
 
 	env := withStatuslineSource(nil, []string{"A=1"}, io.Discard)
 	if len(env) != 2 || !strings.HasPrefix(env[1], statuslineSourceEnv+"=") {
 		t.Fatalf("on by default: %q", env)
+	}
+	// From a shell that ran an older prism's `prism env`.
+	inherited := []string{statuslineSourceEnv + "=" + prismSourceFromBefore, "A=1"}
+	if got := withStatuslineSource(nil, inherited, io.Discard); !slices.Equal(got, []string{"A=1", env[1]}) {
+		t.Errorf("prism's own inherited value wasn't replaced: %q", got)
 	}
 
 	off := false
@@ -166,9 +240,67 @@ func TestWithStatuslineSource(t *testing.T) {
 		t.Errorf("the user's own value must win: %q", env)
 	}
 
-	os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"statusLine":{"command":"ccstatusline"}}`), 0o644)
+	os.WriteFile(claude, []byte(`{"statusLine":{"command":"ccstatusline"}}`), 0o644)
 	if env := withStatuslineSource(nil, []string{"A=1"}, io.Discard); len(env) != 1 {
 		t.Errorf("another status line: %q", env)
+	}
+}
+
+// Taking the global source away changes sessions prism didn't start, so
+// it happens only when someone is there to be told, and never after
+// --all-sessions.
+func TestStatuslineGlobalSourceMovesOnlyWhenSaid(t *testing.T) {
+	_, path := statuslineHome(t)
+	self := filepath.Join(filepath.Dir(path), "prism")
+	if err := os.WriteFile(self, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]any{"usage_source": prismUsageSource(self), "segments": []any{"model"}})
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	global := func() bool { _, ok := readSettings(t, path)["usage_source"]; return ok }
+
+	if v := statuslineSource(nil, nil); v != "" || !global() {
+		t.Errorf("with nobody to tell: value %q, global %v", v, global())
+	}
+	var notes strings.Builder
+	if v := statuslineSource(&config.Config{StatuslineAllSessions: true}, &notes); v != "" || !global() || notes.Len() > 0 {
+		t.Errorf("--all-sessions: value %q, global %v, notes %q", v, global(), notes.String())
+	}
+	if v := statuslineSource(nil, &notes); v == "" || global() {
+		t.Errorf("not moved: value %q, global %v", v, global())
+	}
+	if n := notes.String(); strings.Count(n, "\n") != 1 || !strings.Contains(n, "--all-sessions") {
+		t.Errorf("the note should be one line naming the way back: %q", n)
+	}
+}
+
+func TestStatuslineExport(t *testing.T) {
+	claude, _ := statuslineHome(t)
+	line := statuslineExport(nil, nil, io.Discard)
+	// The test binary isn't called prism, so isPrismSourceValue won't do.
+	if !strings.HasPrefix(line, "export "+statuslineSourceEnv+"='{") || !strings.Contains(line, `"--statusline"`) || !strings.HasSuffix(line, "}'\n") {
+		t.Fatalf("export line: %q", line)
+	}
+	if got := statuslineExport(nil, []string{statuslineSourceEnv + `={"command":["mine"]}`}, io.Discard); got != "" {
+		t.Errorf("the user's own value must win: %q", got)
+	}
+
+	// Without statusline there is nothing to say, except to a shell still
+	// holding what an earlier `prism env` exported.
+	os.WriteFile(claude, []byte(`{}`), 0o644)
+	if got := statuslineExport(nil, nil, io.Discard); got != "" {
+		t.Errorf("no statusline: %q", got)
+	}
+	if got := statuslineExport(nil, []string{statuslineSourceEnv + "=" + prismSourceFromBefore}, io.Discard); got != "unset "+statuslineSourceEnv+"\n" {
+		t.Errorf("a leftover value: %q", got)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	if got := shellQuote(`/Users/o'neil/prism $x`); got != `'/Users/o'\''neil/prism $x'` {
+		t.Error(got)
 	}
 }
 
@@ -195,6 +327,22 @@ func TestSetupStatuslineRemoveSticks(t *testing.T) {
 	if c, _ := config.Load(); c.StatuslineAuto != nil {
 		t.Fatalf("setup must restore the default: %v", *c.StatuslineAuto)
 	}
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{{[]string{"--all-sessions"}, true}, {nil, false}, {[]string{"--all-sessions"}, true}, {[]string{"--remove"}, false}} {
+		if err := setupStatusline(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if c, _ := config.Load(); c.StatuslineAllSessions != tc.want {
+			t.Errorf("setup statusline %v: all sessions %v", tc.args, c.StatuslineAllSessions)
+		}
+		// This test binary isn't called prism, so the next round would
+		// take the source it wrote for someone else's.
+		if err := os.RemoveAll(filepath.Join(home, ".statusline")); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // A file `prism setup statusline` wrote is kept current: one written
@@ -207,7 +355,7 @@ func TestStatuslineAutoKeepsPrismsOwnInstallCurrent(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if value, _, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism"); value != "" || err != nil {
+	if value, _, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true); value != "" || err != nil {
 		t.Fatalf("%q %v", value, err)
 	}
 	s := readSettings(t, path)
@@ -219,7 +367,7 @@ func TestStatuslineAutoKeepsPrismsOwnInstallCurrent(t *testing.T) {
 		t.Fatal("prism's source was lost")
 	}
 	before, _ := os.ReadFile(path)
-	applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
+	applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true)
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatal("a second launch changed the file")
 	}
@@ -235,7 +383,7 @@ func TestStatuslineAutoRepairsAMissingPrism(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	value, change, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism")
+	value, change, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true)
 	if value != "" || change != statuslineRepaired || err != nil {
 		t.Fatalf("got %q %v %v", value, change, err)
 	}
@@ -248,7 +396,7 @@ func TestStatuslineAutoRepairsAMissingPrism(t *testing.T) {
 	if segs, _ := s["segments"].([]any); len(segs) != 1 {
 		t.Errorf("segments changed: %v", segs)
 	}
-	if _, change, _ := applyStatuslineAuto(path, "/opt/homebrew/bin/prism"); change != statuslineUnchanged {
+	if _, change, _ := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true); change != statuslineUnchanged {
 		t.Errorf("second launch: %v", change)
 	}
 }

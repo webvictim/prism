@@ -57,7 +57,7 @@ Usage:
                                   # add "via prism" models to OpenCode's config
   prism setup pi [--overwrite] [--anthropic-model <m>] [--openai-model <m>]
                                   # configure Pi's models without launching it
-  prism setup statusline [--remove]
+  prism setup statusline [--all-sessions] [--remove]
                                   # show the tenant's token quota in statusline
   prism up [--proxy <addr>] [--port <n>] [--tsh]
   prism down

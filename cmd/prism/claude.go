@@ -129,7 +129,7 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 		env = withClaudeHeader(env, egress.BeamHeader, beamOverride)
 		// The tenant's quota in statusline, for this session only; see
 		// statusline_auto.go. Notes are for a person, as above.
-		notes := io.Discard
+		var notes io.Writer
 		if isTerminal(os.Stderr) {
 			notes = os.Stderr
 		}
@@ -355,10 +355,16 @@ func withClaudeHeader(env []string, name, value string) []string {
 }
 
 func hasEnv(environ []string, key string) bool {
+	_, ok := lookupEnv(environ, key)
+	return ok
+}
+
+// lookupEnv is os.LookupEnv on an environment list.
+func lookupEnv(environ []string, key string) (string, bool) {
 	for _, kv := range environ {
-		if strings.HasPrefix(kv, key+"=") {
-			return true
+		if v, ok := strings.CutPrefix(kv, key+"="); ok {
+			return v, true
 		}
 	}
-	return false
+	return "", false
 }

@@ -12,7 +12,7 @@ func TestSetupStatuslineAddsAndRemoves(t *testing.T) {
 	_ = json.Unmarshal([]byte(`{"five_hour_reset_threshold":70,
 	  "segments":["context_percentage",{"type":"git_branch","dirty":true},"divider","five_hour"]}`), &settings)
 
-	if err := addStatuslineSettings(settings, "/opt/homebrew/bin/prism"); err != nil {
+	if err := addStatuslineSettings(settings, "/opt/homebrew/bin/prism", true); err != nil {
 		t.Fatal(err)
 	}
 	if !isPrismUsageSource(settings["usage_source"]) {
@@ -26,7 +26,7 @@ func TestSetupStatuslineAddsAndRemoves(t *testing.T) {
 		t.Error("an unrelated key was lost")
 	}
 	// Again: nothing is added twice.
-	_ = addStatuslineSettings(settings, "/opt/homebrew/opt/prism/bin/prism")
+	_ = addStatuslineSettings(settings, "/opt/homebrew/opt/prism/bin/prism", true)
 	if n := len(settings["segments"].([]any)); n != 9 {
 		t.Fatalf("re-running added segments: %d", n)
 	}
@@ -45,9 +45,27 @@ func TestSetupStatuslineAddsAndRemoves(t *testing.T) {
 	}
 }
 
+// Without --all-sessions the setup leaves every other session's claude.ai
+// limits alone, and undoes an earlier prism's global source.
+func TestSetupStatuslineTakesItsGlobalSourceOut(t *testing.T) {
+	settings := map[string]any{"segments": []any{"model"}}
+	if err := addStatuslineSettings(settings, "/x/prism", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := addStatuslineSettings(settings, "/x/prism", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := settings["usage_source"]; ok {
+		t.Error("prism's global usage_source is still there")
+	}
+	if segs := settings["segments"].([]any); !slices.ContainsFunc(segs, isPrismSegment) {
+		t.Errorf("prism's segments went with it: %v", segs)
+	}
+}
+
 func TestSetupStatuslineKeepsTheDefaultLayout(t *testing.T) {
 	settings := map[string]any{}
-	_ = addStatuslineSettings(settings, "/usr/local/bin/prism")
+	_ = addStatuslineSettings(settings, "/usr/local/bin/prism", false)
 	segs := settings["segments"].([]any)
 	if !slices.Equal(segs[:len(statuslineDefaultSegments)], statuslineDefaultSegments) {
 		t.Errorf("an absent segments list lost statusline's defaults: %v", segs)
@@ -59,7 +77,7 @@ func TestSetupStatuslineKeepsTheDefaultLayout(t *testing.T) {
 
 func TestSetupStatuslineLeavesAnotherSourceAlone(t *testing.T) {
 	settings := map[string]any{"usage_source": map[string]any{"command": []any{"python3", "/x/usage-file.py"}}}
-	err := addStatuslineSettings(settings, "/usr/local/bin/prism")
+	err := addStatuslineSettings(settings, "/usr/local/bin/prism", false)
 	if err == nil || !strings.Contains(err.Error(), "different usage_source") {
 		t.Fatalf("got %v", err)
 	}

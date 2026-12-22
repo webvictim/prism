@@ -59,15 +59,15 @@ func cmdUp(args []string) error {
 	existing, _ := state.Load()
 	if existing != nil && isServiceManaged() && serviceIsActive() {
 		fmt.Fprintln(os.Stderr, "prism: already running (service-managed); reprinting env")
-		return printEnv(envOut())
+		return printUpEnv()
 	}
 	if existing != nil && existing.DaemonPID != 0 && daemonAlive(existing.DaemonPID) {
 		fmt.Fprintln(os.Stderr, "prism: already running; reprinting env (use `prism down` first to restart)")
-		return printEnv(envOut())
+		return printUpEnv()
 	}
 	if existing != nil && portResponds(existing.LocalPort) {
 		fmt.Fprintln(os.Stderr, "prism: already running (router port responding); reprinting env")
-		return printEnv(envOut())
+		return printUpEnv()
 	}
 
 	// Migrate from legacy beam-based state if present.
@@ -203,7 +203,7 @@ func cmdUp(args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "prism: up. Daemon PID %d, router on 127.0.0.1:%d\n", s.DaemonPID, localPort)
 	}
-	return printEnv(envOut())
+	return printUpEnv()
 }
 
 func resolveIdentitySource(forceTsh bool, existing *state.State) (string, string, error) {

@@ -24,6 +24,12 @@ import (
 // as long as the cluster allows. Beams belong to a person, so recording
 // sessions in Beams needs the user's own login even when tbot carries the
 // tunnels; this is the one command to remember when prism says so.
+//
+// It renews a login that is still valid, as the warning before an expiry
+// (beam's warnLoginExpiry) tells the user to: a plain `tsh login` only
+// prints the status of one, and leaves its expiry alone. Arguments for tsh
+// are left to mean what they mean to tsh: a role request, say, works on
+// the login there is.
 func cmdLogin(args []string) error {
 	// Arguments that aren't flags go to `tsh login`, a bare `help` included.
 	if wantsHelp(args) {
@@ -34,7 +40,11 @@ func cmdLogin(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := tshLogin(*ttl, fs.Args()); err != nil {
+	extra := fs.Args()
+	if len(extra) == 0 {
+		extra = []string{"--force"}
+	}
+	if err := tshLogin(*ttl, extra); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "prism: Teleport login %s; beams can be started until then.\n", describeLogin())

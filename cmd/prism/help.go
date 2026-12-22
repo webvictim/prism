@@ -16,6 +16,9 @@ var commandHelp = map[string]string{
 
 Runs ` + "`tsh login`" + ` to prism's cluster, asking for 30 hours; your roles may
 cap it (Teleport shortens a longer request rather than refusing it).
+A login that is still valid is renewed, so you can run this before it
+expires. Anything after ` + "`--`" + ` goes to ` + "`tsh login`" + ` as it is; add --force
+there yourself to renew as well.
 Beams belong to a person, so recording sessions in Beams needs this login
 even when tbot carries prism's tunnels.`,
 

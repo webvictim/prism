@@ -56,6 +56,9 @@ type gatewayConfig struct {
 	unavailable bool
 	// loginExpired makes tsh status report the login as expired.
 	loginExpired bool
+	// loginUntil is when the login expires; zero is 12 hours from now. As
+	// with a real tsh, `tsh login` changes a live login only with --force.
+	loginUntil time.Time
 	// loggedOutOf are clusters (host:port) with no login at all, for a
 	// tsh aimed at them with --proxy.
 	loggedOutOf []string
@@ -434,6 +437,9 @@ func (g *fakeGateway) serveTsh(w http.ResponseWriter, r *http.Request) {
 		// A login is live afterwards, as a real one is once the user
 		// finishes it: the daemon starts no tunnel without one.
 		proxy := cmp.Or(proxyOf(in.Args), fakeProxy)
+		if g.cfg.loginExpired || slices.Contains(g.cfg.loggedOutOf, proxy) || slices.Contains(in.Args, "--force") {
+			g.cfg.loginUntil = time.Now().Add(30 * time.Hour)
+		}
 		g.cfg.loggedOutOf = slices.DeleteFunc(slices.Clone(g.cfg.loggedOutOf), func(p string) bool { return p == proxy })
 		g.cfg.loginExpired = false
 	}
@@ -452,11 +458,15 @@ func (g gatewayConfig) tsh(args []string) tshReply {
 	case has(cmd, "status") && slices.Contains(g.loggedOutOf, proxyOf(args)):
 		return tshReply{Stderr: "ERROR: Not logged in.\n", Exit: 1}
 	case has(cmd, "status"):
+		until := g.loginUntil
+		if until.IsZero() {
+			until = time.Now().Add(12 * time.Hour)
+		}
 		b, _ := json.Marshal(map[string]any{"active": map[string]any{
 			"profile_url": "https://" + cmp.Or(proxyOf(args), fakeProxy),
 			"username":    "alice@example.com",
 			"cluster":     "fake",
-			"valid_until": time.Now().Add(12 * time.Hour).UTC().Format(time.RFC3339),
+			"valid_until": until.UTC().Format(time.RFC3339),
 		}})
 		return tshReply{Stdout: string(b)}
 	case has(cmd, "login") && slices.Contains(args, "--browser=none"):

@@ -8,7 +8,8 @@ There is no linter wired up beyond `go vet`. CI
 (`.github/workflows/ci.yml`) runs on every pull request and every push to
 `main`: gofmt, vet for linux/darwin/windows, a build of
 every release target, `go test -race ./...` on Linux, `go test ./...` on
-macOS, and the release tooling's tests (`tools/unwrap_md_test.py`,
+macOS (an Intel runner: GitHub's Apple silicon ones are often short of
+capacity, and a job that never gets one is marked failed), and the release tooling's tests (`tools/unwrap_md_test.py`,
 `tools/release_pr_comments_test.py`). `pi-compat.yml` runs nightly (and
 on pull requests touching prism's Pi code): it builds prism, fetches Pi's
 live catalog with the latest Pi and 1.7.0, runs `prism setup pi` in a

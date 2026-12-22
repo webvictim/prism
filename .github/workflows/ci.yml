@@ -60,7 +60,11 @@ jobs:
           python3 tools/release_pr_comments_test.py
 
   macos:
-    runs-on: macos-latest
+    # Intel, because the Apple silicon runners (macos-latest) are short of
+    # capacity: in December 2026 about one job in five waited 15 minutes,
+    # never got a runner and was marked failed. The linux job still vets
+    # and builds darwin/arm64.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

@@ -218,7 +218,7 @@ those requests with `[!]` in `prism logs` and lists them in `prism usage`.
 | `prism models` | Models the cluster serves |
 | `prism usage` | Token usage and quota |
 | `prism breaker [reset]` | The circuit breaker that guards the quota |
-| `prism login` | `tsh login` to prism's cluster |
+| `prism login` | `tsh login` to prism's cluster, for up to 30 hours; renews a login that's still valid |
 | `prism setup beams\|opencode\|pi\|skill\|statusline` | Configure prism or a tool |
 | `prism beam status\|link\|end\|test\|start` | Beam recording |
 | `prism move <cluster>` | Move this machine to another cluster |

@@ -219,7 +219,12 @@ running the agent in the beam (only the inference needs to be there).
 - **Warnings**: one desktop notification (`notify.go`: osascript /
   notify-send; none in a VM) per outage, and one per login while a beam is
   in use, within an hour of the login's expiry or of a beam's replacement
-  after it (`warnLoginExpiry`).
+  after it (`warnLoginExpiry`). It says to run `prism login`, which has to
+  renew a login that is still valid: `tsh login` alone only prints the
+  status of one (`onLogin` in `tool/tsh/common/tsh.go`), so v1.2.2's
+  warning led nowhere. So `cmdLogin` passes `--force`, which every tsh new
+  enough for Beams has. Nothing else forces: every other login runs only
+  when there is none.
 - **A running beam outlives the login that started it.** Its forward is
   one open SSH connection, which [carries on past its
   certificate](testing.md#live-tests), so nothing stops it at the expiry:

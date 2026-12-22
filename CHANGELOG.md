@@ -6,6 +6,24 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.2.3] — 2026-12-22
+
+Upgrade with `brew upgrade prism` (or `prism-rc`). A service installed
+with `prism install` restarts into it by itself once idle; otherwise run
+`prism down && prism up`.
+
+### Fixed
+
+- **`prism login` renews a login that hasn't expired yet.** v1.2.2 warns
+  you up to an hour before your Teleport login expires and says to run
+  `prism login`, but that left the expiry as it was, because `tsh login`
+  does nothing while a login is still valid. It now always logs you in
+  again, for up to 30 hours if your roles allow it. A script that runs
+  `prism login` will open a browser login every time.
+
+  Arguments for tsh still work on the login you have: add `--force` to
+  renew it as well, as in `prism login -- --force --request-roles=editor`.
+
 ## [v1.2.2] — 2026-12-22
 
 **Sessions recorded in a beam no longer break when your Teleport login
@@ -2193,6 +2211,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.2.3]: https://github.com/webvictim/prism/compare/v1.2.2...v1.2.3
 [v1.2.2]: https://github.com/webvictim/prism/compare/v1.2.1...v1.2.2
 [v1.2.1]: https://github.com/webvictim/prism/compare/v1.2.0...v1.2.1
 [v1.2.0]: https://github.com/webvictim/prism/compare/v1.1.1...v1.2.0

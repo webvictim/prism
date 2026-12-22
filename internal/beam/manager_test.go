@@ -158,6 +158,19 @@ type fakeConn struct {
 	uuid   string
 	mu     sync.Mutex
 	closed int
+	down   bool
+}
+
+func (f *fakeConn) Up() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.down
+}
+
+func (f *fakeConn) setDown(down bool) {
+	f.mu.Lock()
+	f.down = down
+	f.mu.Unlock()
 }
 
 func (f *fakeConn) Close() {
@@ -860,6 +873,46 @@ func TestLoginExpiryWarnedOnceAcrossBeams(t *testing.T) {
 			n := r.notes.all()
 			if len(n) != 1 || !strings.Contains(n[0], "prism login") {
 				t.Fatalf("notifications = %q, want exactly one warning naming the fix", n)
+			}
+		})
+	}
+}
+
+// A login about to expire is worth a warning whenever a beam is in use,
+// however long that beam has left: new sessions stop at the expiry. An
+// idle one isn't.
+func TestLoginExpiryWarnedLongBeforeReplacement(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		left  time.Duration
+		idle  bool
+		warns int
+	}{
+		{"within the hour", 50 * time.Minute, false, 1},
+		{"hours away", 3 * time.Hour, false, 0},
+		{"nobody working", 50 * time.Minute, true, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRig(t, config.BeamRequired, nil)
+			r.acquire(t, claude(t, "s1", "/repo/a"))
+			if tt.idle {
+				r.clock.advance(idleAtRotation)
+			}
+			r.cluster.setLogin(r.clock.now().Add(tt.left))
+			for range 3 {
+				r.clock.advance(verifyEvery)
+				last := r.clock.now().Add(-verifyEvery)
+				r.m.step(t.Context(), &last)
+				if !tt.idle {
+					r.carried("claude:s1")
+				}
+			}
+			n := r.notes.all()
+			if len(n) != tt.warns {
+				t.Fatalf("notifications = %q, want %d", n, tt.warns)
+			}
+			if tt.warns > 0 && !strings.Contains(n[0], "prism login") {
+				t.Errorf("the warning doesn't name the fix: %q", n[0])
 			}
 		})
 	}

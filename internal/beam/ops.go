@@ -131,7 +131,7 @@ func (o *tshOps) Connect(ctx context.Context, f Forward) (Connection, error) {
 		_ = svc.Serve(runCtx)
 		close(done)
 	}()
-	c := &tunnelConn{cancel: cancel, done: done}
+	c := &tunnelConn{svc: svc, cancel: cancel, done: done}
 	for _, target := range []struct {
 		host string
 		port int
@@ -145,10 +145,13 @@ func (o *tshOps) Connect(ctx context.Context, f Forward) (Connection, error) {
 }
 
 type tunnelConn struct {
+	svc    *tunnel.Service
 	cancel context.CancelFunc
 	done   chan struct{}
 	once   sync.Once
 }
+
+func (c *tunnelConn) Up() bool { return c.svc.Listening() }
 
 func (c *tunnelConn) Close() {
 	c.once.Do(func() {

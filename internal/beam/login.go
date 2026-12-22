@@ -66,14 +66,60 @@ func RefusalMessage(cause error) string {
 	if errors.Is(cause, tshwrap.ErrNoLogin) {
 		var need *LoginNeeded
 		if errors.As(cause, &need) && need.Link != "" {
-			return "prism: request not sent. " + why + ", and starting a beam needs your own Teleport login, which has expired. " +
+			return "prism: request not sent. " + why + ", and connecting to a beam needs your own Teleport login, which has expired. " +
 				"Log in by opening " + need.Link + " within " + tshwrap.SSOLinkLife + " (or run `prism login` in a terminal), then retry; once it has expired, a retry brings a new one."
 		}
-		return "prism: request not sent. " + why + ", and starting a beam needs your own Teleport login, which has expired. " +
+		return "prism: request not sent. " + why + ", and connecting to a beam needs your own Teleport login, which has expired. " +
 			"Run `prism login` in a terminal, then retry."
 	}
 	return "prism: request not sent. " + why + ", and none could be started: " + cause.Error() +
 		". Retry in a moment; `prism doctor` explains if it persists."
+}
+
+// forwardWait bounds how long a request waits for its beam's forward to
+// reconnect while there is a login to reconnect with.
+const forwardWait = 20 * time.Second
+
+// awaitForward makes sure s's forward is up before a request is sent down
+// it. A forward outlives the login that opened it, but one that drops
+// (sleep, a change of network) needs a login to reconnect. With one, the
+// request waits for that, up to forwardWait, and is then sent whatever
+// happened. Without one it can only fail, so the error is the missing
+// login: a refusal carrying the login link tells the user what to do,
+// where a connection error looks like the gateway being down.
+func (m *Manager) awaitForward(ctx context.Context, s *session, mode string) error {
+	if !s.conn.Up() {
+		var err error
+		if m.cfg.AutoLogin() {
+			err = m.ensureLogin(ctx)
+		} else if _, err = m.login(); err != nil && mode != config.BeamPreferred {
+			err = m.loginLink(ctx)
+		}
+		if err != nil {
+			m.mu.Lock()
+			s.cutOff = true
+			m.mu.Unlock()
+			return err
+		}
+		deadline := time.NewTimer(forwardWait)
+		defer deadline.Stop()
+		for !s.conn.Up() {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-deadline.C:
+				return nil
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s.cutOff {
+		// The outage this beam's requests met is over; the next one is news.
+		s.cutOff, m.outage, m.lastErr = false, false, ""
+	}
+	return nil
 }
 
 // autoLoginEvery bounds how often the daemon runs a login on its own.

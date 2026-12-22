@@ -44,8 +44,10 @@ prism move <central tenant> --dry-run
 ## What's different afterwards
 
 - **Your own login, not tbot.** Nobody can create a bot on the central
-  tenant. Logins there last at most 8 hours. When yours runs out, prism
-  pauses inference and your agent shows a link that logs you in again.
+  tenant. Logins there last at most 8 hours. When yours runs out, sessions
+  that already have a beam carry on, and new ones are paused: your agent
+  shows a link that logs you in again. prism notifies you up to an hour
+  before.
   From a terminal, `prism login` does the same, and `prism claude` (and
   the other launchers) log you in before the agent starts.
 - **Every session is recorded in Beams**, one beam per agent session,

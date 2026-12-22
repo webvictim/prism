@@ -61,7 +61,14 @@ type Service struct {
 	loginBack chan struct{}
 	// loginNeeded is set while the supervisor waits for one (LoginNeeded).
 	loginNeeded atomic.Bool
+	// listening is set while the subprocess runs and its port answers.
+	listening atomic.Bool
 }
+
+// Listening reports whether the subprocess is running and has opened its
+// port. It is false before the first start, and from an exit until the
+// restart is up.
+func (s *Service) Listening() bool { return s.listening.Load() }
 
 // loginExpired is the identity watcher's expiry. The tunnel is stopped,
 // not left running: a `tsh proxy app` past its login starts an SSO login
@@ -287,6 +294,7 @@ func (s *Service) superviseSubprocess(ctx context.Context) {
 		}()
 		if waitPortListening(ctx, s.cfg.LocalPort, 60*time.Second, exited) {
 			s.cfg.Logger.Printf("tunnel: 127.0.0.1:%d up", s.cfg.LocalPort)
+			s.listening.Store(true)
 			backoff = minBackoff
 		} else {
 			select {
@@ -300,6 +308,7 @@ func (s *Service) superviseSubprocess(ctx context.Context) {
 		}
 
 		<-exited
+		s.listening.Store(false)
 		s.mu.Lock()
 		s.proc = nil
 		s.mu.Unlock()

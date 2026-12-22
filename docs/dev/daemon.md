@@ -61,7 +61,9 @@ once from a restart. So:
   by the identity watcher's recovery, or every 5s by itself).
 - The identity watcher's expiry kills the subprocess rather than
   leaving it to the next request, and it polls again just past the
-  login's `valid_until` (`nextPoll`), not a whole 30s later.
+  login's `valid_until` (`nextPoll`), not a whole 30s later. Beams'
+  forwards run under the same supervisor and aren't watched: they can't
+  open a login, and [keep working](beams.md#beam-egress-recording-sessions-in-beams).
 - Its recovery kills nothing (`loginRestored`): with nothing running
   through an expiry, a tunnel running by then was started after the
   login came back and may carry a request. A recovery restart cut off a

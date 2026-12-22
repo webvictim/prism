@@ -217,10 +217,25 @@ running the agent in the beam (only the inference needs to be there).
   Whatever a new beam replaces in its lane is ended (`activate`), so two
   starts racing for one lane never leave a beam running unused.
 - **Warnings**: one desktop notification (`notify.go`: osascript /
-  notify-send; none in a VM) per outage, and one per login expiry when it
-  lands before a busy beam's replacement.
-- The forward runs under the ordinary `tunnel.Service` supervisor (backoff,
-  tsh identity watcher). `--no-relogin` keeps a lapsed login from opening
+  notify-send; none in a VM) per outage, and one per login while a beam is
+  in use, within an hour of the login's expiry or of a beam's replacement
+  after it (`warnLoginExpiry`).
+- **A running beam outlives the login that started it.** Its forward is
+  one open SSH connection, which [carries on past its
+  certificate](testing.md#live-tests), so nothing stops it at the expiry:
+  the beam runtime doesn't watch the identity (`WatchTshIdentity` false),
+  unlike `tsh proxy app`, which would open a browser. v1.1.0 to v1.2.1
+  stopped it too, and every open session got 502s until the user happened
+  to log in. What does need a login is starting a beam and reconnecting a
+  dropped forward (sleep, a change of network). `awaitForward` covers the
+  second: `Acquire` checks the forward is up (`Connection.Up`), and if it
+  isn't, waits up to `forwardWait` with a login, or refuses with the login
+  link without one (`preferred` goes to the tunnels). Logging in brings the
+  same beam back: `Prepare` waits out a logout, however long, checking
+  every `loginPoll`. The manual beam in off mode refuses the same way,
+  since its owner asked for everything to be recorded.
+- The forward runs under the ordinary `tunnel.Service` supervisor, for its
+  backoff. `--no-relogin` keeps a lapsed login from opening
   a browser from the daemon, and every beam call goes through
   `tshwrap.requireLogin` for the same reason. `Prepare` waits for the new
   beam's node to appear in `tsh ls --search=<uuid>`: right after `tsh beams

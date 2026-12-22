@@ -53,8 +53,9 @@ const (
 	retryFailedStart = 30 * time.Second
 	// loginCacheFor bounds how stale a login check may be.
 	loginCacheFor = 5 * time.Second
-	// warnLoginWithin is how close the moment a beam needs replacing must
-	// be, with the login expiring first, before prism warns about it.
+	// warnLoginWithin is how close the login's expiry must be, or the
+	// moment a beam needs replacing if the login expires first, before
+	// prism warns about it.
 	warnLoginWithin = time.Hour
 	// MaxBeams is how many beams prism keeps running at once by default:
 	// about what a Beams tenant allows a user. Config beam_max overrides.
@@ -84,6 +85,9 @@ type Ops interface {
 
 // Connection is an open set of forwards.
 type Connection interface {
+	// Up reports whether the forwards are open. They reconnect by
+	// themselves after dropping, given a login.
+	Up() bool
 	// Close tears the forwards down and waits for them to exit.
 	Close()
 }
@@ -228,6 +232,10 @@ type session struct {
 	// was activated), and lastServed the count it was seen at.
 	lastActive time.Time
 	lastServed int64
+	// cutOff is set once a request has been turned away because the
+	// forward was down with no login to reconnect it (awaitForward).
+	// Guarded by the Manager's mu.
+	cutOff bool
 }
 
 // requests is the beam's total across every daemon that used it.
@@ -584,7 +592,8 @@ func (m *Manager) laneForLocked(k requestKey, mode string) *session {
 }
 
 // Acquire implements egress.Provider: it is asked which beam a request
-// goes through. A session whose beam is running gets it at once. One
+// goes through. A session whose beam is running gets it at once, unless
+// the beam's forward has dropped (awaitForward). One
 // without a beam has one started, the request held until it is ready;
 // every request of that session arriving meanwhile waits on the same
 // start. When MaxBeams are running, a session joins a beam of its own
@@ -596,6 +605,12 @@ func (m *Manager) Acquire(req *http.Request) (*egress.Target, error) {
 	mode := m.modeFor(req.Header)
 	k := keyOf(req.Header, req.URL.Path)
 	if s := m.laneFor(k, mode); s != nil {
+		if err := m.awaitForward(ctx, s, mode); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return m.unavailable(mode, err)
+		}
 		return s.target, nil
 	}
 	if mode == config.BeamOff {
@@ -953,9 +968,11 @@ func (m *Manager) leftToOwner(s *session) bool {
 	return s.rec.Key == ManualLane && m.cfg.Mode() == config.BeamOff
 }
 
-// warnLoginExpiry tells the user, once per login, when it runs out before
-// a beam in use has to be replaced — while there is still time to log in
-// and keep recording without a pause.
+// warnLoginExpiry tells the user, once per login, when it is about to
+// expire, or when a beam has to be replaced without one, while a beam is in
+// use and there is still time to log in and keep recording without a
+// pause. The beams running then carry on past the expiry, but a new
+// session can't start one, and one whose forward drops can't reconnect.
 func (m *Manager) warnLoginExpiry() {
 	if m.cfg.AutoLogin() {
 		return
@@ -978,10 +995,9 @@ func (m *Manager) warnLoginExpiry() {
 	}
 	until, err := m.login()
 	replaceAt := first.rec.Expires.Add(-m.cfg.RotateBefore)
-	if err == nil && !until.Before(replaceAt) {
-		return
-	}
-	if replaceAt.Sub(now) > warnLoginWithin {
+	expiring := err == nil && until.Sub(now) <= warnLoginWithin
+	replacing := (err != nil || until.Before(replaceAt)) && replaceAt.Sub(now) <= warnLoginWithin
+	if !expiring && !replacing {
 		return
 	}
 	m.mu.Lock()
@@ -991,8 +1007,8 @@ func (m *Manager) warnLoginExpiry() {
 	}
 	m.warned, m.warnedUntil = true, until
 	m.mu.Unlock()
-	msg := fmt.Sprintf("Your Teleport login expires at %s, before beam %s has to be replaced at %s. Run `prism login` to keep recording without a pause.",
-		until.Local().Format("15:04"), first.rec.Alias, replaceAt.Local().Format("15:04"))
+	msg := fmt.Sprintf("Your Teleport login expires at %s. Run `prism login` before then to keep recording in Beams without a pause.",
+		until.Local().Format("15:04"))
 	if err != nil {
 		msg = fmt.Sprintf("Your Teleport login has expired, and beam %s has to be replaced at %s. Run `prism login` to keep recording without a pause.",
 			first.rec.Alias, replaceAt.Local().Format("15:04"))

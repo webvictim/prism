@@ -1897,3 +1897,12 @@ func TestLoginForRequest(t *testing.T) {
 		t.Fatalf("auto_login ran %d browser and %d link logins, want 1 and 0", a.cluster.autoLogins, a.cluster.linkLogins)
 	}
 }
+
+// The workspace arrives percent-encoded, and is recorded as the path it is.
+func TestWorkspaceIsDecoded(t *testing.T) {
+	h := http.Header{}
+	h.Set(egress.WorkspaceHeader, egress.EncodeWorkspace("/x/проект"))
+	if got := keyOf(h, messagesPath).Workspace; got != "/x/проект" {
+		t.Errorf("workspace = %q", got)
+	}
+}

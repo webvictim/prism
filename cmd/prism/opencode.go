@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -193,7 +192,7 @@ func writeOpencodeConfig(path string, port int, src viaPrismSource, overwrite bo
 			}
 		}
 	}
-	placed := src.place(known)
+	placed := src.place(known, overwrite)
 	groups := byRoute(placed)
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d/v1", port)
 
@@ -322,9 +321,9 @@ func npmFor(route string) string {
 func reloadOpencode(bin string, env []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "reload")
+	cmd := helperCommand(ctx, bin, "reload")
 	cmd.Env = env
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := cmd.CombinedOutput(); helperResult(err) != nil {
 		fmt.Fprintf(os.Stderr, "prism: `opencode reload` failed (%v): %s\n", err, strings.TrimSpace(string(out)))
 	}
 }

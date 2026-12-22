@@ -178,7 +178,12 @@ Everything prism does with the quota itself is display only:
   quietly and shows its last answer, marked (stale), for good: seen
   2026-12-04, a source naming a beta copied into `/usr/local/bin` that
   was removed for Homebrew's prism-rc. Any failure leaves the launch
-  untouched. `prism setup
+  untouched. **Segments taken out by hand stay out**: `statusline-segments`
+  in prism's config directory records that the file has this version's
+  layout (`statuslineLayout`; raise it when the segments change, and each
+  file gets the change once). **`settings.json.bak` is the user's file
+  from before prism**: once the file has prism's parts in it, a write
+  doesn't replace an earlier backup. `prism setup
   statusline --remove` sets `statusline_auto false` so the segments stay
   gone, and `prism setup statusline` clears it (each also clears
   `statusline_all_sessions`). **Plugin mode works the

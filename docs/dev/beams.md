@@ -158,7 +158,10 @@ running the agent in the beam (only the inference needs to be there).
 - **The repository tag**: `egress.WorkspaceHeader` (`X-Prism-Workspace`,
   the git top level) is added by the launchers — Claude Code via
   `ANTHROPIC_CUSTOM_HEADERS` (verified sent in router and platform mode),
-  Codex via its provider's `http_headers` — and **stripped by the
+  Codex via its provider's `http_headers`, percent-encoded outside
+  printable ASCII (`egress.EncodeWorkspace`; read it with
+  `egress.Workspace`), since Claude Code won't start on a header that
+  isn't ASCII — and **stripped by the
   `egress.Switch` from everything it sends**: a local path never reaches a
   recording (verified in a chunk). The forward proxy's passthrough to the
   real api.anthropic.com (`forwardUpstream`, every path but

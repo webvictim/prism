@@ -189,7 +189,7 @@ func statuslineSource(cfg *config.Config, notes io.Writer) string {
 	if notes == nil {
 		notes = io.Discard
 	}
-	value, change, err := applyStatuslineAuto(path, self, keepGlobal)
+	value, change, err := applyStatuslineAuto(path, self, statuslineMarkerPath(), keepGlobal)
 	if err != nil {
 		fmt.Fprintf(notes, "prism: statusline: %v\n", err)
 		return ""
@@ -200,6 +200,8 @@ func statuslineSource(cfg *config.Config, notes io.Writer) string {
 	case statuslineAdded:
 		fmt.Fprintf(notes, "prism: added the tenant's token quota to statusline (%s); "+
 			"`prism config set statusline_auto false` turns this off\n", path)
+	case statuslineUpdated:
+		fmt.Fprintf(notes, "prism: brought its own segments in statusline up to date (%s)\n", path)
 	case statuslineMoved:
 		fmt.Fprintln(notes, "prism: statusline now shows the tenant's quota only in sessions that go through prism; "+
 			"the others show claude.ai's limits again. `prism setup statusline --all-sessions` puts it back in every session")
@@ -214,6 +216,9 @@ const (
 	statuslineUnchanged statuslineChange = iota
 	// statuslineAdded: prism's segments were added for the first time.
 	statuslineAdded
+	// statuslineUpdated: prism's segments were there, from a prism that
+	// laid them out differently, and are now as this one lays them out.
+	statuslineUpdated
 	// statuslineRepaired: prism's own usage_source named a prism that no
 	// longer works (deleted, or a version an upgrade removed) and now
 	// names this one. statusline otherwise fails every call quietly and
@@ -229,7 +234,11 @@ const (
 // "" when the environment should be left alone, and what it changed in
 // the file. A usage_source of prism's own there is moved out of it, or
 // with keepGlobal left to cover every session and kept working.
-func applyStatuslineAuto(path, self string, keepGlobal bool) (value string, change statuslineChange, err error) {
+//
+// marker records that prism has put its segments in this file, laid out as
+// this version does ("" keeps no record). From then on they are the user's:
+// one taken out by hand stays out.
+func applyStatuslineAuto(path, self, marker string, keepGlobal bool) (value string, change statuslineChange, err error) {
 	settings := map[string]any{}
 	orig, err := os.ReadFile(path)
 	switch {
@@ -241,7 +250,21 @@ func applyStatuslineAuto(path, self string, keepGlobal bool) (value string, chan
 		if json.Unmarshal(orig, &settings) != nil {
 			return "", statuslineUnchanged, nil // statusline will complain about it itself
 		}
+		if settings == nil { // the file says null
+			settings = map[string]any{}
+		}
 	}
+	segs, _ := settings["segments"].([]any)
+	had := slices.ContainsFunc(segs, isPrismSegment)
+	addSegments := func() bool {
+		return (orig == nil || !statuslineLayoutMarked(marker, path)) && addStatuslineSegments(settings)
+	}
+	defer func() {
+		segs, _ := settings["segments"].([]any)
+		if err == nil && slices.ContainsFunc(segs, isPrismSegment) {
+			markStatuslineLayout(marker, path)
+		}
+	}()
 	if src, ok := settings["usage_source"]; ok {
 		// Someone else's source: theirs to keep.
 		if !isPrismUsageSource(src) {
@@ -249,8 +272,12 @@ func applyStatuslineAuto(path, self string, keepGlobal bool) (value string, chan
 		}
 		if !keepGlobal {
 			delete(settings, "usage_source")
-			addStatuslineSegments(settings)
-			if err := writeStatuslineSettings(path, orig, settings, false, ""); err != nil {
+			addSegments()
+			err := writeStatuslineSettings(path, orig, settings, false, "")
+			if errors.Is(err, errChangedMeanwhile) {
+				return statuslineSourceValue(self, statuslineUnchanged) // the next launch moves it
+			}
+			if err != nil {
 				return "", statuslineUnchanged, fmt.Errorf("couldn't take prism's usage source out of %s: %w", path, err)
 			}
 			return statuslineSourceValue(self, statuslineMoved)
@@ -259,11 +286,14 @@ func applyStatuslineAuto(path, self string, keepGlobal bool) (value string, chan
 		// current: an install from before a segment was added gains it.
 		// Only where prism's segments still are: ones the user took out
 		// stay out.
-		segs, _ := settings["segments"].([]any)
-		segsChanged := slices.ContainsFunc(segs, isPrismSegment) && addStatuslineSegments(settings)
+		segsChanged := had && addSegments()
 		repaired := repairPrismUsageSource(src.(map[string]any), self)
 		if segsChanged || repaired {
-			if err := writeStatuslineSettings(path, orig, settings, false, ""); err != nil {
+			err := writeStatuslineSettings(path, orig, settings, false, "")
+			if errors.Is(err, errChangedMeanwhile) {
+				return "", statuslineUnchanged, nil
+			}
+			if err != nil {
 				return "", statuslineUnchanged, fmt.Errorf("couldn't update prism's settings in %s: %w", path, err)
 			}
 		}
@@ -272,13 +302,58 @@ func applyStatuslineAuto(path, self string, keepGlobal bool) (value string, chan
 		}
 		return "", statuslineUnchanged, nil
 	}
-	if addStatuslineSegments(settings) {
-		if err := writeStatuslineSettings(path, orig, settings, false, ""); err != nil {
+	if addSegments() {
+		err := writeStatuslineSettings(path, orig, settings, false, "")
+		if errors.Is(err, errChangedMeanwhile) {
+			// Another launch, most likely, adding the same ones.
+			return statuslineSourceValue(self, statuslineUnchanged)
+		}
+		if err != nil {
 			return "", statuslineUnchanged, fmt.Errorf("couldn't add prism's segments to %s: %w", path, err)
 		}
 		change = statuslineAdded
+		if had {
+			change = statuslineUpdated
+		}
 	}
 	return statuslineSourceValue(self, change)
+}
+
+// statuslineLayout is the version of the segments addStatuslineSegments
+// writes. Raise it when they change, so that files prism has already set up
+// get the change once.
+const statuslineLayout = "1"
+
+// statuslineMarkerPath is where the layout applied is recorded, in prism's
+// config directory, or "".
+func statuslineMarkerPath() string {
+	dir, err := config.Dir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "statusline-segments")
+}
+
+func statuslineLayoutMarked(marker, path string) bool {
+	b, err := os.ReadFile(marker)
+	return err == nil && string(b) == statuslineLayout+" "+path+"\n"
+}
+
+// markStatuslineLayout records that path has this layout. Failing to only
+// means the segments are checked again at the next launch.
+func markStatuslineLayout(marker, path string) {
+	if marker == "" || statuslineLayoutMarked(marker, path) {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(marker), 0o700) == nil {
+		_ = os.WriteFile(marker, []byte(statuslineLayout+" "+path+"\n"), 0o600)
+	}
+}
+
+func clearStatuslineMarker(marker string) {
+	if marker != "" {
+		_ = os.Remove(marker)
+	}
 }
 
 // statuslineSourceValue is applyStatuslineAuto's result once the file is

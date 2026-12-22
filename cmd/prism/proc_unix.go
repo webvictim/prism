@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // setDetachedAttrs configures cmd so the spawned process survives the parent
@@ -66,4 +68,19 @@ func isTerminal(f *os.File) bool {
 // `claude` child so the TUI sees Ctrl-C / termination requests.
 func forwardedSignals() []os.Signal {
 	return []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP}
+}
+
+// terminalSignalsUs reports whether a Ctrl-C at the terminal reaches prism's
+// process group, which the tool it launched shares. It asks the controlling
+// terminal rather than stdin, which can be a pipe (`echo … | prism claude
+// -p`). A `kill -INT` of prism alone looks the same and isn't passed on
+// then; SIGTERM always is.
+func terminalSignalsUs() bool {
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
+	}
+	defer tty.Close()
+	foreground, err := unix.IoctlGetInt(int(tty.Fd()), unix.TIOCGPGRP)
+	return err == nil && foreground == syscall.Getpgrp()
 }

@@ -23,8 +23,9 @@ amd64), `go test -race ./...`, `python3 tools/unwrap_md_test.py` and
 `go vet`.
 
 `go test ./integration/` runs the real prism binary against a fake
-cluster; `go test ./...` includes it. Testing against a real cluster
-means running `prism up && prism test && prism down`. `prism test`
+cluster; `go test ./...` includes it. To test against a real cluster, use
+the `live/` suite, which keeps to a login of its own; see
+[docs/dev/testing.md](docs/dev/testing.md#live-tests). `prism test`
 exercises both backends; `prism test anthropic` and `prism test openai`
 scope it to one tunnel.
 
@@ -350,7 +351,8 @@ shape can never go completely dark again.
 
 status offers no fixes, so anything it finds unhealthy — a stale
 service definition, a dead daemon, a tbot health line or identity line
-that doesn't start with "ok", a stale tbot TTL — ends the output with a
+that doesn't start with "ok", a stale tbot TTL, an unhealthy beam line,
+an open circuit breaker — ends the output with a
 pointer at `prism doctor`. Keep that list in step with the lines status
 actually prints; it is a string check on purpose, since those lines are
 built for people rather than parsing.

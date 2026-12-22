@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/egress"
@@ -174,6 +175,11 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 	signal.Notify(sigCh, forwardedSignals()...)
 	go func() {
 		for sig := range sigCh {
+			// A Ctrl-C went to the tool as well, and a second one makes
+			// some tools quit without cleaning up.
+			if sig == os.Interrupt && terminalSignalsUs() {
+				continue
+			}
 			_ = cmd.Process.Signal(sig)
 		}
 	}()
@@ -185,11 +191,20 @@ func runToolWithPrismSetup(tool string, args []string, setup func(bin string, po
 	}
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
-			os.Exit(exitErr.ExitCode())
+			os.Exit(toolExitCode(exitErr))
 		}
 		return fmt.Errorf("wait %s: %w", tool, err)
 	}
 	return nil
+}
+
+// toolExitCode is the code to exit with for a tool that failed: its own,
+// or a shell's 128 + n when signal n killed it.
+func toolExitCode(err *exec.ExitError) int {
+	if ws, ok := err.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return err.ExitCode()
 }
 
 // toolEnv builds the environment for a tool launched through prism:
@@ -321,7 +336,7 @@ const (
 // keeping any the user set. Verified: Claude Code sends it on every
 // request, in router and platform mode alike.
 func withClaudeWorkspaceHeader(env []string, workspace string) []string {
-	return withClaudeHeader(env, egress.WorkspaceHeader, workspace)
+	return withClaudeHeader(env, egress.WorkspaceHeader, egress.EncodeWorkspace(workspace))
 }
 
 // withClaudeHeader sets one header in ANTHROPIC_CUSTOM_HEADERS, replacing

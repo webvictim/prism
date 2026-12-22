@@ -84,7 +84,7 @@ func readSettings(t *testing.T, path string) map[string]any {
 
 func TestStatuslineAutoAddsSegmentsButNoSource(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", false)
+	value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", false)
 	if err != nil || added != statuslineAdded {
 		t.Fatalf("first launch: %v %v", added, err)
 	}
@@ -106,7 +106,7 @@ func TestStatuslineAutoAddsSegmentsButNoSource(t *testing.T) {
 	}
 
 	before, _ := os.ReadFile(path)
-	if _, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", false); err != nil || added != statuslineUnchanged {
+	if _, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", false); err != nil || added != statuslineUnchanged {
 		t.Fatalf("second launch rewrote it: %v %v", added, err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -123,7 +123,7 @@ func TestStatuslineAutoConcurrentLaunches(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if _, _, err := applyStatuslineAuto(path, "/usr/bin/prism", false); err != nil {
+				if _, _, err := applyStatuslineAuto(path, "/usr/bin/prism", "", false); err != nil {
 					t.Errorf("round %d: %v", round, err)
 				}
 			}()
@@ -148,7 +148,7 @@ func TestStatuslineAutoLeavesSourcesAndBadFilesAlone(t *testing.T) {
 	} {
 		path := filepath.Join(t.TempDir(), "settings.json")
 		os.WriteFile(path, []byte(body), 0o644)
-		value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true)
+		value, added, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", true)
 		if value != "" || added != statuslineUnchanged || err != nil {
 			t.Errorf("%s: %q %v %v", name, value, added, err)
 		}
@@ -166,7 +166,7 @@ func TestStatuslineAutoMovesPrismsGlobalSource(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	value, change, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", false)
+	value, change, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", false)
 	if err != nil || change != statuslineMoved || !isPrismSourceValue(value) {
 		t.Fatalf("got %q %v %v", value, change, err)
 	}
@@ -180,7 +180,7 @@ func TestStatuslineAutoMovesPrismsGlobalSource(t *testing.T) {
 	if b, _ := os.ReadFile(path + ".bak"); string(b) != body {
 		t.Errorf("backup: %s", b)
 	}
-	if v, change, _ := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", false); change != statuslineUnchanged || v != value {
+	if v, change, _ := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", false); change != statuslineUnchanged || v != value {
 		t.Errorf("second launch: %v %q", change, v)
 	}
 }
@@ -355,7 +355,7 @@ func TestStatuslineAutoKeepsPrismsOwnInstallCurrent(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if value, _, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true); value != "" || err != nil {
+	if value, _, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", true); value != "" || err != nil {
 		t.Fatalf("%q %v", value, err)
 	}
 	s := readSettings(t, path)
@@ -367,7 +367,7 @@ func TestStatuslineAutoKeepsPrismsOwnInstallCurrent(t *testing.T) {
 		t.Fatal("prism's source was lost")
 	}
 	before, _ := os.ReadFile(path)
-	applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true)
+	applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", true)
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatal("a second launch changed the file")
 	}
@@ -383,7 +383,7 @@ func TestStatuslineAutoRepairsAMissingPrism(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	value, change, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true)
+	value, change, err := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", true)
 	if value != "" || change != statuslineRepaired || err != nil {
 		t.Fatalf("got %q %v %v", value, change, err)
 	}
@@ -396,7 +396,115 @@ func TestStatuslineAutoRepairsAMissingPrism(t *testing.T) {
 	if segs, _ := s["segments"].([]any); len(segs) != 1 {
 		t.Errorf("segments changed: %v", segs)
 	}
-	if _, change, _ := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", true); change != statuslineUnchanged {
+	if _, change, _ := applyStatuslineAuto(path, "/opt/homebrew/bin/prism", "", true); change != statuslineUnchanged {
 		t.Errorf("second launch: %v", change)
+	}
+}
+
+// Once prism's segments are in, they are the user's: one taken out by hand
+// stays out, until `prism setup statusline` is run again.
+func TestStatuslineAutoLeavesRemovedSegmentsOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	marker := filepath.Join(t.TempDir(), "marker")
+	launch := func(marker string) statuslineChange {
+		t.Helper()
+		_, change, err := applyStatuslineAuto(path, "/usr/bin/prism", marker, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return change
+	}
+	if got := launch(marker); got != statuslineAdded {
+		t.Fatalf("first launch: %v", got)
+	}
+	for _, body := range []string{
+		`{"segments":["model","divider",{"type":"usage_limit","limit_id":"beams_anthropic"}]}`, // no account segment
+		`{"segments":["model"]}`, // none of prism's
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := launch(marker); got != statuslineUnchanged {
+			t.Errorf("%s: a launch changed it: %v", body, got)
+		}
+		if b, _ := os.ReadFile(path); string(b) != body {
+			t.Errorf("segments came back: %s", b)
+		}
+	}
+	// An install from before the marker is brought up to date, and said to
+	// be: nothing was "added".
+	if err := os.WriteFile(path, []byte(`{"segments":["model","divider",{"type":"usage_limit","limit_id":"beams_anthropic"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := launch(filepath.Join(t.TempDir(), "none")); got != statuslineUpdated {
+		t.Errorf("an older layout: %v, want updated", got)
+	}
+	// A file that's gone is set up again.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := launch(marker); got != statuslineAdded {
+		t.Errorf("no file: %v, want added", got)
+	}
+}
+
+func TestStatuslineAutoReadsNull(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, change, err := applyStatuslineAuto(path, "/usr/bin/prism", "", false); err != nil || change != statuslineAdded {
+		t.Errorf("%v %v", change, err)
+	}
+}
+
+// The backup stays the user's own file, however often prism writes.
+func TestStatuslineBackupIsTheUsersFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	path, err := statuslineSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mine = `{"segments":["model","mine"]}`
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(mine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{nil, nil, {"--remove"}} {
+		if err := setupStatusline(args); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(path + ".bak"); string(b) != mine {
+			t.Errorf("after %v the backup is %s", args, b)
+		}
+	}
+	// The user's file again, edited since: a new copy, beside the first.
+	const edited = `{"segments":["model","edited"]}`
+	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := setupStatusline(nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path + ".bak"); string(b) != mine {
+		t.Errorf("the first backup was replaced: %s", b)
+	}
+	if copies, _ := filepath.Glob(path + ".bak-*"); len(copies) != 1 {
+		t.Errorf("backups beside the first: %v", copies)
+	}
+}
+
+func TestStatuslineWriteLeavesANewerFileAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"segments":["newer"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := writeStatuslineSettings(path, []byte(`{"segments":["older"]}`), map[string]any{"segments": []any{}}, false, "")
+	if !errors.Is(err, errChangedMeanwhile) {
+		t.Errorf("err = %v, want errChangedMeanwhile", err)
 	}
 }

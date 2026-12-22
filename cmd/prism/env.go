@@ -89,7 +89,9 @@ func printEnv(w io.Writer, statusline bool) error {
 		configDir, _ := config.Dir()
 		caPath := mitm.CACertPath(configDir)
 		fmt.Fprintf(w, "export HTTPS_PROXY=http://127.0.0.1:%d\n", s.LocalPort)
-		fmt.Fprintf(w, "export NODE_EXTRA_CA_CERTS=%s\n", caPath)
+		fmt.Fprintf(w, "export NODE_EXTRA_CA_CERTS=%s\n", shellQuote(caPath))
+		// As toolEnv does: some clients read this one first.
+		fmt.Fprintln(w, "unset https_proxy")
 		fmt.Fprintf(w, "unset ANTHROPIC_BASE_URL\n")
 		fmt.Fprint(w, anthropicCredential)
 		fmt.Fprintf(w, "unset ANTHROPIC_API_KEY\n")

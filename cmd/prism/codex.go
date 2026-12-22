@@ -2,9 +2,10 @@ package main
 
 import (
 	"fmt"
-	"github.com/webvictim/prism/internal/egress"
 	"strconv"
 	"strings"
+
+	"github.com/webvictim/prism/internal/egress"
 )
 
 // Codex isn't steerable by environment variable: `OPENAI_BASE_URL` has
@@ -67,12 +68,13 @@ func codexProviderOverride(port int) string { return codexProviderOverrideWith(p
 
 // codexProviderOverrideWith adds http_headers carrying the workspace and
 // the launch's beam_mode override (`prism --no-beam` / `--beam`,
-// egress.BeamHeader), when there are any. strconv.Quote's escapes are a
-// subset of TOML's basic strings, so any path survives.
+// egress.BeamHeader), when there are any. The encoded
+// workspace is printable ASCII, for which strconv.Quote writes a TOML basic
+// string.
 func codexProviderOverrideWith(port int, workspace, beam string) string {
 	var hs []string
 	if workspace != "" {
-		hs = append(hs, fmt.Sprintf(`%q=%s`, egress.WorkspaceHeader, strconv.Quote(workspace)))
+		hs = append(hs, fmt.Sprintf(`%q=%s`, egress.WorkspaceHeader, strconv.Quote(egress.EncodeWorkspace(workspace))))
 	}
 	if beam != "" {
 		hs = append(hs, fmt.Sprintf(`%q=%s`, egress.BeamHeader, strconv.Quote(beam)))

@@ -39,7 +39,7 @@ func (m *Manager) Handler() http.Handler {
 				writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "GET only"})
 				return
 			}
-			writeJSON(w, http.StatusOK, m.Status(r.Header.Get(egress.WorkspaceHeader)))
+			writeJSON(w, http.StatusOK, m.Status(egress.Workspace(r.Header)))
 			return
 		}
 		if action == "session" {
@@ -64,7 +64,7 @@ func (m *Manager) Handler() http.Handler {
 		// client may give up; the work should finish regardless.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
 		defer cancel()
-		ws := r.Header.Get(egress.WorkspaceHeader)
+		ws := egress.Workspace(r.Header)
 		switch action {
 		case "start":
 			if _, err := m.Start(ctx, ws); err != nil {

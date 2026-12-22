@@ -121,7 +121,11 @@ func (s viaPrismSource) empty() bool { return len(s.Anthropic) == 0 && len(s.Ope
 // tool's config already has a model, and only the OpenAI models it
 // doesn't cover are probed. A model whose probe fails is left out, with a
 // warning, rather than guessed at — a wrong guess would be remembered.
-func (s viaPrismSource) place(known map[string]string) map[string]string {
+//
+// With again (--overwrite) the known OpenAI models are asked about too,
+// which is how one filed under the wrong route gets out of it. One that
+// can't be asked keeps the route it had.
+func (s viaPrismSource) place(known map[string]string, again bool) map[string]string {
 	out := map[string]string{}
 	for _, m := range s.Anthropic {
 		out[m] = routeMessages
@@ -131,9 +135,11 @@ func (s viaPrismSource) place(known map[string]string) map[string]string {
 	slots := make(chan struct{}, probeConcurrency)
 	var unknown []string
 	for _, m := range s.OpenAI {
-		if r, ok := known[m]; ok && r != routeMessages {
+		r, ok := known[m]
+		if ok && r != routeMessages {
 			out[m] = r
-		} else {
+		}
+		if again || !ok || r == routeMessages {
 			unknown = append(unknown, m)
 		}
 	}
@@ -149,6 +155,9 @@ func (s viaPrismSource) place(known map[string]string) map[string]string {
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
+				if out[m] != "" {
+					return // the route it had
+				}
 				fmt.Fprintf(s.Warn, "prism: left out %s: couldn't ask the gateway which API serves it: %v\n", m, err)
 				return
 			}
@@ -184,13 +193,15 @@ func byRoute(placed map[string]string) map[string][]string {
 
 // probeOpenAIRoute asks the gateway, through the router, whether model is
 // served on /v1/responses. The gateway's refusal names the other route;
-// anything else — success, or some other complaint — means Responses.
-// A rate limit, a 404 (the cluster can list a model before the provider
-// serves it) or a server error is not an answer about the route, so it
-// is an error: the model is left out and probed again next time. A rate
-// limit is first retried once, after a short wait.
+// success, or a 400 with some other complaint, means Responses. Any other
+// status is no answer about the route, so it is an error: a rate limit, a
+// 404 (the cluster can list a model before the provider serves it), a
+// server error, or a 403, which is how prism itself refuses a request
+// while the circuit breaker is open or the login has lapsed. The model is
+// left out and probed again next time. A rate limit is first retried once,
+// after a short wait.
 // It is one tiny real request per model, made only for a model the
-// tool's config doesn't have yet.
+// tool's config doesn't have yet, or with --overwrite.
 func probeOpenAIRoute(port int, model string) (string, error) {
 	route, retryAfter, err := probeOpenAIRouteOnce(port, model)
 	if retryAfter > 0 {
@@ -226,7 +237,7 @@ func probeOpenAIRouteOnce(port int, model string) (string, time.Duration, error)
 	}
 	defer resp.Body.Close()
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusBadRequest {
 		err := fmt.Errorf("the router answered %d: %s", resp.StatusCode, bytes.TrimSpace(reply))
 		if resp.StatusCode == http.StatusTooManyRequests {
 			return "", retryWait(resp.Header.Get("Retry-After")), err

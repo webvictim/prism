@@ -71,6 +71,9 @@ func setupStatusline(args []string) error {
 		if err := json.Unmarshal(orig, &settings); err != nil {
 			return fmt.Errorf("%s isn't valid JSON (%v); fix or move it first", path, err)
 		}
+		if settings == nil { // the file says null
+			settings = map[string]any{}
+		}
 	}
 
 	self, err := serviceProgramPath()
@@ -87,6 +90,7 @@ func setupStatusline(args []string) error {
 		if *dryRun {
 			return nil
 		}
+		clearStatuslineMarker(statuslineMarkerPath())
 		// So `prism claude` doesn't put the segments straight back.
 		return setStatuslineAuto(false, false)
 	}
@@ -97,6 +101,7 @@ func setupStatusline(args []string) error {
 		return err
 	}
 	if !*dryRun {
+		markStatuslineLayout(statuslineMarkerPath(), path)
 		if err := setStatuslineAuto(true, *allSessions); err != nil {
 			return err
 		}
@@ -298,36 +303,68 @@ func removeStatuslineSettings(settings map[string]any) bool {
 }
 
 func writeStatuslineSettings(path string, orig []byte, settings map[string]any, dryRun bool, done string) error {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(settings); err != nil {
+	encode := func(v any) ([]byte, error) {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		err := enc.Encode(v)
+		return buf.Bytes(), err
+	}
+	data, err := encode(settings)
+	if err != nil {
 		return err
 	}
 	if dryRun {
-		os.Stdout.Write(buf.Bytes())
+		os.Stdout.Write(data)
 		return nil
+	}
+	var had map[string]any
+	if json.Unmarshal(orig, &had) == nil {
+		if before, err := encode(had); err == nil && bytes.Equal(before, data) {
+			if done != "" {
+				fmt.Fprintf(os.Stderr, "prism: %s — %s already had it\n", done, path)
+			}
+			return nil
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if orig != nil {
-		if err := os.WriteFile(path+".bak", orig, 0o600); err != nil {
-			return err
-		}
-	}
-	if err := writeFileAtomic(path, buf.Bytes()); err != nil {
+	if err := unchangedSince(path, orig); err != nil {
 		return err
 	}
 	backup := ""
 	if orig != nil {
-		backup = fmt.Sprintf(" (previous copy: %s.bak)", path)
+		saved, err := backupStatuslineSettings(path, orig, had)
+		if err != nil {
+			return err
+		}
+		backup = fmt.Sprintf(" (earlier copy: %s)", saved)
+	}
+	if err := writeFileAtomic(path, data); err != nil {
+		return err
 	}
 	if done != "" {
 		fmt.Fprintf(os.Stderr, "prism: %s — wrote %s%s\n", done, path, backup)
 	}
 	return nil
+}
+
+// backupStatuslineSettings keeps a copy of the settings prism is about to
+// change, unless one is there already that is worth more: once orig has
+// prism's own parts in it, an earlier copy is the user's file from before
+// them. It returns the copy's path. had is orig, parsed.
+func backupStatuslineSettings(path string, orig []byte, had map[string]any) (string, error) {
+	backup := path + ".bak"
+	if earlier, err := os.ReadFile(backup); err == nil {
+		segs, _ := had["segments"].([]any)
+		ours := isPrismUsageSource(had["usage_source"]) || slices.ContainsFunc(segs, isPrismSegment)
+		if ours || bytes.Equal(earlier, orig) {
+			return backup, nil
+		}
+	}
+	return backupFile(path, orig)
 }
 
 // prismAccountSegment is the account segment prism adds, which shows

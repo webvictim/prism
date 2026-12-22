@@ -63,7 +63,7 @@ const messagesPath = "/v1/messages"
 //
 // A subagent is keyed by its parent, so it shares the parent's beam.
 func keyOf(h http.Header, path string) requestKey {
-	k := requestKey{Workspace: h.Get(egress.WorkspaceHeader)}
+	k := requestKey{Workspace: egress.Workspace(h)}
 	if k.Workspace == "" {
 		if p := h.Get("X-Opencode-Project"); p != "" {
 			k.Workspace = "opencode-project:" + p

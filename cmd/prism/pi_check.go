@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -99,12 +98,12 @@ func runPiModelsCheck(bin string, data []byte) ([]string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), piCheckTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "--list-models")
+	cmd := helperCommand(ctx, bin, "--list-models")
 	cmd.Env = append(os.Environ(), "PI_CODING_AGENT_DIR="+dir, "PI_OFFLINE=1")
 	cmd.Stdin = nil
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := helperResult(cmd.Run()); err != nil {
 		return nil, fmt.Errorf("%s --list-models: %w", bin, err)
 	}
 	return parsePiSchemaErrors(stderr.String()), nil

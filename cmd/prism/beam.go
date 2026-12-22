@@ -79,7 +79,7 @@ func beamRequestIn(method, action string, timeout time.Duration, withWorkspace b
 	}
 	req.Header.Set(beam.ControlHeader, "1")
 	if withWorkspace {
-		req.Header.Set(egress.WorkspaceHeader, currentWorkspace())
+		req.Header.Set(egress.WorkspaceHeader, egress.EncodeWorkspace(currentWorkspace()))
 	}
 	resp, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {

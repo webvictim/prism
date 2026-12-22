@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -91,7 +90,7 @@ func claudeLoginStatus(bin string, environ []string) (claudeLogin, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, "auth", "status", "--json")
+	cmd := helperCommand(ctx, bin, "auth", "status", "--json")
 	cmd.Env = withoutPrismAuthVars(environ)
 	out, err := cmd.Output()
 

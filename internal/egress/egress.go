@@ -25,6 +25,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -217,7 +218,35 @@ type Provider interface {
 // through its provider's http_headers) so that sessions in one repository
 // can share a beam when beams run short. The Switch removes it from every
 // request: a path on this machine has no business in a recording.
+//
+// Its value is a path in EncodeWorkspace's form; read it with Workspace.
 const WorkspaceHeader = "X-Prism-Workspace"
+
+// EncodeWorkspace makes a path safe as a header value: every byte outside
+// printable ASCII, and '%', is percent-encoded, so an ordinary path is
+// unchanged. Claude Code refuses to start on a custom header that isn't
+// ASCII, and what a client makes of an accent differs from one to the next.
+func EncodeWorkspace(path string) string {
+	var b strings.Builder
+	for i := range len(path) {
+		if c := path[i]; c < ' ' || c > '~' || c == '%' {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// Workspace is the path in h's WorkspaceHeader, or "". A value that isn't
+// EncodeWorkspace's (a session an older prism started) is taken as it is.
+func Workspace(h http.Header) string {
+	v := h.Get(WorkspaceHeader)
+	if path, err := url.PathUnescape(v); err == nil {
+		return path
+	}
+	return v
+}
 
 type providerBox struct{ p Provider }
 

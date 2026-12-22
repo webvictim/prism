@@ -49,7 +49,7 @@ func fakeVia(anthropic, openai []string, chatOnly ...string) (*viaPrismSource, *
 
 func TestPlaceProbesOnlyUnknownOpenAIModels(t *testing.T) {
 	src, probed := fakeVia([]string{"claude-a"}, []string{"gpt-a", "kimi", "gpt-b"}, "kimi")
-	got := src.place(map[string]string{"gpt-b": routeResponses})
+	got := src.place(map[string]string{"gpt-b": routeResponses}, false)
 	want := map[string]string{"claude-a": routeMessages, "gpt-a": routeResponses, "kimi": routeChat, "gpt-b": routeResponses}
 	if len(got) != len(want) {
 		t.Fatalf("place = %v, want %v", got, want)
@@ -71,7 +71,7 @@ func TestPlaceLeavesOutUnprobeableModels(t *testing.T) {
 	warn := &bytes.Buffer{}
 	src := viaPrismSource{OpenAI: []string{"gpt"}, Warn: warn,
 		Probe: func(string) (string, error) { return "", os.ErrDeadlineExceeded }}
-	if got := src.place(nil); len(got) != 0 {
+	if got := src.place(nil, false); len(got) != 0 {
 		t.Errorf("place = %v, want nothing", got)
 	}
 	if !strings.Contains(warn.String(), "left out gpt") {
@@ -109,6 +109,12 @@ func TestProbeOpenAIRoute(t *testing.T) {
 		case strings.Contains(b.String(), `"flaky"`):
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"error":{"message":"try again"}}`))
+		case strings.Contains(b.String(), `"refused"`):
+			// prism's own reply with its circuit breaker open, or no login.
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"message":"prism: request not sent"}}`))
+		case strings.Contains(b.String(), `"unauthorized"`):
+			w.WriteHeader(http.StatusUnauthorized)
 		case strings.Contains(b.String(), `"odd"`):
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"message":"something else"}}`))
@@ -125,6 +131,11 @@ func TestProbeOpenAIRoute(t *testing.T) {
 		got, err := probeOpenAIRoute(port, model)
 		if err != nil || got != want {
 			t.Errorf("%s: route %q, err %v; want %q", model, got, err, want)
+		}
+	}
+	for _, model := range []string{"refused", "unauthorized"} {
+		if route, err := probeOpenAIRoute(port, model); err == nil {
+			t.Errorf("%s: filed under %q, which would be remembered", model, route)
 		}
 	}
 	if _, err := probeOpenAIRoute(port, "down"); err == nil {
@@ -159,7 +170,7 @@ func TestPlaceCapsProbesInFlight(t *testing.T) {
 	for i := range 8 {
 		s.OpenAI = append(s.OpenAI, fmt.Sprintf("m%d", i))
 	}
-	if got := len(s.place(nil)); got != 8 {
+	if got := len(s.place(nil, false)); got != 8 {
 		t.Fatalf("placed %d models, want 8", got)
 	}
 	if p := peak.Load(); p > probeConcurrency {
@@ -817,5 +828,23 @@ func TestConfigModelAppsIgnoresTheCacheWithDiscoveryOff(t *testing.T) {
 	off := false
 	if apps, err := configModelApps(&config.Config{ModelDiscovery: &off}); err == nil {
 		t.Fatalf("configModelApps = %v from the cache, want an error", apps)
+	}
+}
+
+// --overwrite asks again about models already filed, so a wrong route can be
+// put right; a model that can't be asked keeps the one it had.
+func TestOverwriteAsksForRoutesAgain(t *testing.T) {
+	src := viaPrismSource{OpenAI: []string{"kimi", "gpt"}, Warn: io.Discard, Probe: func(m string) (string, error) {
+		if m == "kimi" {
+			return routeChat, nil
+		}
+		return "", errors.New("busy")
+	}}
+	known := map[string]string{"kimi": routeResponses, "gpt": routeResponses}
+	if got := src.place(known, false); got["kimi"] != routeResponses {
+		t.Errorf("a normal run asked again: %v", got)
+	}
+	if got := src.place(known, true); got["kimi"] != routeChat || got["gpt"] != routeResponses {
+		t.Errorf("--overwrite: %v", got)
 	}
 }

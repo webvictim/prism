@@ -125,11 +125,14 @@ route and prism keeps no per-model knowledge, so `probeOpenAIRoute` sends
 each *new* model one tiny `/v1/responses` request through the router;
 `chatcompat.RefusesResponses` recognising the gateway's refusal means
 chat. The answer is remembered by which provider the entry sits under, so
-nothing is probed twice. A failed probe (no answer, a 404, a 429, or a
-5xx) leaves the model out with a warning rather than guessing — a wrong
+nothing is probed twice. **Only a 200 or a 400 is an answer.** Anything
+else leaves the model out with a warning rather than guessing — a wrong
 guess would be remembered, and a rate limit, a server error, or a model
 the cluster lists before the provider serves it says nothing about the
-route. A fresh setup probes every listed OpenAI model, and all at once
+route. Nor does a 403: that is prism refusing the request itself, with
+the circuit breaker open or the login lapsed, and it used to file Kimi
+under Responses for good. `--overwrite` asks about every model again,
+which puts such an entry right; one it can't ask about keeps its route. A fresh setup probes every listed OpenAI model, and all at once
 the gateway rate-limited five of six, so `place` keeps two in flight
 (`probeConcurrency`) and a 429 is retried once after its `Retry-After`
 (at most 2s). A model still unanswered is added on a later run.
@@ -169,6 +172,14 @@ keeps the old entry when asking fails.
   and starts, a setup command fails, and the next run adds the models. A
   launch that can't write the file at all (a link into a read-only
   directory) also starts after one line.
+- **What the user set on a prism provider stays** (headers, Pi's
+  `modelOverrides`), as on Pi's own two; only the fields above are
+  prism's.
+- **A `models.json` prism can't parse doesn't stop Pi.** Pi accepts
+  `//` comments and trailing commas there. prism writes the whole file
+  back, which would drop them, so it reads plain JSON only: a launch says
+  so in one line and leaves the file, and `prism setup pi` fails. Don't
+  switch only the parser.
 - **OpenCode's config is JSONC and is edited in place** with
   `internal/jsonc`, so comments and trailing commas survive. Global config
   only: `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`), writing
@@ -334,3 +345,18 @@ narrowed or `--overwrite` config with `prism exec pi`.
   (cmd/prism/setup.go) replaced it. It survives as a deprecated alias
   that prints a notice; when it's removed, `prism pi config` reaches Pi.
   Until then Pi's command is `prism exec pi config`.
+
+## Launching a tool
+
+Shared by every launcher (`runToolWithPrism`, cmd/prism/claude.go):
+
+- **A Ctrl-C reaches the tool once.** The tool shares prism's process
+  group, so the terminal interrupts it directly. prism passes on a SIGINT
+  only when the terminal wouldn't have (`terminalSignalsUs`): a second one
+  makes some tools quit without cleaning up. A `kill -INT` of a prism in a
+  terminal's foreground can't be told from a Ctrl-C, so it isn't passed
+  on; SIGTERM and SIGHUP always are.
+- **A tool killed by signal n exits as 128 + n**, as in a shell.
+- **Questions to a tool before it starts go through `helperCommand`**
+  (its login, its models). A context alone doesn't bound them: a wrapper
+  script's child keeps the output open, and the launch waited for it.

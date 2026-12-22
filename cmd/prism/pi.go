@@ -258,6 +258,11 @@ func preparePiForLaunch(piDir string, port int, routeOwn, offline bool, marker s
 	}
 
 	res, err := writePiModelsConfig(piDir, port, routeOwn, "", "", via, false)
+	if errors.Is(err, errUnreadablePiConfig) {
+		// Pi may well read it, so it's no reason not to start.
+		fmt.Fprintf(os.Stderr, "prism: not refreshing Pi's models, so Pi starts with the file as it is: %v (prism can't edit one with comments or trailing commas)\n", err)
+		return res, nil
+	}
 	if errors.Is(err, errChangedMeanwhile) || errors.Is(err, errNotWritten) {
 		fmt.Fprintf(os.Stderr, "prism: not refreshing Pi's models: %v\n", err)
 		return res, nil
@@ -628,7 +633,7 @@ func piViaPrismProviders(existing map[string]any, store map[string]piStoreProvid
 			kept[p.ID] = append(kept[p.ID], entry)
 		}
 	}
-	placed := via.place(known)
+	placed := via.place(known, overwrite)
 
 	out := map[string]map[string]any{}
 	for _, p := range viaPrismProviders {
@@ -665,12 +670,17 @@ func piViaPrismProviders(existing map[string]any, store map[string]piStoreProvid
 		case routeChat:
 			api = "openai-completions"
 		}
-		out[p.ID] = map[string]any{
-			"baseUrl": url,
-			"api":     api,
-			"apiKey":  "teleport",
-			"models":  models,
+		// The user's own settings on the provider stay (headers,
+		// modelOverrides), as they do on Pi's own two.
+		entry := map[string]any{}
+		if had, ok := existing[p.ID].(map[string]any); ok && !overwrite {
+			entry = maps.Clone(had)
 		}
+		entry["baseUrl"] = url
+		entry["api"] = api
+		entry["apiKey"] = "teleport"
+		entry["models"] = models
+		out[p.ID] = entry
 	}
 	return out
 }
@@ -960,9 +970,9 @@ func backupFile(path string, orig []byte) (string, error) {
 }
 
 // errChangedMeanwhile means a config file changed after prism read it.
-// Asking the gateway about new models can take minutes, and writing then
-// would throw the change away.
-var errChangedMeanwhile = errors.New("changed while prism was asking the gateway about new models, so prism left it alone; the next run adds them")
+// Asking the gateway about new models can take minutes, and two launches
+// can overlap; writing then would throw the change away.
+var errChangedMeanwhile = errors.New("changed while prism was working on it, so prism left it alone; the next run tries again")
 
 // errNotWritten is a config file prism couldn't write, such as one linked
 // into a read-only directory.
@@ -1002,6 +1012,11 @@ var errPiStoreMissing = errors.New("no Pi model catalog")
 // Pi strips it from the JSON files it reads; Go's decoder refuses it.
 var utf8BOM = []byte("\xef\xbb\xbf")
 
+// errUnreadablePiConfig is a models.json that isn't plain JSON. Pi also
+// takes // comments and trailing commas there. prism doesn't: it writes the
+// whole file back, which would drop the comments.
+var errUnreadablePiConfig = errors.New("couldn't parse")
+
 func loadPiConfig(path string) (map[string]any, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -1015,7 +1030,7 @@ func loadPiConfig(path string) (map[string]any, error) {
 
 	var config map[string]any
 	if err := json.Unmarshal(bytes.TrimPrefix(b, utf8BOM), &config); err != nil {
-		return nil, fmt.Errorf("pi setup: parse %s: %w", path, err)
+		return nil, fmt.Errorf("pi setup: %w %s: %w", errUnreadablePiConfig, path, err)
 	}
 	if config == nil {
 		config = map[string]any{}

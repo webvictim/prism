@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -111,13 +110,13 @@ func loadCodexModelCatalog(bin string, port int, env []string) (codexModelCatalo
 	// not hold up the launch for long before it falls back.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "debug", "models",
+	cmd := helperCommand(ctx, bin, "debug", "models",
 		"-c", codexProviderOverride(port), "-c", "model_provider="+codexProvider)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	data, err := cmd.Output()
-	if err != nil {
+	if err := helperResult(err); err != nil {
 		return codexModelCatalog{}, fmt.Errorf("read Codex model catalog: %w (%s)", err, bytes.TrimSpace(stderr.Bytes()))
 	}
 	var catalog codexModelCatalog

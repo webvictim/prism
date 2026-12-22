@@ -108,3 +108,7 @@ func isTerminal(f *os.File) bool {
 func forwardedSignals() []os.Signal {
 	return []os.Signal{os.Interrupt}
 }
+
+// terminalSignalsUs is for Unix: Windows can't pass an interrupt on anyway
+// (Process.Signal refuses it), and its console tells every process itself.
+func terminalSignalsUs() bool { return false }

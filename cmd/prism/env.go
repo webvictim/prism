@@ -11,10 +11,13 @@ import (
 )
 
 func cmdEnv(_ []string) error {
-	return printEnv(os.Stdout)
+	return printEnv(os.Stdout, true)
 }
 
-func printEnv(w io.Writer) error {
+// printEnv writes the exports that point a shell's tools at prism. With
+// statusline, they include prism's usage source for Claude Code's status
+// line, which can also update statusline's settings (statusline_auto.go).
+func printEnv(w io.Writer, statusline bool) error {
 	s, err := state.Load()
 	if err != nil {
 		return err
@@ -65,6 +68,16 @@ func printEnv(w io.Writer) error {
 		fmt.Fprintf(w, "export %s=1\nexport %s=1\nexport %s=http://127.0.0.1:%d\n",
 			claudePlatformEnv, claudePlatformSkipAuthEnv, claudePlatformBaseURLEnv, s.LocalPort)
 	}()
+
+	if statusline {
+		// Claude Code in this shell goes through prism, so its status line
+		// shows the tenant's quota, as `prism claude`'s does.
+		var notes io.Writer
+		if isTerminal(os.Stderr) {
+			notes = os.Stderr
+		}
+		fmt.Fprint(w, statuslineExport(cfg, os.Environ(), notes))
+	}
 
 	if forwardProxy {
 		configDir, _ := config.Dir()

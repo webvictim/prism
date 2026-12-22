@@ -136,14 +136,25 @@ Everything prism does with the quota itself is display only:
   warm. `prism setup statusline` sets a 20s timeout for it. It answers
   `limits: null` when there's nothing, and leaves out windows whose
   `ends_at` has passed. Limit ids are `beams_<app>`. `prism setup
-  statusline` writes the source and two `usage_limit` segments, seeds
-  statusline's two required threshold fields in a new file, and refuses to
-  replace another `usage_source`. An external source turns off
-  statusline's claude.ai `five_hour`/`seven_day` fetching.
-- **`prism claude` sets it up by itself** (`statusline_auto`, on by
-  default; cmd/prism/statusline_auto.go) when Claude Code's user settings
-  run statusline: a `statusLine` command naming a `statusline` binary that
-  exists, or the `statusline@ryanclark` plugin enabled. statusline runs
+  statusline` writes two `usage_limit` segments, seeds
+  statusline's two required threshold fields in a new file, takes a
+  `usage_source` of prism's own out of the file, and refuses to
+  touch another. Only `--all-sessions` writes the source there (recorded
+  as `statusline_all_sessions`), because an external source turns off
+  statusline's claude.ai `five_hour`/`seven_day` fetching in every
+  session on the machine. It is for someone whose plain `claude` goes
+  through prism by a route prism doesn't start, such as a base URL in
+  Claude Code's settings.
+- **What sends a session through prism also sets its source**
+  (`statusline_auto`, on by default; cmd/prism/statusline_auto.go):
+  `prism claude` for the session it starts, and `prism env` as an export
+  beside the base URL. `prism up` prints the same exports, but includes
+  this one only when its stdout is captured, since typed at a terminal it
+  points nothing at prism. It applies when Claude Code's user settings
+  run statusline, as a `statusLine` command or the `statusline@ryanclark`
+  plugin, **and its binary exists** (for the plugin, its `binary` option,
+  `statusline` by default): the plugin draws nothing without one, and
+  settings copied between machines can enable it alone. statusline runs
   only under Claude Code, so nothing else is wired. **The source never goes
   in the settings file**, which every Claude Code session on the machine
   reads: that would take claude.ai usage away from sessions prism didn't
@@ -152,9 +163,15 @@ Everything prism does with the quota itself is display only:
   status line inherits it (verified 2026-11-23 on a pty). The file only
   gains the two segments, which render nothing without prism's source, and
   a divider that statusline drops when nothing follows it. Left alone: an
-  inherited `STATUSLINE_USAGE_SOURCE`, a file with any `usage_source`
-  (someone else's is theirs; prism's own already covers every session) or
-  invalid JSON. **Except a broken path in prism's own source**: when it
+  inherited `STATUSLINE_USAGE_SOURCE` that isn't prism's (its own, from an
+  outer `prism env`, is replaced), a file with someone else's
+  `usage_source`, or invalid JSON. **prism's own source in the file is
+  moved out of it**, with one line on stderr naming `--all-sessions`: up
+  to v1.2.0 a plain `prism setup statusline` wrote it, which hid the
+  claude.ai limits of every session not through prism. The move waits for
+  a launch with a terminal, since it changes other sessions and has to be
+  said, and never happens after `--all-sessions`. **A source that stays
+  has a broken path repaired**: when it
   names a prism that no longer runs (`programPathStale`'s Breaks, the
   service definitions' rule), the launch points it at this prism
   (`repairPrismUsageSource`). statusline otherwise fails every call
@@ -163,7 +180,8 @@ Everything prism does with the quota itself is display only:
   was removed for Homebrew's prism-rc. Any failure leaves the launch
   untouched. `prism setup
   statusline --remove` sets `statusline_auto false` so the segments stay
-  gone, and `prism setup statusline` clears it. **Plugin mode works the
+  gone, and `prism setup statusline` clears it (each also clears
+  `statusline_all_sessions`). **Plugin mode works the
   same way** (verified 2026-11-23, statusline 2.5.0, Claude Code
   2.1.319): the plugin runs the binary through Claude Code's
   `$.process.run`, which passes the session's environment through. The

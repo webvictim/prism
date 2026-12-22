@@ -14,15 +14,18 @@ import (
 	"github.com/webvictim/prism/internal/quota"
 )
 
-// `prism setup statusline` points statusline (github.com/ryanclark/statusline)
-// at `prism usage --statusline` as its external usage source, and adds a
-// `usage_limit` segment per LLM app, so the tenant's quota is on screen in
-// every Claude Code session.
+// `prism setup statusline` adds a `usage_limit` segment per LLM app to
+// statusline (github.com/ryanclark/statusline), so the tenant's quota is
+// on screen in the Claude Code sessions that go through prism. The source
+// behind them, `prism usage --statusline`, is set per session by `prism
+// claude` and `prism env` (statusline_auto.go), so the setup takes one an
+// earlier prism put in the settings file back out.
 //
-// One trade-off has to be said out loud: while an external source is
-// configured, statusline stops fetching claude.ai account usage, so its
-// five_hour / seven_day segments go quiet. Sessions through prism's router
-// have no claude.ai usage to show anyway; forward-proxy sessions do.
+// --all-sessions puts it there on purpose, for someone whose plain
+// `claude` goes through prism some other way (a base URL in Claude Code's
+// settings, say). One trade-off has to be said out loud: with an external
+// source configured, statusline stops fetching claude.ai account usage,
+// so its five_hour / seven_day segments go quiet.
 
 // statuslineApps are the apps a segment is added for, in display order.
 var statuslineApps = []string{"anthropic", "openai"}
@@ -46,9 +49,13 @@ func statuslineSettingsPath() (string, error) {
 func setupStatusline(args []string) error {
 	fs := flag.NewFlagSet("setup statusline", flag.ContinueOnError)
 	remove := fs.Bool("remove", false, "take prism's usage source and segments back out")
+	allSessions := fs.Bool("all-sessions", false, "show the tenant's quota in every Claude Code session, not only those through prism (statusline then shows no claude.ai limits)")
 	dryRun := fs.Bool("dry-run", false, "print the settings that would be written, and change nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *remove && *allSessions {
+		return errors.New("--remove and --all-sessions don't go together")
 	}
 	path, err := statuslineSettingsPath()
 	if err != nil {
@@ -81,41 +88,53 @@ func setupStatusline(args []string) error {
 			return nil
 		}
 		// So `prism claude` doesn't put the segments straight back.
-		return setStatuslineAuto(false)
+		return setStatuslineAuto(false, false)
 	}
-	if err := addStatuslineSettings(settings, self); err != nil {
+	if err := addStatuslineSettings(settings, self, *allSessions); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	if err := writeStatuslineSettings(path, orig, settings, *dryRun, "statusline now shows the tenant's quota"); err != nil {
 		return err
 	}
 	if !*dryRun {
-		if err := setStatuslineAuto(true); err != nil {
+		if err := setStatuslineAuto(true, *allSessions); err != nil {
 			return err
+		}
+		if !claudeRunsStatusline() {
+			fmt.Fprintln(os.Stderr, "prism: Claude Code isn't using statusline yet (or its binary isn't on PATH); see github.com/ryanclark/statusline to install it")
 		}
 		fmt.Fprintln(os.Stderr, `
   Segments: "Claude" and "OpenAI" (usage_limit, limit_id beams_anthropic /
   beams_openai). They stay empty until the daemon has read the quota, which
-  needs a live tsh login to the tenant: `+"`prism usage`"+` says why if it can't.
-
-  Note: with an external usage source, statusline stops fetching claude.ai
-  account usage, so five_hour / seven_day go quiet. Undo with
-  `+"`prism setup statusline --remove`"+`.`)
+  needs a live tsh login to the tenant: `+"`prism usage`"+` says why if it can't.`)
+		if *allSessions {
+			fmt.Fprintln(os.Stderr, `
+  They show in every Claude Code session, so statusline stops fetching
+  claude.ai account usage: five_hour / seven_day go quiet. To limit them to
+  sessions through prism, run `+"`prism setup statusline`"+`.`)
+		} else {
+			fmt.Fprintln(os.Stderr, `
+  They show in sessions started with `+"`prism claude`, or from a shell that ran\n  `eval \"$(prism env)\"`"+`. Other sessions keep their claude.ai limits. If your
+  plain `+"`claude`"+` always goes through prism, use `+"`--all-sessions`"+`.`)
+		}
+		fmt.Fprintln(os.Stderr, "\n  Undo with `prism setup statusline --remove`.")
 	}
 	return nil
 }
 
 // setStatuslineAuto records a removal (off) or clears it (on, the
-// default) so the next `prism claude` follows what the user asked for.
-func setStatuslineAuto(on bool) error {
+// default), and whether prism's source stays in the settings file, so the
+// next `prism claude` follows what the user asked for.
+func setStatuslineAuto(on, allSessions bool) error {
 	c, err := config.Load()
 	if err != nil {
 		return err
 	}
+	if on && c.StatuslineAuto == nil && c.StatuslineAllSessions == allSessions {
+		return nil
+	}
+	c.StatuslineAllSessions = allSessions
 	if on {
-		if c.StatuslineAuto == nil {
-			return nil
-		}
 		c.StatuslineAuto = nil
 	} else {
 		off := false
@@ -161,18 +180,25 @@ func isAccountSegment(v any) bool {
 	return ok && seg["type"] == "account"
 }
 
-func addStatuslineSettings(settings map[string]any, self string) error {
+// addStatuslineSettings makes settings what `prism setup statusline`
+// wants: prism's segments, and its source only with allSessions.
+func addStatuslineSettings(settings map[string]any, self string, allSessions bool) error {
 	if src, ok := settings["usage_source"]; ok && !isPrismUsageSource(src) {
 		return errors.New("it already has a different usage_source; statusline takes one, so prism won't replace it")
 	}
-	settings["usage_source"] = prismUsageSource(self)
+	if allSessions {
+		settings["usage_source"] = prismUsageSource(self)
+	} else {
+		delete(settings, "usage_source")
+	}
 	addStatuslineSegments(settings)
 	return nil
 }
 
 // prismUsageSource is statusline's usage_source object for prism: the
-// settings file's, and the STATUSLINE_USAGE_SOURCE value `prism claude`
-// sets (statusline_auto.go).
+// settings file's with --all-sessions, and otherwise the
+// STATUSLINE_USAGE_SOURCE value `prism claude` and `prism env` set
+// (statusline_auto.go).
 func prismUsageSource(self string) map[string]any {
 	return map[string]any{
 		"command":          []any{self, "usage", "--statusline"},

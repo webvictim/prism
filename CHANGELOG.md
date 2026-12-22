@@ -6,6 +6,31 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## Unreleased
+
+### Changed
+
+- **`prism setup statusline` no longer hides your claude.ai limits.** It
+  made prism the usage source for every Claude Code session on the
+  machine, so sessions that don't go through prism showed the tenant's
+  quota instead of your plan's 5-hour and 7-day limits. The quota now
+  shows only in sessions through prism. If you ran the command with an
+  earlier version, the next `prism claude` or `prism env` in a terminal
+  fixes your settings and says so. If your plain `claude` always goes
+  through prism, `prism setup statusline --all-sessions` puts the quota
+  back in every session.
+- **`prism env` sets up statusline too.** Claude Code started from a
+  shell that ran `eval "$(prism env)"` shows the tenant's quota, as
+  `prism claude` does. Nothing is exported unless
+  [statusline](https://github.com/ryanclark/statusline) is Claude Code's
+  status line and its binary is installed.
+
+### Fixed
+
+- **prism no longer sets up statusline where its binary is missing.**
+  Claude Code settings copied from another machine can have statusline's
+  plugin enabled without the program that draws it.
+
 ## [v1.2.0] — 2026-12-18
 
 **A failing client can no longer spend the tenant's whole day.** The

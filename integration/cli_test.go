@@ -3,8 +3,10 @@
 package integration
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -27,6 +29,43 @@ func TestCommands(t *testing.T) {
 		}
 		if !strings.Contains(out, "from the cluster's list") {
 			t.Errorf("prism models doesn't say the probe models came from the cluster:\n%s", out)
+		}
+	})
+
+	// Claude Code in a shell that evals this goes through prism, so its
+	// status line shows the tenant's quota; without statusline, nothing.
+	t.Run("env sets statusline's source only where statusline is installed", func(t *testing.T) {
+		const name = "STATUSLINE_USAGE_SOURCE"
+		if out := e.mustPrism("env"); strings.Contains(out, name) {
+			t.Errorf("prism env without statusline:\n%s", out)
+		}
+		bin := filepath.Join(e.home, "statusline")
+		write := func(path, body string, mode os.FileMode) {
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(filepath.Join(e.home, ".claude", "settings.json"), `{"statusLine":{"type":"command","command":"`+bin+`"}}`, 0o600)
+		if out := e.mustPrism("env"); strings.Contains(out, name) {
+			t.Errorf("prism env with statusline configured but missing:\n%s", out)
+		}
+		write(bin, "#!/bin/sh\n", 0o700)
+		cmd := exec.Command("/bin/sh", "-c", `eval "$1"; printf %s "$`+name+`"`, "sh", e.mustPrism("env"))
+		cmd.Env = e.vars
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var src struct{ Command []string }
+		if err := json.Unmarshal(out, &src); err != nil || len(src.Command) != 3 || src.Command[2] != "--statusline" {
+			t.Errorf("%s after eval = %q (%v)", name, out, err)
+		}
+		b, err := os.ReadFile(filepath.Join(e.home, ".statusline", "settings.json"))
+		if err != nil || !strings.Contains(string(b), "beams_anthropic") || strings.Contains(string(b), "usage_source") {
+			t.Errorf("statusline's settings (%v):\n%s", err, b)
 		}
 	})
 

@@ -193,8 +193,11 @@ says why, until `prism breaker reset` (or a daemon restart). `prism config set
 circuit_breaker_tokens 1M` moves the limit; `off` turns it off.
 
 If Claude Code's status line is
-[statusline](https://github.com/ryanclark/statusline), `prism claude` shows
-the quota and the session's beam there automatically.
+[statusline](https://github.com/ryanclark/statusline), sessions through prism
+(`prism claude`, or a shell that ran `eval "$(prism env)"`) show the quota and
+the session's beam there automatically. Your other sessions keep their claude.ai
+limits. If your plain `claude` always goes through prism, `prism setup
+statusline --all-sessions` shows the quota in every session instead.
 
 The gateway quietly swaps a model it doesn't serve for a fallback. prism marks
 those requests with `[!]` in `prism logs` and lists them in `prism usage`.

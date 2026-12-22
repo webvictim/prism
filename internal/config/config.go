@@ -169,6 +169,14 @@ type Config struct {
 	// on; `prism setup statusline --remove` sets false so a removal
 	// sticks, and `prism setup statusline` clears it.
 	StatuslineAuto *bool `json:"statusline_auto,omitempty"`
+	// StatuslineAllSessions records `prism setup statusline
+	// --all-sessions`: prism is the usage source in statusline's own
+	// settings, for every Claude Code session, and a launch leaves it
+	// there. Without it, `prism claude` and `prism env` take prism's
+	// source out of that file and set it for their own sessions only.
+	// Written by the setup command, not `prism config set`, since it
+	// means nothing without the source in the file.
+	StatuslineAllSessions bool `json:"statusline_all_sessions,omitempty"`
 	// StatuslineBeam is what statusline's account segment shows in a
 	// `prism claude` session (StatuslineBeams): the beam recording it
 	// ("beam: quiet-otter", or "unrecorded"), the cluster's name, or

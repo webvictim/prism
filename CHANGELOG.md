@@ -6,6 +6,29 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.2.5] — 2026-12-22
+
+**Claude Code 2.1.356 no longer stops all inference on a cluster without
+Opus 5.6.**
+
+Upgrade with `brew upgrade prism` (or `prism-rc`). A service installed
+with `prism install` restarts into it by itself once idle; otherwise run
+`prism down && prism up`.
+
+### Fixed
+
+- **The circuit breaker ignores requests for a model the cluster doesn't
+  serve.** Claude Code 2.1.356 defaults to Opus 5.6, and asks several
+  times before it settles for another model. prism counted each refusal
+  as charged, so one launch could open the breaker and stop inference for
+  every session until `prism breaker reset`. Those refusals are free: the
+  gateway makes them before it reserves any quota. Claude Code now moves
+  to a model the cluster has by itself.
+
+  In forward-proxy mode Claude Code doesn't do that, and stops with
+  "requested model … is not supported". Choose a model with `--model` or
+  `/model`; `prism models` lists them.
+
 ## [v1.2.4] — 2026-12-22
 
 **Fixes for commands that did damage nobody asked for, launches that
@@ -2267,6 +2290,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.2.5]: https://github.com/webvictim/prism/compare/v1.2.4...v1.2.5
 [v1.2.4]: https://github.com/webvictim/prism/compare/v1.2.3...v1.2.4
 [v1.2.3]: https://github.com/webvictim/prism/compare/v1.2.2...v1.2.3
 [v1.2.2]: https://github.com/webvictim/prism/compare/v1.2.1...v1.2.2

@@ -76,6 +76,46 @@ Nothing reaches a real cluster, a real tsh or the developer's own prism.
   called by absolute path; without it, a test run that hits a beam
   refusal puts "Inference is paused" on the developer's desktop.
 
+## Claude Code compatibility
+
+A new Claude Code can break prism with no change here. 2.1.352 began
+sending a field the gateway refuses, and each refusal was charged its
+whole `max_tokens`. Two nightly checks run npm's `stable` and `latest`
+Claude Code, in router, forward-proxy and platform mode, with a prompt
+that makes it read a file, so that a second turn is covered:
+
+- **`claude-code-compat.yml`**, against the fake cluster
+  (`TestClaudeCode`, `integration/`): no tokens. It fails on an
+  `anthropic-beta` value or a body field that isn't in `knownBetas` or
+  `knownFields`, which says a release sends something new, not whether
+  the gateway takes it.
+- **`live.yml`**, against the real gateway (`TestLiveClaudeCode`,
+  `live/`): it fails on any refused request, which says something is
+  broken, now. It also runs with no model chosen, since a release can
+  default to one the cluster doesn't have (2.1.356 did). A refused
+  request is charged up to 128k, so each run's breaker is set to 200k.
+
+Both see fields as they leave prism, after scrubbing. **Neither sees what
+a short `claude -p` doesn't use**: subagents, compaction, auto mode, an
+interactive session, a claude.ai login's extras.
+
+When the first fails, look at the second. If the live run passes with that
+release, the gateway takes the new field: add the name to the list. If the
+live run was refused, strip the field in `internal/scrub` when Claude
+Code's own retry only drops it, teach the fake gateway to refuse it, and
+then add the name (see [gateway.md](gateway.md) for what must not be
+stripped). A new beta with no new field may add one in a flow these
+prompts don't reach, so look up what it does before adding it.
+
+By hand, with any installed release:
+
+```bash
+PRISM_TEST_CLAUDE_CODE="$(which claude)" go test -count=1 -v -run '^TestClaudeCode$' ./integration/
+```
+
+Run several releases as one command (colon-separated), not one command
+each: two test processes can pick the same ports.
+
 ## Live tests
 
 `live/` (build tag `live`, so `go test ./...` never runs it) runs the

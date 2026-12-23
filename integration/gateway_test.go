@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -65,6 +66,12 @@ type gatewayConfig struct {
 	// beamsRefused makes `tsh beams ls` fail as it does for an account
 	// without a Beams role.
 	beamsRefused bool
+	// anyAnthropicModel serves every model asked for by its own name, for a
+	// client that picks its own.
+	anyAnthropicModel bool
+	// readFile makes the model call the Read tool on this path before it
+	// answers, so that a client takes a second turn.
+	readFile string
 	// endedAppSessions are apps whose app session has ended: Teleport
 	// refuses their tunnel's certificate with a plain-text 403 "invalid
 	// session" until `tsh app login <app>` issues a new one.
@@ -216,7 +223,7 @@ func (g gatewayConfig) messages(w http.ResponseWriter, req gatewayRequest) {
 	b := req.Body
 	model, _ := b["model"].(string)
 	served := model
-	if !slices.Contains(g.anthropicModels, model) {
+	if !g.anyAnthropicModel && !slices.Contains(g.anthropicModels, model) {
 		if g.fallback == "" {
 			refuseModel(w, model)
 			return
@@ -284,17 +291,39 @@ func (g gatewayConfig) messages(w http.ResponseWriter, req gatewayRequest) {
 		})
 		return
 	}
+	start := sseEvent{"message_start", map[string]any{"type": "message_start", "message": map[string]any{
+		"id": "msg_fake", "type": "message", "role": "assistant", "model": served, "content": []any{},
+		"usage": map[string]any{"input_tokens": 12, "output_tokens": 1, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 2},
+	}}}
+	if g.readFile != "" && offersTool(b, "Read") && !bytes.Contains(req.Raw, []byte(`"tool_result"`)) {
+		input, _ := json.Marshal(map[string]string{"file_path": g.readFile})
+		sse(w, []sseEvent{
+			start,
+			{"content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_fake", "name": "Read", "input": map[string]any{}}}},
+			{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "input_json_delta", "partial_json": string(input)}}},
+			{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 0}},
+			{"message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "tool_use"}, "usage": map[string]any{"output_tokens": 5}}},
+			{"message_stop", map[string]any{"type": "message_stop"}},
+		})
+		return
+	}
 	sse(w, []sseEvent{
-		{"message_start", map[string]any{"type": "message_start", "message": map[string]any{
-			"id": "msg_fake", "type": "message", "role": "assistant", "model": served, "content": []any{},
-			"usage": map[string]any{"input_tokens": 12, "output_tokens": 1, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 2},
-		}}},
+		start,
 		{"content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": ""}}},
 		{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "hi there"}}},
 		{"content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": " friend"}}},
 		{"content_block_stop", map[string]any{"type": "content_block_stop", "index": 0}},
 		{"message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn"}, "usage": map[string]any{"output_tokens": 5}}},
 		{"message_stop", map[string]any{"type": "message_stop"}},
+	})
+}
+
+// offersTool reports whether the request has a tool by this name.
+func offersTool(b map[string]any, name string) bool {
+	tools, _ := b["tools"].([]any)
+	return slices.ContainsFunc(tools, func(t any) bool {
+		m, _ := t.(map[string]any)
+		return m["name"] == name
 	})
 }
 

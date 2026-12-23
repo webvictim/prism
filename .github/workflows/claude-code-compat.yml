@@ -1,0 +1,50 @@
+name: Claude Code compatibility
+
+# A new Claude Code can send a field the gateway refuses, and each refusal
+# is charged its whole max_tokens. Every night, and on demand, this runs
+# the current Claude Code releases through main's prism against the fake
+# cluster (integration/claude_code_test.go), and fails on a beta or a
+# field prism hasn't seen, or a turn that doesn't finish. No cluster, no
+# tokens. live.yml runs the same releases against the real gateway.
+#
+# When it fails: docs/dev/testing.md, "Claude Code compatibility".
+on:
+  pull_request:
+    paths:
+      - 'cmd/prism/claude*.go'
+      - 'internal/scrub/**'
+      - 'internal/mitm/**'
+      - 'integration/**'
+      - '.github/workflows/claude-code-compat.yml'
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  claude-code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # npm's channels: what cautious users get, and what everyone else does.
+        channel: ['stable', 'latest']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install Claude Code ${{ matrix.channel }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/claude" "@anthropic-ai/claude-code@${{ matrix.channel }}"
+          "$RUNNER_TEMP/claude/node_modules/.bin/claude" --version
+      - name: Claude Code through prism
+        run: PRISM_TEST_CLAUDE_CODE="$RUNNER_TEMP/claude/node_modules/.bin/claude" go test -count=1 -v -run '^TestClaudeCode$' ./integration/

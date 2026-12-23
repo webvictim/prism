@@ -23,8 +23,13 @@ name: Live
 # It needs a v19 tbot (the bot uses direct role assignment, which 18.x
 # can't use; 19.0.2 is verified), from PRISM_LIVE_TELEPORT_VERSION, and
 # runs only while the repository variable PRISM_LIVE_ENABLED is `true`.
+#
+# Every night, and when run by hand, it also has the current Claude Code
+# releases answer a prompt through prism (live/claude_code_test.go).
 on:
   pull_request:
+  schedule:
+    - cron: '7 7 * * *'
   workflow_dispatch:
 
 permissions:
@@ -84,6 +89,20 @@ jobs:
           EOF
           tbot start -c "$RUNNER_TEMP/tbot.yaml"
           echo "TELEPORT_IDENTITY_FILE=$RUNNER_TEMP/tbot/identity" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7
+        if: github.event_name != 'pull_request'
+        with:
+          node-version: '22'
+      - name: Install Claude Code
+        if: github.event_name != 'pull_request'
+        run: |
+          bins=()
+          for channel in stable latest; do
+            npm install --prefix "$RUNNER_TEMP/claude-$channel" "@anthropic-ai/claude-code@$channel"
+            bins+=("$RUNNER_TEMP/claude-$channel/node_modules/.bin/claude")
+          done
+          (IFS=:; echo "PRISM_LIVE_CLAUDE_CODE=${bins[*]}") >> "$GITHUB_ENV"
 
       - name: Live tests
         env:

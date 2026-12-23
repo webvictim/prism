@@ -6,6 +6,62 @@ Each version links to its full commit range. Upgrading generally means
 `prism down && prism up` so the daemon picks up the new binary — entries
 call out when more than that is needed.
 
+## [v1.2.4] — 2026-12-22
+
+**Fixes for commands that did damage nobody asked for, launches that
+failed or hung, and tbot joining the wrong cluster.**
+
+Upgrade with `brew upgrade prism` (or `prism-rc`). A service installed
+with `prism install` restarts into it by itself once idle; otherwise run
+`prism down && prism up`.
+
+### Changed
+
+- **Commands stop at an argument they don't understand**, and exit 2.
+  `prism setup statusline remove` (no dashes) used to install the
+  segments, and `prism up help` started prism. A script that passes an
+  argument prism used to ignore will now fail. `prism status` still
+  ignores them.
+- **A tool killed by a signal exits as it does in a shell**, 143 for
+  SIGTERM or 137 for SIGKILL, instead of 255.
+- **`prism tbot bootstrap --proxy` for another cluster starts a new
+  identity there**, removing the old one from that directory. Before, it
+  kept the old cluster's join secret and could never join. The output
+  gives the command to go back.
+- **prism's tbot ignores `TELEPORT_PROXY`, `TELEPORT_AUTH_SERVER`,
+  `TELEPORT_BOT_TOKEN` and `TBOT_CONFIG`.** Set in the shell that started
+  prism, they could send tbot to a different cluster. Use prism's own
+  config instead.
+
+### Fixed
+
+- **`prism tbot reset` no longer wipes a working identity when the
+  cluster refuses a delete.** It stops before touching the local
+  identity, says what state things are in and gives the command to run
+  again.
+- **`--help` never acts.** `prism config clear --help` deleted the
+  config, and `prism config set proxy --help` saved `--help` as the
+  proxy.
+- **`prism doctor` suggests a reset only when one would help**, and keeps
+  bot names you chose by hand.
+- **`prism claude` starts in a directory with a non-ASCII path**, such as
+  `~/проект`.
+- **`prism pi` starts when `models.json` has a comment or trailing
+  comma**, and keeps the `headers` and `modelOverrides` you set on
+  prism's providers.
+- **Kimi and GLM are no longer filed under the wrong API** when prism
+  first sees them while logged out or with the circuit breaker open. To
+  repair a wrong entry, run `prism setup pi --overwrite` or `prism setup
+  opencode --overwrite`.
+- **The backup of your settings from `prism setup statusline` stays your
+  own file**, and segments you remove by hand stay removed. Any you
+  removed before this version come back once more.
+- **No more waiting on a dead network.** Launches, `prism status --json`
+  and `prism down` could hang after sleep or behind a captive portal.
+  Launches could also hang on a tool installed behind a wrapper script.
+- **Ctrl-C reaches the tool once**, not twice, which made some tools quit
+  without cleaning up.
+
 ## [v1.2.3] — 2026-12-22
 
 Upgrade with `brew upgrade prism` (or `prism-rc`). A service installed
@@ -2211,6 +2267,7 @@ local HTTP router that dispatches by path and applies Bedrock-compatibility
 scrubbing. Includes `prism up`/`down`/`status`/`env`/`logs`/`test`,
 `prism claude`/`codex`/`exec`, tbot onboarding, and Homebrew installation.
 
+[v1.2.4]: https://github.com/webvictim/prism/compare/v1.2.3...v1.2.4
 [v1.2.3]: https://github.com/webvictim/prism/compare/v1.2.2...v1.2.3
 [v1.2.2]: https://github.com/webvictim/prism/compare/v1.2.1...v1.2.2
 [v1.2.1]: https://github.com/webvictim/prism/compare/v1.2.0...v1.2.1

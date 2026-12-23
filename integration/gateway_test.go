@@ -212,9 +212,12 @@ func apiError(w http.ResponseWriter, status int, msg string) {
 	})
 }
 
-// refuseModel is Teleport's own refusal, which quotes with Go's %q.
-func refuseModel(w http.ResponseWriter, model string) {
-	apiError(w, http.StatusBadRequest, fmt.Sprintf("requested model %q is not supported", model))
+// refuseModel is Teleport's own refusal, which quotes with Go's %q and
+// lists what the cluster serves. Older clusters end at "not supported".
+func refuseModel(w http.ResponseWriter, model string, served ...string) {
+	slices.Sort(served)
+	apiError(w, http.StatusBadRequest, fmt.Sprintf("requested model %q is not supported. Use one of the allowed models instead: %s",
+		model, strings.Join(served, ", ")))
 }
 
 const bedrockRejected = "The inference provider rejected the request as invalid"
@@ -225,7 +228,7 @@ func (g gatewayConfig) messages(w http.ResponseWriter, req gatewayRequest) {
 	served := model
 	if !g.anyAnthropicModel && !slices.Contains(g.anthropicModels, model) {
 		if g.fallback == "" {
-			refuseModel(w, model)
+			refuseModel(w, model, slices.Clone(g.anthropicModels)...)
 			return
 		}
 		served = g.fallback
@@ -373,7 +376,7 @@ func (g gatewayConfig) responses(w http.ResponseWriter, req gatewayRequest) {
 		apiError(w, http.StatusBadRequest, fmt.Sprintf("The model '%s' does not support the '/openai/v1/responses' API", model))
 		return
 	case !slices.Contains(g.responsesModels, model):
-		refuseModel(w, model)
+		refuseModel(w, model, slices.Concat(g.responsesModels, g.chatModels)...)
 		return
 	}
 	if _, ok := g.openAIModelCheck(w, req.Body); !ok {
@@ -410,7 +413,7 @@ func (g gatewayConfig) chatCompletions(w http.ResponseWriter, req gatewayRequest
 		apiError(w, http.StatusBadRequest, "model `"+model+"` isn't supported on this route")
 		return
 	case !slices.Contains(g.chatModels, model):
-		refuseModel(w, model)
+		refuseModel(w, model, slices.Concat(g.responsesModels, g.chatModels)...)
 		return
 	}
 	if _, ok := g.openAIModelCheck(w, req.Body); !ok {

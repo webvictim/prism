@@ -206,7 +206,9 @@ func TestMoveElsewhereKeepsSettings(t *testing.T) {
 	if !strings.Contains(errOut, "Beams not checked") || !strings.Contains(errOut, "beam_mode=off (unchanged)") {
 		t.Errorf("move output:\n%s", errOut)
 	}
-	// Not recording, so a request goes straight through the tunnels.
+	// Not recording, so a request goes straight through the tunnels, which
+	// the move has just restarted.
+	e.waitTunnels()
 	resp, body := e.post("/v1/messages", claudeCodeRequest())
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("after the move a request got %d: %s", resp.StatusCode, body)

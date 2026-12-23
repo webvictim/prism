@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -25,6 +24,7 @@ import (
 	"github.com/webvictim/prism/internal/config"
 	"github.com/webvictim/prism/internal/logfile"
 	"github.com/webvictim/prism/internal/machineid"
+	"github.com/webvictim/prism/internal/proxyerr"
 	"github.com/webvictim/prism/internal/router"
 	"github.com/webvictim/prism/internal/state"
 	"github.com/webvictim/prism/internal/tbot"
@@ -709,18 +709,9 @@ func (e *modelRefusedError) reason() string {
 	return "doesn't serve " + e.Model
 }
 
-// modelRefusedRe is Teleport's own refusal, which quotes the name with
-// Go's %q: `requested model "some-model" is not supported`, or
-// `requested model "" is not supported` for an omitted one on a gateway
-// with no fallback to send it to.
-var modelRefusedRe = regexp.MustCompile(`^requested model ("(?:[^"\\]|\\.)*") is not supported$`)
-
 // gatewayRefusedModel reports whether a reply is the gateway refusing a
 // model by name, and which.
 func gatewayRefusedModel(status int, body []byte) (*modelRefusedError, bool) {
-	if status != http.StatusBadRequest {
-		return nil, false
-	}
 	var reply struct {
 		Error struct {
 			Message string `json:"message"`
@@ -729,12 +720,8 @@ func gatewayRefusedModel(status int, body []byte) (*modelRefusedError, bool) {
 	if json.Unmarshal(body, &reply) != nil {
 		return nil, false
 	}
-	m := modelRefusedRe.FindStringSubmatch(reply.Error.Message)
-	if m == nil {
-		return nil, false
-	}
-	model, err := strconv.Unquote(m[1])
-	if err != nil {
+	model, ok := proxyerr.RefusedModel(status, reply.Error.Message)
+	if !ok {
 		return nil, false
 	}
 	return &modelRefusedError{Model: model}, true

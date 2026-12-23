@@ -148,6 +148,14 @@ func (e *env) mustPrism(args ...string) string {
 func (e *env) up() {
 	e.t.Helper()
 	e.mustPrism("up", "--proxy", fakeProxy, "--port", fmt.Sprint(e.port))
+	e.waitTunnels()
+}
+
+// waitTunnels waits for both tunnels of the running daemon. Anything that
+// starts one returns once the router answers, a moment before tsh is
+// listening, and a request sent in between gets a 502.
+func (e *env) waitTunnels() {
+	e.t.Helper()
 	st := e.state()
 	for _, p := range []int{st.AnthropicPort, st.OpenAIPort} {
 		if !waitDial(p, 10*time.Second) {

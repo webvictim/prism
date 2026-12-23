@@ -174,6 +174,12 @@ func TestGatewayRefusedModel(t *testing.T) {
 			`{"type":"error","error":{"type":"invalid_request_error","message":"requested model \"\" is not supported"}}`, ok, ""},
 		{"a named model that isn't served", 400,
 			`{"type":"error","error":{"type":"invalid_request_error","message":"requested model \"claude-opus-5\" is not supported"}}`, ok, "claude-opus-5"},
+		{"omitted model, with the list", 400,
+			`{"type":"error","error":{"type":"invalid_request_error","message":"requested model \"\" is not supported. Use one of the allowed models instead: claude-opus-5-5, claude-sonnet-5"}}`, ok, ""},
+		{"a named model, with the list", 400,
+			`{"type":"error","error":{"type":"invalid_request_error","message":"requested model \"claude-opus-5\" is not supported. Use one of the allowed models instead: claude-opus-5-5, claude-sonnet-5"}}`, ok, "claude-opus-5"},
+		{"another refusal that starts the same", 400,
+			`{"error":{"message":"requested model \"x\" is not supported with this tool"}}`, no, ""},
 		// %q escapes a quote inside the name; the name must come back whole.
 		{"a name %q had to escape", 400,
 			`{"type":"error","error":{"message":"requested model \"we\\\"ird\" is not supported"}}`, ok, `we"ird`},

@@ -174,6 +174,30 @@ func TestLiveTunnels(t *testing.T) {
 	}
 }
 
+// TestLiveRefusedModel checks that prism still recognises Teleport refusing
+// a model the cluster doesn't serve. The wording is Teleport's, and has
+// changed before. It costs nothing: the refusal comes before any quota is
+// reserved, and the breaker, set to open on the first charged refusal,
+// must not count it.
+func TestLiveRefusedModel(t *testing.T) {
+	const model = "prism-no-such-model"
+	e := newEnv(t)
+	e.must("config", "set", "circuit_breaker_tokens", "1")
+	e.up()
+	for _, format := range []string{"anthropic", "openai-responses", "openai-completions"} {
+		_, errOut, err := e.prism("test", "--format", format, "--model", model)
+		t.Log(errOut)
+		if err == nil {
+			t.Errorf("%s: prism test passed with a model that doesn't exist", format)
+		} else if !strings.Contains(errOut, "the gateway doesn't serve "+model) {
+			t.Errorf("%s: prism didn't recognise the refusal; see proxyerr.RefusedModel", format)
+		}
+	}
+	if out := e.must("breaker"); !strings.HasPrefix(out, "closed") {
+		t.Errorf("the refusals counted towards the circuit breaker: %s", out)
+	}
+}
+
 type laneStatus struct {
 	Beam struct {
 		UUID     string `json:"uuid"`

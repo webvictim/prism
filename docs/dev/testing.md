@@ -121,7 +121,9 @@ each: two test processes can pick the same ports.
 `live/` (build tag `live`, so `go test ./...` never runs it) runs the
 real prism and the real tsh against a real cluster: `prism up` in tsh
 mode, waiting for both tunnels, then `prism test`, one request each to
-Messages, chat/completions and Responses; `prism beam test`; and a
+Messages, chat/completions and Responses; the same for a model that
+doesn't exist, to check that prism still recognises Teleport's wording
+for it (free: nothing is reserved); `prism beam test`; and a
 `beam_mode required` daemon that starts beams for a Claude Code and a
 Codex session, carries a request each, and ends them. It spends real
 tokens. It skips unless given `PRISM_LIVE_PROXY` and an identity:

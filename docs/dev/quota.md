@@ -254,12 +254,20 @@ which needs `X-Prism-Control`, as the beam controls do, so a web page
 can't send it) or a daemon restart. An upgrade restarts the daemon, and is
 often the fix.
 
-What counts is a reply of 400 or above except 401, 403, 404 (never reach
-a model), 429 (the quota's own refusal, made before anything is reserved)
-and 499 (the client went away), and except prism's own answers, whose
-message starts `prism:` (a beam refusal). It is deliberately broader than
-what is known to be charged: an unattended client repeating any failure is
-worth stopping. Claude Code's first request in a forward-proxy session is
-refused once on purpose (`thread`, [gateway.md](gateway.md)), at 32–64k,
-which is why the default leaves room for several sessions starting
-together.
+What counts is a reply of 400 or above, except:
+
+- 401, 403 and 404, which never reach a model;
+- 429, the quota's own refusal, made before anything is reserved;
+- 499, the client went away;
+- prism's own answers, whose message starts `prism:` (a beam refusal);
+- `requested model "…" is not supported`, which Teleport answers before
+  it reserves anything. Claude Code 2.1.356 defaults to a newer Opus than
+  some clusters serve and asked for it four times in its first turn, at
+  128k, which stopped inference for every session. Left alone, it moves
+  to a model the cluster has.
+
+It is still broader than what is known to be charged: an unattended client
+repeating any failure is worth stopping. Claude Code's first request in a
+forward-proxy session is refused once on purpose (`thread`,
+[gateway.md](gateway.md)), at 32–64k, which is why the default leaves room
+for several sessions starting together.

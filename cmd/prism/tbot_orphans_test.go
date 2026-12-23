@@ -162,3 +162,45 @@ func TestStopProcessEscalates(t *testing.T) {
 		t.Error("a process ignoring SIGTERM survived")
 	}
 }
+
+// Only a tbot given exactly prism's config is prism's: it gets stopped.
+func TestIsPrismTbotNeedsTheWholePath(t *testing.T) {
+	const yaml = "/Users/x/My Files/tbot/tbot.yaml"
+	for cmdline, want := range map[string]bool{
+		"tbot start -c " + yaml:                                 true,
+		"tbot start -c " + yaml + " --diag-addr 127.0.0.1:7332": true,
+		"tbot start --config=" + yaml:                           true,
+		"tbot start -c " + yaml + ".d/other.yaml":               false,
+		"tbot start -c /backup" + yaml:                          false,
+		"tbot start -c " + yaml + ".old -c " + yaml:             true,
+	} {
+		if got := isPrismTbot(cmdline, yaml); got != want {
+			t.Errorf("isPrismTbot(%q) = %v, want %v", cmdline, got, want)
+		}
+	}
+	// A relative tbot.dir from an earlier prism.
+	if isPrismTbot("tbot start -c /etc/tbot/tbot.yaml", "tbot/tbot.yaml") {
+		t.Error("another tbot's config was taken for prism's")
+	}
+}
+
+// With no pgrep there's no telling what runs, which isn't "nothing does".
+func TestTbotProcessesWithoutPgrep(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if procs, err := tbotProcesses(); err == nil {
+		t.Errorf("got %v and no error", procs)
+	}
+	var out strings.Builder
+	r := &report{out: &out}
+	checkTbotProcesses(r, "/x/tbot", nil)
+	if r.count(statusFail) != 0 || !strings.Contains(out.String(), "couldn't list processes") {
+		t.Errorf("doctor says:\n%s", out.String())
+	}
+	if err := os.WriteFile(filepath.Join(bin, "pgrep"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if procs, err := tbotProcesses(); err != nil || len(procs) != 0 {
+		t.Errorf("no match: %v %v", procs, err)
+	}
+}

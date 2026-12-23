@@ -72,8 +72,24 @@ func stopOrphanedTbots(dir string, logger *log.Logger) error {
 // isPrismTbot reports whether a tbot command line is running prism's
 // config. It is the one definition of "prism's tbot", shared with
 // prism doctor.
+//
+// The path has to be a whole argument: as part of a longer one it is some
+// other tbot's, which prism would stop. ps joins arguments with spaces,
+// and the path may have spaces in it too.
 func isPrismTbot(cmdline, yamlPath string) bool {
-	return strings.Contains(cmdline, yamlPath)
+	for from := 0; ; {
+		i := strings.Index(cmdline[from:], yamlPath)
+		if yamlPath == "" || i < 0 {
+			return false
+		}
+		start := from + i
+		end := start + len(yamlPath)
+		if start > 0 && (cmdline[start-1] == ' ' || cmdline[start-1] == '=') &&
+			(end == len(cmdline) || cmdline[end] == ' ') {
+			return true
+		}
+		from = start + 1
+	}
 }
 
 // tbotsOnConfig returns the pids, in order, of the tbots running yamlPath.

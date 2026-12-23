@@ -161,7 +161,7 @@ func configSet(key, value string) error {
 			return fmt.Errorf("invalid identity %q (must be \"tsh\" or \"tbot\")", value)
 		}
 	case "tbot.dir":
-		expanded, err := expandHome(value)
+		expanded, err := absDir(value)
 		if err != nil {
 			return err
 		}

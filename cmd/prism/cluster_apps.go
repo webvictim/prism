@@ -47,8 +47,8 @@ func clusterAppsFrom(cfg *config.Config) ([]tshwrap.App, string, error) {
 	// Only with a live login. Without one, `tsh apps ls` doesn't fail: it
 	// starts an interactive SSO login and waits on a browser, which in a
 	// command meant to be quick — every `prism test` now lists apps — is a
-	// hang or a login window nobody asked for. `tsh status` only reads
-	// the local profile.
+	// hang or a login window nobody asked for. StatusJSON only
+	// waits for the local profile.
 	st, err := tshwrap.StatusJSON()
 	switch {
 	case err != nil:

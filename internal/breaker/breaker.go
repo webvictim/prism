@@ -212,6 +212,17 @@ func counted(status int) bool {
 	return true
 }
 
+// modelRefused reports Teleport's refusal of a model the cluster doesn't
+// serve, which it makes before it reserves anything (core
+// lib/srv/app/llm/{anthropic,openai}, NewRequest), so it costs nothing.
+// Counting it stopped inference for every session: Claude Code 2.1.356
+// defaults to a newer Opus than some clusters serve and asks for it, at
+// 128k, four times in its first turn.
+func modelRefused(status int, msg string) bool {
+	return status == http.StatusBadRequest && strings.HasPrefix(msg, `requested model "`) &&
+		strings.Contains(msg, `" is not supported`)
+}
+
 // RoundTrip implements http.RoundTripper.
 func (b *Breaker) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !inference(req) {
@@ -250,6 +261,9 @@ func (b *Breaker) RoundTrip(req *http.Request) (*http.Response, error) {
 	msg := errorMessage(head)
 	if strings.HasPrefix(msg, "prism:") {
 		return resp, nil // prism's own answer, such as a beam refusal: nothing reached the gateway
+	}
+	if modelRefused(resp.StatusCode, msg) {
+		return resp, nil
 	}
 	last := fmt.Sprintf("%d %s", resp.StatusCode, msg)
 	if opened := b.record(cost(body), last); opened != nil && b.OnOpen != nil {

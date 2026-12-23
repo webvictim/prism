@@ -141,7 +141,7 @@ func TestRefusalsAgeOut(t *testing.T) {
 }
 
 // What isn't a charged refusal doesn't count: the quota's own 429, a
-// login problem, prism's own refusal, a GET.
+// login problem, prism's own refusal, a model the cluster doesn't serve, a GET.
 func TestCountsOnlyChargedRefusals(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -152,6 +152,8 @@ func TestCountsOnlyChargedRefusals(t *testing.T) {
 		{"quota exhausted", 429, `{"error":{"message":"tokens quota exceeded"}}`, nil},
 		{"permission", 403, `{"error":{"message":"access denied"}}`, nil},
 		{"prism's own refusal", 503, `{"type":"error","error":{"type":"api_error","message":"prism: request not sent."}}`, nil},
+		{"model not served", 400, `{"error":{"message":"requested model \"claude-x\" is not supported"}}`, nil},
+		{"model not served, with the list", 400, `{"error":{"message":"requested model \"claude-x\" is not supported. Use one of the allowed models instead: claude-y"}}`, nil},
 		{"not inference", 500, `oops`, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7333/v1/models", nil)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -10,7 +10,13 @@ import (
 	"github.com/webvictim/prism/internal/state"
 )
 
-func cmdEnv(_ []string) error {
+func cmdEnv(args []string) error {
+	if wantsHelp(args) {
+		return printCommandHelp("env")
+	}
+	if err := noArgs("env", args); err != nil {
+		return err
+	}
 	return printEnv(os.Stdout, true)
 }
 

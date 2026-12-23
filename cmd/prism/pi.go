@@ -76,11 +76,11 @@ func piOffline(args, env []string) bool {
 // through prism also disable native tool changes and enable session
 // affinity by default (piSetMessagesCompat).
 func setupPi(args []string) error {
-	fs := flag.NewFlagSet("setup pi", flag.ExitOnError)
+	fs := flag.NewFlagSet("setup pi", flag.ContinueOnError)
 	anthropicModel := fs.String("anthropic-model", "", "only route this one of Pi's own Anthropic models through prism, under prism's key (default: all of them)")
 	openaiModel := fs.String("openai-model", "", "only route this one of Pi's own OpenAI models through prism, under prism's key (default: all of them)")
 	overwrite := fs.Bool("overwrite", false, "replace every provider in models.json with prism's \"via prism\" models only (backs the file up first)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if *overwrite && (*anthropicModel != "" || *openaiModel != "") {

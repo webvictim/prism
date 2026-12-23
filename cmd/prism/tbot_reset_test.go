@@ -378,3 +378,58 @@ func TestForeignBotWithoutAMachineID(t *testing.T) {
 		t.Errorf("an unlabelled bot was refused: %s", p)
 	}
 }
+
+// When the cluster won't delete one of the resources, the reset stops with
+// the local identity untouched: `tctl create` would fail next, and that
+// identity may still work. A resource that isn't there is no obstacle,
+// however tctl words it.
+func TestResetStopsWhenADeleteIsRefused(t *testing.T) {
+	want := tbot.NamesForHost("laptop")
+	const denied = `echo "ERROR: access denied to perform action \"delete\"" >&2; exit 1 ;;`
+	const inUse = `echo "ERROR: failed to delete a role that is still in use by a user" >&2; exit 1 ;;`
+	const odd = `echo "ERROR: no such thing" >&2; exit 1 ;;`
+	roles := func(name string) string {
+		return `  *"get roles"*) printf '%s' '[{"metadata":{"name":"` + name + `"}}]' ;;` + "\n"
+	}
+	for _, tt := range []struct {
+		name, tctl string
+		stops      bool
+		says       string
+	}{
+		{"bot denied", `  *"bots rm"*) ` + denied + "\n" + `  *"get bots"*) printf '%s' '[{"metadata":{"name":"` + want.Bot + `"}}]' ;;`, true, "Nothing in the cluster"},
+		{"role still in use", `  *"rm role/"*) ` + inUse + "\n" + roles(want.Role), true, "resources listed as removed"},
+		{"role list unreadable", `  *"rm role/"*) ` + inUse + "\n" + `  *"get roles"*) ` + denied, true, "resources listed as removed"},
+		{"not found", `  *"rm role/"*) echo "ERROR: role is not found" >&2; exit 1 ;;`, false, ""},
+		{"gone, in other words", `  *"rm role/"*) ` + odd + "\n" + roles("another-role"), false, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root, _ := fakeTeleport(t, tt.tctl+"\n"+tctlAnswersReset(want))
+			dir := filepath.Join(root, "tbot")
+			if err := os.MkdirAll(tbot.StorageDirPath(dir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			identity := filepath.Join(tbot.StorageDirPath(dir), "bkp_state")
+			if err := os.WriteFile(identity, []byte("identity"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--dir", dir, "--proxy", "c.example.com:443",
+				"--bot-name", want.Bot, "--role-name", want.Role, "--token-name", want.Token}
+			if !tt.stops {
+				runResetToStep7(t, args...)
+				return
+			}
+			err := cmdTbotReset(append([]string{"--yes"}, args...))
+			if err == nil || !strings.Contains(err.Error(), "step 2/8") {
+				t.Fatalf("reset = %v, want it stopped at step 2", err)
+			}
+			for _, s := range []string{tt.says, "prism tbot reset --bot-name " + want.Bot, "--proxy c.example.com:443", dir} {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("the error doesn't say %q:\n%v", s, err)
+				}
+			}
+			if _, err := os.Stat(identity); err != nil {
+				t.Errorf("the local identity was wiped: %v", err)
+			}
+		})
+	}
+}

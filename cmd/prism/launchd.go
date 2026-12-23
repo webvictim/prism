@@ -145,6 +145,9 @@ func cmdInstall(args []string) error {
 	if wantsHelp(args) {
 		return printCommandHelp("install")
 	}
+	if err := noArgs("install", args); err != nil {
+		return err
+	}
 	self, err := serviceProgramPath()
 	if err != nil {
 		return fmt.Errorf("resolve executable path: %w", err)
@@ -180,6 +183,9 @@ func cmdInstall(args []string) error {
 func cmdUninstall(args []string) error {
 	if wantsHelp(args) {
 		return printCommandHelp("uninstall")
+	}
+	if err := noArgs("uninstall", args); err != nil {
+		return err
 	}
 	if !isServiceManaged() {
 		return fmt.Errorf("no LaunchAgent installed — nothing to uninstall")

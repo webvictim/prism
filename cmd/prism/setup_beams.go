@@ -27,7 +27,7 @@ func setupBeams(args []string) error {
 	autoLogin := fs.Bool("auto-login", false,
 		"let the daemon run `tsh login` itself when a beam needs a login, holding requests meanwhile "+
 			"(for an identity provider that signs you in without a prompt)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg, err := config.Load()

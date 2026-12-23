@@ -2,6 +2,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -169,8 +171,22 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "prism: %v\n", err)
-		os.Exit(1)
+	os.Exit(exitCode(err, os.Stderr))
+}
+
+// exitCode reports a command's error on w, and returns what prism exits
+// with: 2 for a command line it wouldn't act on, 1 for a failure.
+func exitCode(err error, w io.Writer) int {
+	var badUsage usageError
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp): // the help is printed already
+		return 0
+	case errors.As(err, &badUsage):
+		if badUsage != "" {
+			fmt.Fprintf(w, "prism: %v\n", err)
+		}
+		return 2
 	}
+	fmt.Fprintf(w, "prism: %v\n", err)
+	return 1
 }

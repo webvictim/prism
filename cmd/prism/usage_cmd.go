@@ -15,13 +15,15 @@ import (
 )
 
 func cmdUsage(args []string) error {
-	fs := flag.NewFlagSet("usage", flag.ExitOnError)
+	fs := flag.NewFlagSet("usage", flag.ContinueOnError)
 	week := fs.Bool("week", false, "show last 7 days")
 	all := fs.Bool("all", false, "show all time")
 	asJSON := fs.Bool("json", false, "output raw JSONL records")
 	refresh := fs.Bool("refresh", false, "read the tenant's quota now (needs a live tsh login) rather than the daemon's copy")
 	statusline := fs.Bool("statusline", false, "answer statusline's external usage request on stdin (see `prism setup statusline`)")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	if *statusline {
 		// statusline sends its request on stdin. Run by hand there is

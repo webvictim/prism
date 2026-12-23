@@ -21,11 +21,13 @@ import (
 const defaultLocalPort = 7331
 
 func cmdUp(args []string) error {
-	fs := flag.NewFlagSet("up", flag.ExitOnError)
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	port := fs.Int("port", defaultLocalPort, "local router port")
 	proxy := fs.String("proxy", "", "Teleport proxy address (host:port); persisted to config")
 	useTsh := fs.Bool("tsh", false, "force tsh identity backend for this invocation")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	if *proxy != "" {
 		cfg, err := config.Load()

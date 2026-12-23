@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,7 +20,9 @@ import (
 
 	"github.com/webvictim/prism/internal/beam"
 	"github.com/webvictim/prism/internal/config"
+	"github.com/webvictim/prism/internal/machineid"
 	"github.com/webvictim/prism/internal/state"
+	"github.com/webvictim/prism/internal/tbot"
 )
 
 // The exit code is what makes `prism doctor` scriptable, and it comes
@@ -252,5 +255,93 @@ func TestCheckBeamWithAutoLoginAndNoLogin(t *testing.T) {
 		if r.count(statusFail)+r.count(statusWarn) > 0 {
 			t.Errorf("mode %s: %+v, want no complaint", mode, r.checks)
 		}
+	}
+}
+
+// tbotReport runs doctor's tbot checks on a tbot directory holding sc, with
+// a state file naming router and diag, and returns the report.
+func tbotReport(t *testing.T, sc tbot.SidecarConfig, router, diag int) (*report, string) {
+	t.Helper()
+	root, _ := fakeTeleport(t, "")
+	dir := filepath.Join(root, "tbot")
+	if err := os.MkdirAll(tbot.StorageDirPath(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := tbot.SaveSidecar(dir, &sc); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePlaceholderTbotYAML(dir, &sc); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	r := &report{out: &out}
+	checkTbot(r, dir, &state.State{LocalPort: router, TbotDiagPort: diag})
+	return r, out.String()
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// Doctor suggests a reset, which deletes the identity, only for something a
+// reset fixes: not for a prism that isn't running, nor for a tunnel that
+// can't come up because the cluster is out of reach.
+func TestDoctorSuggestsAResetOnlyWhenItHelps(t *testing.T) {
+	current, err := machineid.Current()
+	if err != nil {
+		t.Skipf("no machine id on this platform: %v", err)
+	}
+	listen := func(h http.HandlerFunc) int {
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		return srv.Listener.Addr().(*net.TCPAddr).Port
+	}
+	notReady := func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/readyz") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}
+	reachable := fmt.Sprintf("127.0.0.1:%d", listen(func(http.ResponseWriter, *http.Request) {}))
+	unreachable := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	router := listen(func(http.ResponseWriter, *http.Request) {})
+	local := tbot.LocalNames()
+	chosen := tbot.Names{Bot: "prism-bot-mine", Role: "prism-bot-role-mine", Token: "prism-bot-token-mine"}
+
+	for _, tt := range []struct {
+		name         string
+		names        tbot.Names
+		proxy        string
+		router, diag int
+		reset        string // the reset it should suggest, "" for none
+	}{
+		{"not running", local, reachable, freePort(t), freePort(t), ""},
+		{"cluster out of reach", local, unreachable, router, listen(notReady), ""},
+		{"can't join", local, reachable, router, listen(notReady), "`prism tbot reset`"},
+		{"can't join, names chosen by hand", chosen, reachable, router, listen(notReady),
+			"`prism tbot reset --bot-name prism-bot-mine --role-name prism-bot-role-mine --token-name prism-bot-token-mine`"},
+		{"not running, names chosen by hand", chosen, reachable, freePort(t), freePort(t), ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, out := tbotReport(t, tbot.SidecarConfig{ProxyServer: tt.proxy, RegistrationSecret: "s", MachineID: current,
+				BotLabel: tbot.MachineHash(current), BotName: tt.names.Bot, RoleName: tt.names.Role, TokenName: tt.names.Token}, tt.router, tt.diag)
+			if got := r.suggestsReset(); got != (tt.reset != "") {
+				t.Errorf("suggests a reset = %v, want %v:\n%s", got, tt.reset != "", out)
+			}
+			if tt.reset == "" && strings.Contains(out, "tbot reset") {
+				t.Errorf("mentions a reset:\n%s", out)
+			}
+			if !strings.Contains(out, tt.reset) {
+				t.Errorf("doesn't suggest %s:\n%s", tt.reset, out)
+			}
+			if !strings.Contains(out, "[ ok ] bot name") {
+				t.Errorf("complains about the bot's name:\n%s", out)
+			}
+		})
 	}
 }

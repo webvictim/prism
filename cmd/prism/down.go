@@ -16,6 +16,9 @@ func cmdDown(args []string) error {
 	if wantsHelp(args) {
 		return printCommandHelp("down")
 	}
+	if err := noArgs("down", args); err != nil {
+		return err
+	}
 	s, err := state.Load()
 	if err != nil {
 		return err

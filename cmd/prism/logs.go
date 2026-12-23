@@ -12,7 +12,13 @@ import (
 	"github.com/webvictim/prism/internal/state"
 )
 
-func cmdLogs(_ []string) error {
+func cmdLogs(args []string) error {
+	if wantsHelp(args) {
+		return printCommandHelp("logs")
+	}
+	if err := noArgs("logs", args); err != nil {
+		return err
+	}
 	s, err := state.Load()
 	if err != nil {
 		return err

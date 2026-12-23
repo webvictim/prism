@@ -68,11 +68,17 @@ func testModelField(c *config.Config, key string) *string {
 // `{anthropic,openai}_test_model`, `beam_mode`, and
 // `pi_route_own_models`.
 func cmdConfig(args []string) error {
+	if wantsHelp(args) {
+		return printCommandHelp("config")
+	}
 	if len(args) == 0 {
 		args = []string{"show"}
 	}
 	switch args[0] {
 	case "show":
+		if err := noArgs("config show", args[1:]); err != nil {
+			return err
+		}
 		return configShow()
 	case "set":
 		if len(args) != 3 {
@@ -85,6 +91,9 @@ func cmdConfig(args []string) error {
 		}
 		return configUnset(args[1])
 	case "clear":
+		if err := noArgs("config clear", args[1:]); err != nil {
+			return err
+		}
 		return configClear()
 	default:
 		return fmt.Errorf("usage: prism config [show|set <k> <v>|unset <k>|clear]")

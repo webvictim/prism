@@ -55,7 +55,7 @@ func skillDirs() ([]string, error) {
 func setupSkill(args []string) error {
 	fset := flag.NewFlagSet("setup skill", flag.ContinueOnError)
 	remove := fset.Bool("remove", false, "remove the skill instead of installing it")
-	if err := fset.Parse(args); err != nil {
+	if err := parseFlags(fset, args); err != nil {
 		return err
 	}
 	dirs, err := skillDirs()

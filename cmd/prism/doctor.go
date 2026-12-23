@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -101,6 +102,13 @@ func (r *report) fail(name, detail, fix string) {
 	r.add(check{Name: name, Status: statusFail, Detail: detail, Fix: fix})
 }
 
+// suggestsReset reports whether a failed check's own fix is a reset.
+func (r *report) suggestsReset() bool {
+	return slices.ContainsFunc(r.checks, func(c check) bool {
+		return c.Status == statusFail && strings.Contains(c.Fix, "prism tbot reset")
+	})
+}
+
 func (r *report) count(s checkStatus) int {
 	n := 0
 	for _, c := range r.checks {
@@ -112,10 +120,12 @@ func (r *report) count(s checkStatus) int {
 }
 
 func cmdDoctor(args []string) error {
-	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	noRequest := fs.Bool("no-request", false, "skip the live request through the router")
 	model := fs.String("model", "", "Anthropic model for the live request (default: anthropic_test_model, else the cluster's list, else "+defaultAnthropicTestModel+")")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	out := os.Stdout
 	r := &report{out: out}
@@ -206,9 +216,9 @@ func cmdDoctor(args []string) error {
 		return nil
 	}
 	fmt.Fprintf(out, "prism doctor: %d check(s) failed, %d warning(s).\n", failed, warned)
-	if identity == state.IdentitySourceTbot {
-		fmt.Fprintln(out, "If the failures are about the bot or the tunnel, `prism tbot reset` rebuilds")
-		fmt.Fprintln(out, "this machine's identity from scratch and checks it works.")
+	if r.suggestsReset() {
+		fmt.Fprintln(out, "`prism tbot reset` rebuilds this machine's identity from scratch and checks it")
+		fmt.Fprintln(out, "works. It deletes the old one, so try the other fixes above first.")
 	}
 	return fmt.Errorf("%d check(s) failed — see the report above", failed)
 }
@@ -420,20 +430,26 @@ func checkTbot(r *report, dir string, s *state.State) {
 				"if the bot is labelled already, that just records it, and `prism tbot label --mark-done` records it without asking the cluster")
 	}
 
-	// Names are hostname-scoped, so a name that doesn't match this host
-	// means the machine was renamed (or the directory was copied). It
-	// still works — the cluster resources exist under the old name —
-	// so this is a warning, not a failure.
-	local := tbot.LocalNames()
-	if sidecar.BotName != "" && sidecar.BotName != local.Bot {
-		r.warn("bot name", fmt.Sprintf("%s, but this machine would use %s", sidecar.BotName, local.Bot),
-			"`prism tbot reset` moves this machine onto "+local.Bot)
+	// Names follow the hostname unless they were chosen by hand, so one
+	// that doesn't match means that, or that the machine was renamed (a
+	// copied directory fails above). It works either way, and there is
+	// nothing to fix: the hostname's name may be another machine's, which
+	// is why reset and bootstrap tell people to choose their own.
+	if local := tbot.LocalNames(); sidecar.BotName != "" && sidecar.BotName != local.Bot {
+		r.ok("bot name", fmt.Sprintf("%s (this hostname's would be %s; either works)", sidecar.BotName, local.Bot))
 	} else {
 		r.ok("bot name", sidecar.BotName)
 	}
+	// A reset takes its names from the hostname unless told, so on such a
+	// machine the command has to spell them out. A copied identity is the
+	// exception: its names belong to the machine it came from.
+	reset := "prism tbot reset"
+	if idErr == nil && sidecar.MachineID == current {
+		reset = resetCommand(tbot.Names{Bot: sidecar.BotName, Role: sidecar.RoleName, Token: sidecar.TokenName})
+	}
 
 	if sidecar.RegistrationSecret == "" {
-		r.fail("join secret", "not set", "run `prism tbot reset`")
+		r.fail("join secret", "not set", "run `"+reset+"`")
 	} else {
 		r.ok("join secret", "set")
 	}
@@ -441,17 +457,21 @@ func checkTbot(r *report, dir string, s *state.State) {
 	// Reachability of the proxy, separately from anything tbot does
 	// with it: a Beams cluster that has been torn down looks exactly
 	// like a broken bot from inside prism.
+	proxyDown := false
 	if sidecar.ProxyServer == "" {
-		r.fail("proxy", "no proxy recorded", "run `prism tbot reset --proxy <host:port>`")
+		r.fail("proxy", "no proxy recorded", "run `"+reset+" --proxy <host:port>`")
 	} else if err := dialProxy(sidecar.ProxyServer); err != nil {
+		proxyDown = true
 		r.fail("proxy", sidecar.ProxyServer+" is not reachable: "+err.Error(),
 			"check the cluster still exists and you are on the right network")
 	} else {
 		r.ok("proxy", sidecar.ProxyServer+" reachable")
 	}
 
+	// state.json outlives a reboot or a crash, still naming the ports.
+	running := s != nil && portResponds(s.LocalPort)
 	diagPort := 0
-	if s != nil && portResponds(s.LocalPort) {
+	if running {
 		diagPort = s.TbotDiagPort
 	}
 	checkTbotVersion(r, sidecar.ProxyServer, diagPort)
@@ -463,6 +483,10 @@ func checkTbot(r *report, dir string, s *state.State) {
 		r.info("tbot health", "no diag endpoint (prism not running in tbot mode right now)")
 		return
 	}
+	if !running {
+		r.info("tbot health", "not checked: prism isn't running (see daemon)")
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	h := tbot.ProbeDiag(ctx, s.TbotDiagPort)
@@ -471,14 +495,17 @@ func checkTbot(r *report, dir string, s *state.State) {
 		// Worth saying, because a doctor run moments after `prism up`
 		// catches tbot before it has bound anything.
 		r.fail("tbot health", fmt.Sprintf("diag port 127.0.0.1:%d is not answering (%v)", s.TbotDiagPort, h.Err),
-			"if prism only just started, re-run in a few seconds; otherwise check `prism logs`, then `prism tbot reset`")
+			"if prism only just started, re-run in a few seconds; otherwise check `prism logs`, then `"+reset+"`")
 		reportLastTbotError(r)
 	case !h.Live:
 		r.fail("tbot health", "tbot is running but not live", "check `prism logs`")
 		reportLastTbotError(r)
+	case !h.Ready && proxyDown:
+		r.fail("tbot health", "tunnel not ready: "+oneLine(h.ReadyBody),
+			"tbot can't join while the proxy is unreachable (see proxy): fix that first")
 	case !h.Ready:
 		r.fail("tbot health", "tunnel not ready: "+oneLine(h.ReadyBody),
-			"usually a join failure — `prism tbot reset` rebuilds the identity")
+			"usually a join failure — `"+reset+"` rebuilds the identity")
 		reportLastTbotError(r)
 	case h.Degraded:
 		r.warn("tbot health", "tunnel ready but degraded: "+oneLine(h.DegradedReason),
@@ -611,7 +638,7 @@ func checkTbotProcesses(r *report, dir string, s *state.State) {
 	case len(mine) == 1:
 		r.ok("tbot process", "pid "+mine[0])
 	case running:
-		r.fail("tbot process", "none running on prism's config", "check `prism logs`, then `prism tbot reset`")
+		r.fail("tbot process", "none running on prism's config", "check `prism logs`, then `prism down && prism up`")
 	default:
 		r.info("tbot process", "none running")
 	}

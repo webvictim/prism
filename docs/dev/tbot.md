@@ -36,7 +36,19 @@ That is also why its machine-binding check only calls
 `tbot.CheckMachine` when an id is already recorded — that function
 *adopts* the current machine when the field is empty, which is a write.
 
-Six details worth knowing about:
+Eight details worth knowing about:
+
+- **It suggests a reset only for what a reset fixes**, since a reset
+  deletes the identity. With nothing on the router's port, tbot's health
+  isn't checked: `state.json` keeps its diag port across a reboot, and the
+  answer is `prism up`. With the proxy unreachable, a tunnel that isn't
+  ready is the network's fault. The closing advice prints only when a
+  failed check named a reset.
+- **Names chosen by hand are fine.** Reset and bootstrap tell people to
+  choose their own when two machines share a hostname, so a bot name that
+  isn't the hostname's is `ok`, and every reset doctor suggests there
+  spells the names out (`resetCommand`). A bare one would take the
+  hostname's names, which may be the other machine's.
 
 - **No live tsh login skips what needs one.** In tsh mode the tunnels
   are stopped without a login, and no mode can start a beam, so those
@@ -157,9 +169,15 @@ request through it. Design rules:
   together, up front, naming `tsh login --proxy=<that cluster>`. A reset
   that stops the daemon and *then* finds tctl missing has left the user
   worse off than they started.
-- **Deletes are best effort, creates must succeed.** A resource that is
-  already gone is the state we're heading for; a permissions problem
-  surfaces unambiguously at `tctl create`.
+- **A delete the cluster refuses ends the reset**, before the local state
+  is touched. A resource that is already gone is the state we're heading
+  for, but one that is still there (no rights to delete it, a refused MFA
+  prompt, a role some user still holds) makes `tctl create` fail, and by
+  then step 3 had wiped an identity that still worked. `resourceGone`
+  tells them apart from tctl's words, else from the cluster's list, and
+  counts a list it can't read as "still there". The message says what
+  that leaves and gives the command to run again, with any names, proxy
+  and directory that were passed.
 - **Locks are read in preflight and cleared first.** A lock targets a
   *name*, and a reset brings the bot, role and token back under the same
   names, so a lock on any of them refuses the rebuilt bot exactly as it
@@ -189,8 +207,8 @@ request through it. Design rules:
 - `runTctl` attaches the user's stdin and tees stderr so a per-session
   MFA prompt is visible and answerable rather than a hang.
 - tctl prints its own red ERROR for each resource that isn't there,
-  which on a first reset is all three, so prism says up front that an
-  error there is expected.
+  which on a first reset is all three, so prism says up front that a
+  "not found" there is expected.
 - It confirms interactively (`--yes` required when stdin isn't a tty)
   and `--dry-run` prints the plan and changes nothing.
 

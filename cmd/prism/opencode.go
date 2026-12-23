@@ -33,9 +33,9 @@ func cmdOpencode(args []string) error {
 }
 
 func setupOpencode(args []string) error {
-	fs := flag.NewFlagSet("setup opencode", flag.ExitOnError)
+	fs := flag.NewFlagSet("setup opencode", flag.ContinueOnError)
 	overwrite := fs.Bool("overwrite", false, "replace OpenCode's whole provider block with prism's providers only (backs the file up first)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cfg, err := config.Load()

@@ -37,7 +37,7 @@ func cmdLogin(args []string) error {
 	}
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	ttl := fs.Int("ttl", tshwrap.LoginTTLMinutes, "minutes the login should last (your roles cap it: Teleport shortens a longer request rather than refusing it)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsBefore(fs, args); err != nil {
 		return err
 	}
 	extra := fs.Args()

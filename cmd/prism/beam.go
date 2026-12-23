@@ -104,7 +104,7 @@ func beamRequestIn(method, action string, timeout time.Duration, withWorkspace b
 
 func beamStart(args []string) error {
 	fs := flag.NewFlagSet("beam start", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "prism: starting a beam and opening its forwards (this takes a few seconds)…")
@@ -132,7 +132,7 @@ func beamStart(args []string) error {
 func beamStatus(args []string) error {
 	fs := flag.NewFlagSet("beam status", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the daemon's status as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	b, _, err := beamRequest(http.MethodGet, "", 10*time.Second)
@@ -231,7 +231,7 @@ func workspaceLabel(ws string) string {
 func beamEnd(args []string) error {
 	fs := flag.NewFlagSet("beam end", flag.ContinueOnError)
 	all := fs.Bool("all", false, "end every beam, not just this repository's")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	// Without a repository named, the daemon ends every beam.
@@ -274,7 +274,7 @@ func beamLink(args []string, w io.Writer) error {
 	pr := fs.Bool("pr", false, "print a markdown section for a pull request description")
 	since := fs.Duration("since", 24*time.Hour, "include beams in use within this long")
 	all := fs.Bool("all", false, "include every repository's beams, not just this one's")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	f, err := beam.Load()

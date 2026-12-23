@@ -83,40 +83,46 @@ func TestUsageOnlyListsRealSubcommands(t *testing.T) {
 // switch, read from the source so the test can't go stale.
 func dispatchedSubcommands(t *testing.T) []string {
 	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "main.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse main.go: %v", err)
-	}
+	return switchCases(t, "main.go", "main", "os.Args[1]")
+}
 
+// switchCases returns the string case literals of the switch on tag in
+// function fn of file.
+func switchCases(t *testing.T, file, fn, tag string) []string {
+	t.Helper()
+	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", file, err)
+	}
 	var names []string
-	ast.Inspect(file, func(n ast.Node) bool {
-		sw, ok := n.(*ast.SwitchStmt)
-		if !ok || sw.Tag == nil {
-			return true
+	for _, d := range parsed.Decls {
+		f, ok := d.(*ast.FuncDecl)
+		if !ok || f.Name.Name != fn {
+			continue
 		}
-		// The dispatch switch is the one keyed on os.Args.
-		if !strings.Contains(types.ExprString(sw.Tag), "os.Args") {
-			return true
-		}
-		for _, stmt := range sw.Body.List {
-			clause, ok := stmt.(*ast.CaseClause)
-			if !ok {
-				continue
+		ast.Inspect(f, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok || sw.Tag == nil || types.ExprString(sw.Tag) != tag {
+				return true
 			}
-			for _, expr := range clause.List {
-				lit, ok := expr.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					continue
+			for _, stmt := range sw.Body.List {
+				for _, expr := range stmt.(*ast.CaseClause).List {
+					lit, ok := expr.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					name, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatalf("unquote case %s: %v", lit.Value, err)
+					}
+					names = append(names, name)
 				}
-				name, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					t.Fatalf("unquote case %s: %v", lit.Value, err)
-				}
-				names = append(names, name)
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
+	if len(names) == 0 {
+		t.Fatalf("no cases found in %s's switch on %s in %s: has it moved?", fn, tag, file)
+	}
 	return names
 }

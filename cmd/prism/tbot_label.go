@@ -27,12 +27,14 @@ import (
 // the token and the bot instances, which an upsert doesn't touch, so a
 // running tbot carries on.
 func cmdTbotLabel(args []string) error {
-	fs := flag.NewFlagSet("tbot label", flag.ExitOnError)
+	fs := flag.NewFlagSet("tbot label", flag.ContinueOnError)
 	dir := fs.String("dir", "", "tbot working directory (default ~/.config/prism/tbot, or the configured tbot.dir)")
 	proxy := fs.String("proxy", "", "Teleport proxy host:port (default: prism's config, then the tbot directory's saved config, then `tsh status`)")
 	dryRun := fs.Bool("dry-run", false, "say what would change and change nothing")
 	markDone := fs.Bool("mark-done", false, "record that this machine's bot is labelled already, without asking the cluster (for a bot labelled by hand or by an earlier build); only stops `prism doctor` suggesting this")
-	_ = fs.Parse(args)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
 
 	resolvedDir, err := resolveTbotDir(*dir)
 	if err != nil {

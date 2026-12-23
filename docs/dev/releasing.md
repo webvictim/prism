@@ -40,6 +40,10 @@ rather than paraphrased from commit subjects:
 3. Update the homebrew-tap repo: `url`, `sha256` of
    `https://github.com/webvictim/prism/archive/refs/tags/vX.Y.Z.tar.gz`, and
    the `caveats` summary. Commit as `prism X.Y.Z: <summary>`.
+   - **`caveats` covers the current minor version only.** A patch release
+     adds its "New in X.Y.Z" paragraph above those of the earlier releases
+     in the same minor (1.2.4 lists 1.2.4 back to 1.2). A minor or major
+     release starts again with just its own changes.
    - **`Formula/prism-rc.rb` gets every release**, stable ones included,
      so it is never behind `prism`: it is the channel for anyone who
      doesn't mind the bleeding edge, and testers can stay on it. It

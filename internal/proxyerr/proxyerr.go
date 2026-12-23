@@ -1,5 +1,7 @@
-// Package proxyerr classifies httputil.ReverseProxy errors that are the
-// client's doing rather than the gateway's.
+// Package proxyerr classifies the failures that prism has to tell apart
+// the same way everywhere: httputil.ReverseProxy errors that are the
+// client's doing rather than the gateway's, and the gateway refusing a
+// model (RefusedModel).
 //
 // Both the local router and the MITM forward proxy front the same
 // tunnels, so a client that aborts its own request has to be reported

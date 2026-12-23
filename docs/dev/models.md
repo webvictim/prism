@@ -130,7 +130,11 @@ to change:
   daemon restart.
 - **A refusal points at the lever.** The gateway refuses a stale name and
   a missing one with the same Teleport message, and `gatewayRefusedModel`
-  (cmd/prism/doctor.go) recognises both as a `*modelRefusedError`.
+  (cmd/prism/doctor.go) recognises both as a `*modelRefusedError`. The
+  wording is matched in one place, `proxyerr.RefusedModel`, which the
+  circuit breaker uses too: newer clusters add "Use one of the allowed
+  models instead: …", and with a copy each only the breaker coped. The
+  live suite checks it against the real gateway every night.
   `prism test` names the flag and the key, and `prism models`; `prism
   doctor` warns rather than fails, because the request got as far as the
   gateway's model check and nothing on the machine is broken; `prism tbot
